@@ -57,6 +57,8 @@ sealed class Controller
     public readonly Translator Translator;
     public readonly ListenEngine Listen;
     public readonly SpeakEngine Speak;
+    /// Fork (spec 002): the suggested answers.
+    public readonly SuggestEngine Suggest;
     public readonly WindowsVoice WindowsVoice = new();
     public readonly UpdateChecker Updates;
     public readonly Vocabulary Vocabulary;
@@ -103,6 +105,11 @@ sealed class Controller
     public bool UpdatePageOpened { get; private set; }
     Action? balloonClicked;
     Hotkey? hotkey;
+    /// Fork (spec 002): F9 asks for a suggestion; null when F9 is the talk key.
+    Hotkey? suggestKey;
+    SuggestionWindow? suggestionWindow;
+    DispatcherTimer? suggestTick;
+    public bool SuggestKeyReady => suggestKey?.Registered ?? false;
     TrayFlyout? flyout;
     Window? menuHost;
     NotesWindow? notesWindow;
@@ -156,6 +163,13 @@ sealed class Controller
         Notes.Changed += Changed;
         Store.Changed += _ => Changed();
         Store.Words += id => Dispatch.BeginInvoke(() => HeardWords(id));
+        // Fork (spec 002): every line recorded or grown goes to the suggestion engine, both sides
+        // (the PC's and the room's engines write to the same store). Text goes to OpenAI, store off.
+        Suggest = new SuggestEngine(
+            (prompt, cancel) => Ling.Chat(prompt, "Suggest.", Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout, cancel: cancel),
+            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null);
+        Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
+        Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
         // 存到文件夹: written once a record is settled, rewritten when it changes. Its state is the
         // dispatcher's, as the Mac's is the main actor's.
         FolderExport = new FolderExporter(Store, Settings)
@@ -187,6 +201,12 @@ sealed class Controller
         Store.Audio = new MediaFoundationAudio();
         Store.FinishLeftovers();
         hotkey = new Hotkey(() => Dispatch.BeginInvoke(() => _ = ToggleListening()));
+        // Fork (spec 002). F9 can't be both: the talk key wins and the window says why F9 is idle.
+        if (Settings.TalkKey != "f9") suggestKey = new Hotkey(() => Dispatch.BeginInvoke(Suggest.SuggestNow), id: 0xC1CB, modifiers: 0, vk: Hotkey.F9, label: "F9");
+        suggestionWindow = new SuggestionWindow(this);
+        suggestTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        suggestTick.Tick += (_, _) => { Suggest.Tick(); suggestionWindow.Follow(Listen.Listening); };
+        suggestTick.Start();
         PushToTalk.Current = TalkKey.Named(Settings.TalkKey);
         talk = new PushToTalk(() => Settings.Speak);
         talk.Pressed += () => Dispatch.BeginInvoke(PressBegan);
@@ -1402,12 +1422,17 @@ sealed class Controller
         Changed();
     }
 
+    /// Fork (spec 002) "Avisar": the AI notice in the other side's language, into the call.
+    public void SayNotice() => _ = Speak.SayText(SuggestEngine.Notice, new DeviceSpeaker(Endpoints.Cable));
+
     public async Task Quit()
     {
         if (Listen.Listening) await StopListening();
         else await stopping;
         Store.Flush();
         hotkey?.Dispose();
+        suggestTick?.Stop();
+        suggestKey?.Dispose();
         talk?.Dispose();
         tray.Visible = false;
         tray.Dispose();

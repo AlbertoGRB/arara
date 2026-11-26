@@ -1,0 +1,71 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Cicada.App;
+
+/// Fork (spec 002): the suggested answer, in Portuguese, over the call. Always on top and never
+/// takes the call's focus, but it shows in screenshots and screen sharing like any window: it
+/// never calls Native.SetCaptureVisible. Its texts are Portuguese, not L() keys.
+sealed class SuggestionWindow : Window
+{
+    readonly Controller app;
+    readonly TextBlock state = Ui.Text("", 12, Palette.Secondary, wrap: false);
+    readonly TextBlock question = Ui.Text("", 13, Palette.Body);
+    readonly StackPanel points = new();
+    readonly TextBlock note = Ui.Helper("");
+    readonly Button now, retry;
+
+    public SuggestionWindow(Controller app)
+    {
+        this.app = app;
+        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
+        ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Height; Width = 380 + 2 * Ui.ShadowRoom; FontFamily = Palette.Font; Title = "Sugestão de resposta";
+        SourceInitialized += (_, _) => Native.MakeNonActivating(this);
+        now = Ui.Button("Sugerir agora (F9)", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
+        retry = Ui.Button("Tentar de novo", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
+        var notice = Ui.Button("Avisar", app.SayNotice, Ui.Kind.Standard, height: 32);
+        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, points, note, Ui.Row(8, now, retry, notice));
+        Content = Ui.Floating(new Border { Padding = new Thickness(14), Child = body }, Palette.Surface, 14);
+        // Not focusable, but it can be moved off whatever it covers.
+        MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+        Loaded += (_, _) =>
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Right - ActualWidth - 8 + Ui.ShadowRoom;
+            Top = area.Top + 8 - Ui.ShadowRoom;
+        };
+        Refresh();
+    }
+
+    /// Shown while listening; hidden after, unless a suggestion is still on its way.
+    public void Follow(bool listening)
+    {
+        if (listening && !IsVisible) Show();
+        else if (!listening && IsVisible && app.Suggest.Status != SuggestEngine.State.Thinking) Hide();
+    }
+
+    public void Refresh()
+    {
+        var s = app.Suggest;
+        var c = s.Current;
+        state.Text = s.Status switch
+        {
+            SuggestEngine.State.Thinking => "pensando…",
+            SuggestEngine.State.Failed => "falhou",
+            SuggestEngine.State.Ready when c is { OutsideProfile: true } => $"fora do perfil · {c.Seconds:0.0} s",
+            SuggestEngine.State.Ready when c is not null => $"pronta · {c.Seconds:0.0} s",
+            _ => "esperando uma pergunta",
+        };
+        question.Text = c?.QuestionPt ?? "";
+        question.Visibility = question.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        points.Children.Clear();
+        foreach (var p in c?.Points ?? []) points.Children.Add(Ui.Text("• " + p, 15, Palette.Ink));
+        var failed = s.Status == SuggestEngine.State.Failed;
+        note.Text = failed ? s.Problem ?? "" : app.SuggestKeyReady ? "" : "O F9 está com outro programa ou é a tecla de falar: use o botão.";
+        note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        now.Visibility = failed ? Visibility.Collapsed : Visibility.Visible;
+        retry.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+    }
+}
