@@ -1646,7 +1646,7 @@ static class DebugServer
                     _ = Task.Run(async () =>
                     {
                         var trimmed = VoicePace.Trim(raw);
-                        var refWav = VoicePace.Fit(trimmed, max);
+                        var refWav = VoicePace.Best(trimmed, max);
                         string said;
                         try { said = refWav.Length == trimmed.Length ? q[1].Trim() : await app.Transcribe(refWav) ?? ""; }
                         catch (LingException) { said = ""; }

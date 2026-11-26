@@ -11,9 +11,10 @@ public sealed class VoiceReference(IKeyProtector protector, string? folder = nul
     /// Fork: Ling clones from about 15 s at most. Measured 2026-11-26, trimmed clips cloning a
     /// 34-word line heard back by Ming: 8–15.7 s said all 34 words; 19.4 s said 16; 25 and 42 s came
     /// back with no audio and no error. That is why a 30 s recording made the clone mute. So 15 s is
-    /// what is kept and sent (VoicePace.Fit cuts a longer reading at a pause), and the recorder runs
-    /// to StopSeconds so nobody is cut off mid-passage.
-    public const double MinSeconds = 8, MaxSeconds = 15, StopSeconds = 25;
+    /// what is kept and sent: the reading itself has no time limit (Alberto: read a long text with no
+    /// rush, then the app works on it), and VoicePace.Best keeps its most fluent 15 s. StopSeconds is
+    /// only a safety stop.
+    public const double MinSeconds = 8, MaxSeconds = 15, StopSeconds = 180;
 
     public string Folder => folder ?? Path.Combine(Paths.Root, "voice");
     public string AudioFile => Path.Combine(Folder, "reference.wav");
@@ -153,33 +154,60 @@ public static class VoicePace
         return Cicada.Wav.Bytes(pcm, rate);
     }
 
-    /// Fork: a reading longer than `seconds` cut at its quietest 0.1 s (a pause between words) in
-    /// the 3 s before `seconds`, then trimmed again. The transcript is taken after, so it says what
-    /// was kept. Shorter readings come back as they are.
-    public static byte[] Fit(byte[] wav, double seconds, int rate = 16000)
+    /// Fork: the stretch of a long reading Ling clones from best: at most `seconds` (it takes about
+    /// 15, VoiceReference.MaxSeconds), from one gap to another (a quiet 60 ms or more, between words
+    /// or sentences) and with the most speech in it, trimmed. So a reading of any length gives Ling
+    /// its most fluent part, not its first 15 s. Without a gap where one is needed (one long run of
+    /// speech) it is cut at the quietest 0.1 s in the last 3 s that fit. The transcript is taken
+    /// after, so it says what was kept. Shorter readings come back as they are.
+    public static byte[] Best(byte[] wav, double seconds, int rate = 16000)
     {
         var start = wav.Length >= 44 && wav[0] == 'R' && wav[1] == 'I' ? 44 : 0;
-        var limit = (int)(seconds * rate);
-        if ((wav.Length - start) / 2 <= limit) return wav;
-        var samples = Samples(wav);
-        int step = rate / 50, span = rate / 10, cut = limit;
-        var quietest = double.MaxValue;
-        for (var at = Math.Max(0, limit - 3 * rate); at + span <= limit; at += step)
+        var n = (wav.Length - start) / 2;
+        if (n <= (int)(seconds * rate)) return wav;
+        var size = Math.Max(1, rate / 50);
+        var levels = Levels(Samples(wav), size);
+        var floor = Reference(levels) * Floor;
+        var most = (int)(seconds * rate) / size;
+        var spoken = new int[levels.Count + 1];
+        for (var i = 0; i < levels.Count; i++) spoken[i + 1] = spoken[i] + (levels[i] >= floor ? 1 : 0);
+        var cuts = new List<int> { 0 };
+        for (var i = 0; i < levels.Count;)
         {
-            double sum = 0;
-            for (var k = at; k < at + span; k++) sum += samples[k] * samples[k];
-            if (sum <= quietest) { quietest = sum; cut = at + span / 2; }  // the latest, keeping the most
+            if (levels[i] >= floor) { i++; continue; }
+            var j = i;
+            while (j < levels.Count && levels[j] < floor) j++;
+            if (j - i >= 3) cuts.Add((i + j) / 2);
+            i = j;
         }
-        var pcm = new short[cut];
-        Buffer.BlockCopy(wav, start, pcm, 0, cut * 2);
+        cuts.Add(levels.Count);
+        // From each gap, the farthest one within reach holds the most speech.
+        int from = 0, to = 0, best = -1;
+        for (int a = 0, b = 0; a < cuts.Count; a++)
+        {
+            b = Math.Max(a, b);
+            while (b + 1 < cuts.Count && cuts[b + 1] - cuts[a] <= most) b++;
+            if (spoken[cuts[b]] - spoken[cuts[a]] > best) { best = spoken[cuts[b]] - spoken[cuts[a]]; from = cuts[a]; to = cuts[b]; }
+        }
+        var quiet = most;
+        var least = float.MaxValue;
+        for (var w = Math.Max(0, most - 150); w + 5 <= most; w++)
+        {
+            var sum = levels[w] + levels[w + 1] + levels[w + 2] + levels[w + 3] + levels[w + 4];
+            if (sum <= least) { least = sum; quiet = w + 2; }  // the latest, keeping the most
+        }
+        if (spoken[quiet] > best) { from = 0; to = quiet; }
+        var pcm = new short[Math.Min(n, to * size) - from * size];
+        Buffer.BlockCopy(wav, start + from * size * 2, pcm, 0, pcm.Length * 2);
         return Trim(Cicada.Wav.Bytes(pcm, rate), rate);
     }
 
-    /// The first and last 20 ms windows within 35 dB of the loudest one, and the window size; null
-    /// when it is all quiet.
-    static (int first, int last, int size)? SpeechWindows(float[] samples, double sampleRate)
+    /// Speech is what comes within 35 dB of the reading's level.
+    const float Floor = 0.0178f;
+
+    /// RMS of each `size`-sample window.
+    static List<float> Levels(float[] samples, int size)
     {
-        var size = Math.Max(1, (int)(sampleRate * 0.02));
         var levels = new List<float>();
         for (var i = 0; i < samples.Length; i += size)
         {
@@ -188,10 +216,28 @@ public static class VoicePace
             for (var k = i; k < end; k++) sum += samples[k] * samples[k];
             levels.Add(MathF.Sqrt(sum / (end - i)));
         }
+        return levels;
+    }
+
+    /// The reading's level. Fork: the loudest 2% of windows rather than the loudest one, so a click
+    /// (the mouse on 读完了 next to a laptop's microphone) 35 dB over the voice doesn't make the whole
+    /// reading count as quiet: 25 s readings came back as under a second, "too short".
+    static float Reference(List<float> levels)
+    {
+        var sorted = levels.OrderBy(l => l).ToList();
+        return sorted[(int)((sorted.Count - 1) * 0.98)];
+    }
+
+    /// The first and last 20 ms windows within 35 dB of the reading's level, and the window size;
+    /// null when it is all quiet.
+    static (int first, int last, int size)? SpeechWindows(float[] samples, double sampleRate)
+    {
+        var size = Math.Max(1, (int)(sampleRate * 0.02));
+        var levels = Levels(samples, size);
         if (levels.Count == 0) return null;
-        var loudest = levels.Max();
+        var loudest = Reference(levels);
         if (loudest <= 0.003f) return null;
-        var floor = loudest * 0.0178f;
+        var floor = loudest * Floor;
         return (levels.FindIndex(l => l >= floor), levels.FindLastIndex(l => l >= floor), size);
     }
 
@@ -231,11 +277,14 @@ public static class VoiceCloneCheck
     public enum Outcome { Ready, TooShort, NotHeard, Slow }
 
     /// `wav` comes back trimmed of the quiet at its ends (VoicePace.Trim) and no longer than what Ling
-    /// clones from (VoicePace.Fit): that is what is kept, and the minimum is of the reading itself,
+    /// clones from (VoicePace.Best): that is what is kept, and the minimum is of the reading itself,
     /// not of the pause before 读完了.
     public static async Task<(Outcome outcome, string text, byte[] wav)> Check(byte[] recorded, Func<byte[], Task<string?>> transcribe)
     {
-        var wav = VoicePace.Fit(VoicePace.Trim(recorded), VoiceReference.MaxSeconds);
+        var trimmed = VoicePace.Trim(recorded);
+        var wav = VoicePace.Best(trimmed, VoiceReference.MaxSeconds);
+        static double Seconds(byte[] w) => Math.Max(0, w.Length - 44) / 32000.0;
+        Log.Debug($"voice clone: recorded {Seconds(recorded):F1} s, reading {Seconds(trimmed):F1} s, kept {Seconds(wav):F1} s");
         var (outcome, text) = await CheckTrimmed(wav, transcribe);
         return (outcome, text, wav);
     }
@@ -255,13 +304,13 @@ public static class VoiceCloneCheck
     }
 
     /// The passage to read, in the user's own language (Voices.swift › VoiceReference.passage). Fork:
-    /// about 12 s at a meeting's pace (under the 15 s kept), with a greeting, a statement, a question
-    /// and a short close for the ways a voice rises and falls; the 30 s ones couldn't be finished.
+    /// a long one (about 30 s) read with no time limit, with greetings, statements, questions and
+    /// numbers for the ways a voice rises and falls; VoicePace.Best then keeps its best 15 s.
     public static string Passage(string language) => VoiceCatalog.Key(language) switch
     {
-        "pt" => "Oi, pessoal, obrigado por entrarem! Hoje vamos ver o cronograma do lançamento e o que ainda falta testar. Alguém tem algum risco que eu precise saber agora? Então, vamos começar pela agenda.",
-        "zh" => "大家好，感谢参加今天的会议。我们先看一下上线时间表，再确认还有哪些需要测试。有什么风险吗？那我们开始吧。",
-        "ja" => "皆さん、こんにちは。今日は新製品の発売スケジュールと、まだテストが必要なところを確認します。知っておくべきリスクはありますか？では、始めましょう。",
-        _ => "Hello everyone, thanks for joining! Today we'll walk through the launch schedule and what we still need to test. Is there any risk I should know about right now? Okay, let's start with the agenda.",
+        "pt" => "Oi, pessoal, obrigado por entrarem! Hoje a gente vai passar pelo plano de lançamento do novo produto: o cronograma, o que ainda falta testar e como vamos avisar os clientes. Antes de começar, queria ouvir rápido como cada time está. Alguém tem algum risco que eu precise saber agora? Depois eu mostro os números da última semana: foram mil e duzentos acessos, quinze por cento a mais. Pode me interromper se algo não ficar claro. Então, vamos começar pela agenda que está na tela.",
+        "zh" => "大家好，我是这次会议的主持人。今天我们主要讨论新产品的上线计划，包括时间安排、测试范围和市场推广。在开始之前，我想先听听每个小组有没有需要现在知道的风险。之后我会分享上周的数据，我们一起确定接下来的优先事项。如果有不清楚的地方，随时打断我。那我们就从屏幕上的议程开始吧。",
+        "ja" => "皆さん、こんにちは。今日の会議では、新製品の発売計画について話し合います。スケジュール、テストの範囲、そしてマーケティングについて順番に確認しましょう。始める前に、各チームから今知っておくべきリスクがないか、簡単に聞かせてください。そのあとで先週の数字を共有し、次の優先事項を一緒に決めましょう。分かりにくいところがあれば、いつでも止めてください。それでは、画面のアジェンダから始めます。",
+        _ => "Hello everyone, thanks for joining! Today we'll walk through the launch plan for the new product: the schedule, what we still need to test, and how we'll tell people about it. Before we dive in, is there anything that might be a risk I should know about right now? After that, I'll share last week's numbers: twelve hundred visits, fifteen percent more. Feel free to stop me if something isn't clear. Let's start with the agenda on the screen.",
     };
 }

@@ -7,10 +7,10 @@ using static Cicada.Strings;
 
 namespace Cicada.App;
 
-/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a passage of about
-/// 12 s (it stops by itself only at 25, so it can always be read to the end; past 15 s it is cut at a
-/// pause, Ling's limit) → Ming hears what was kept → listen to the recording and to the clone speaking
-/// the room's language → 用这个声音 keeps it. Nothing is kept until then.
+/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a long passage with no
+/// time limit (Alberto: read it all, no rush, then the app works on it) → its best 15 s are kept
+/// (Ling's limit, VoicePace.Best) and Ming hears them → listen to them and to the clone speaking the
+/// room's language → 用这个声音 keeps it. Nothing is kept until then.
 sealed class VoiceCloneDialog
 {
     enum Phase { Idle, Recording, Checking, Failed, Ready }
@@ -26,12 +26,12 @@ sealed class VoiceCloneDialog
     DeviceRecorder? recorder;
     DispatcherTimer? timer;
     DateTime started;
-    double seconds;
+    double seconds, recordedSeconds;
     bool saved, playingOriginal, playingClone, stopped;
     // Fork: why the cloned voice didn't play, under the two rows (it used to just stop, mute).
     string? cloneNote;
     // Updated ten times a second while recording, without rebuilding the dialog.
-    ColumnDefinition? levelOn, levelOff, timeOn, timeOff;
+    ColumnDefinition? levelOn, levelOff;
     TextBlock? clock;
 
     VoiceCloneDialog(Controller app, string target, Window? owner)
@@ -71,7 +71,7 @@ sealed class VoiceCloneDialog
 
     void Render()
     {
-        levelOn = levelOff = timeOn = timeOff = null; clock = null;
+        levelOn = levelOff = null; clock = null;
         body.Child = phase == Phase.Ready ? Review() : Record();
     }
 
@@ -87,7 +87,8 @@ sealed class VoiceCloneDialog
         stack.Children.Add(Spaced(new Border { Background = Palette.Mica, CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 14, 16, 14), Child = passage }, 16));
         stack.Children.Add(Spaced(Ui.Text(L("这是我自己的声音。只在我说话时用它替我翻译。"), 12, Palette.Secondary), 12));
 
-        // The level and the time read so far; the range under them.
+        // The microphone's level (it should move as you speak) and the time read so far. Fork: no time
+        // bar and no range: the reading has no time limit, the best 15 s are kept afterwards.
         var level = Bar(Palette.Live, 6, out levelOn, out levelOff);
         clock = Ui.Text(Clock(seconds), 13, Palette.Ink, FontWeights.SemiBold, wrap: false);
         clock.Margin = new Thickness(12, 0, 0, 0);
@@ -96,9 +97,8 @@ sealed class VoiceCloneDialog
         meter.Children.Add(clock);
         meter.Children.Add(level);
         stack.Children.Add(meter);
-        stack.Children.Add(Spaced(Bar(Palette.Live, 4, out timeOn, out timeOff, Palette.Subtle), 8));
-        Show(0, Math.Min(1, seconds / VoiceReference.MaxSeconds));
-        stack.Children.Add(Spaced(Ui.Text(LF("%lld–%lld 秒", (int)VoiceReference.MinSeconds, (int)VoiceReference.MaxSeconds), 12, Palette.Tertiary), 6));
+        Show(0);
+        stack.Children.Add(Spaced(Ui.Text("Sem limite de tempo: leia o texto todo, no seu ritmo, e clique em Terminei. Depois o app escolhe o melhor trecho, de até 15 s.", 12, Palette.Tertiary), 6));
         if (phase == Phase.Failed && failure is not null) stack.Children.Add(Spaced(Ui.Text(failure, 12, Palette.Danger), 10));
 
         FrameworkElement action = phase switch
@@ -135,7 +135,7 @@ sealed class VoiceCloneDialog
         {
             if (recorder is not { } rec) return;
             seconds = (DateTime.UtcNow - started).TotalSeconds;
-            Show(rec.Level, Math.Min(1, seconds / VoiceReference.MaxSeconds));
+            Show(rec.Level);
             if (seconds >= VoiceReference.StopSeconds) _ = Finish();
         };
         timer.Start();
@@ -154,6 +154,8 @@ sealed class VoiceCloneDialog
     {
         if (phase != Phase.Recording) return;
         var pcm = StopRecording();
+        // Fork: without the last 0.3 s, the click on 读完了 (loud next to a laptop's microphone).
+        if (pcm.Length > 4800) pcm = pcm[..^4800];
         await Check(Wav.Bytes(pcm));
     }
 
@@ -161,7 +163,7 @@ sealed class VoiceCloneDialog
     async Task Check(byte[] recorded)
     {
         wav = recorded;
-        seconds = Math.Max(0, recorded.Length - 44) / 32000.0;
+        seconds = recordedSeconds = Math.Max(0, recorded.Length - 44) / 32000.0;
         phase = Phase.Checking;
         Render();
         var (outcome, text, trimmed) = await VoiceCloneCheck.Check(recorded, app.Transcribe);
@@ -202,6 +204,8 @@ sealed class VoiceCloneDialog
         header.Children.Add(Ui.Text(L("录好了，先听听像不像"), 20, Palette.Ink, FontWeights.Bold));
         stack.Children.Add(header);
         stack.Children.Add(Spaced(Ui.Helper(LF("%lld 秒 · 识别出的文字会与录音一起用于学习你的音色", (int)Math.Round(seconds))), 6));
+        if (recordedSeconds > seconds + 1)
+            stack.Children.Add(Spaced(Ui.Text($"Você gravou {Math.Round(recordedSeconds)} s. O serviço de voz usa no máximo 15 s, então ficou o trecho mais fluente: {Math.Round(seconds)} s.", 12, Palette.Secondary), 6));
         var rows = new StackPanel();
         rows.Children.Add(Row(playingOriginal, accent: false, L("你的原声"), transcript, null, PlayOriginal));
         rows.Children.Add(Row(playingClone, accent: true, LF("用你的声音说%@", Ui.TargetName(target)), VoiceCatalog.Sample(target), L("对方会听到这个"), PlayClone));
@@ -291,17 +295,12 @@ sealed class VoiceCloneDialog
         return grid;
     }
 
-    void Show(float level, double elapsed)
+    void Show(float level)
     {
         if (levelOn is not null && levelOff is not null)
         {
             levelOn.Width = new GridLength(Math.Clamp(level, 0, 1), GridUnitType.Star);
             levelOff.Width = new GridLength(1 - Math.Clamp(level, 0, 1), GridUnitType.Star);
-        }
-        if (timeOn is not null && timeOff is not null)
-        {
-            timeOn.Width = new GridLength(elapsed, GridUnitType.Star);
-            timeOff.Width = new GridLength(1 - elapsed, GridUnitType.Star);
         }
         if (clock is not null) clock.Text = Clock(seconds);
     }

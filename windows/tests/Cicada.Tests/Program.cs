@@ -3046,7 +3046,7 @@ static partial class Tests
             var t = i / 16000.0;
             if (t >= 0.5 && t < pause || t >= pause + 0.5 && t < 19.5) pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
         }
-        var cut = VoicePace.Fit(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
+        var cut = VoicePace.Best(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
         var seconds = (cut.Length - 44) / 32000.0;
         Check(seconds <= VoiceReference.MaxSeconds, $"no longer than {VoiceReference.MaxSeconds} s ({seconds:F2})");
         // Trimmed it starts 0.3 s later, so the reading before the pause ends at pause − 0.3 s and
@@ -3054,7 +3054,38 @@ static partial class Tests
         Check(Math.Abs(seconds - (pause - 0.1)) < 0.05, $"cut in the pause ({seconds:F2} s)");
         Equal(0, (int)BitConverter.ToInt16(cut, cut.Length - 2), "ends quiet");
         var shortOne = Wav.Bytes(new short[16000 * 5]);
-        Check(VoicePace.Fit(shortOne, VoiceReference.MaxSeconds).SequenceEqual(shortOne), "a shorter one is left as it is");
+        Check(VoicePace.Best(shortOne, VoiceReference.MaxSeconds).SequenceEqual(shortOne), "a shorter one is left as it is");
+    }
+
+    public static void KeepsTheMostFluentStretchOfALongReading()
+    {
+        // 30.5 s read with no time limit: a halting start (three bits with 1 s pauses), 12.7 s read
+        // straight through from 10.3 s, a 0.5 s pause, the rest. Ling takes 15 s: the straight run is
+        // kept, not the first 15 s.
+        var pcm = new short[(int)(16000 * 30.5)];
+        for (var i = 0; i < pcm.Length; i++)
+        {
+            var t = i / 16000.0;
+            if (t is >= 0.5 and < 3 or >= 4 and < 6 or >= 7 and < 9 or >= 10.3 and < 23 or >= 23.5 and < 30)
+                pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
+        }
+        var kept = VoicePace.Best(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
+        var seconds = (kept.Length - 44) / 32000.0;
+        // The 12.7 s run and 0.2 s of quiet each side.
+        Check(Math.Abs(seconds - 13.1) < 0.06, $"the straight run ({seconds:F2} s)");
+        Check(VoicePace.SpeechSpan(VoicePace.Samples(kept), 16000) is > 12.6 and < 12.8, "with no pause inside");
+    }
+
+    public static void AClickDoesNotThrowTheReadingAway()
+    {
+        // 10 s read softly (a laptop's microphone, −43 dB) and a full-scale click after it (the mouse
+        // on 读完了): measured against the click, the voice counted as quiet and 25 s readings came
+        // back as under a second, "too short".
+        var pcm = new short[16000 * 12];
+        for (var i = 16000; i < 16000 * 11; i++) pcm[i] = (short)(Math.Sin(i * 0.05) * 300);
+        for (var i = 16000 * 11 + 8000; i < 16000 * 11 + 8160; i++) pcm[i] = 32000;
+        var seconds = (VoicePace.Trim(Wav.Bytes(pcm)).Length - 44) / 32000.0;
+        Check(seconds > 10, $"the reading is kept ({seconds:F2} s)");
     }
 
     public static void TrimsTheQuietEndsOfTheRecording()
