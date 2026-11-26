@@ -31,7 +31,9 @@ public sealed class AppSettings
     /// forth loses nothing. The notes model is AiModels["custom.notes"] (empty: the translation model).
     [JsonPropertyName("aiCustomNotesOwn")] public bool AiCustomNotesOwn { get; set; }
     [JsonPropertyName("aiCustomNotesBase")] public string AiCustomNotesBase { get; set; } = "";
-    [JsonIgnore] public bool GoogleOff => AiProvider == "custom" && AiCustomOnly;
+    /// The fork never asks Google with OpenAI (spec 001): a draft shows the original until the
+    /// sentence ends and OpenAI translates it.
+    [JsonIgnore] public bool GoogleOff => AiProvider == "openai" || AiProvider == "custom" && AiCustomOnly;
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;

@@ -64,4 +64,15 @@ static partial class Tests
         Check(!body.ContainsKey("stream"), "no stream field (OpenAI doesn't document it)");
         Equal("marin", LingClient.SpeechBody(c, "Hi", "Kore", null)["voice"]!.GetValue<string>(), "a voice OpenAI lacks falls back to the first");
     }
+
+    public static async Task GoogleIsNeverAskedWithOpenAI()
+    {
+        Check(new AppSettings { AiProvider = "openai" }.GoogleOff, "GoogleOff with OpenAI");
+        Check(!new AppSettings { AiProvider = "zenmux" }.GoogleOff, "unchanged for the author's services");
+        var google = new Service((_, _) => Status(200, "[[[\"oi\",\"hi\"]]]"));
+        var (ling, s) = Using(new Service((_, _) => Status(500)), "openai");
+        var t = new Translator(ling, google) { GoogleOff = s.GoogleOff };
+        Equal(null, await t.Translate("hi there", "en", "pt", Translator.Kind.Draft), "a draft isn't sent anywhere");
+        Equal(0, google.Sent.Count, "nothing to translate.googleapis.com");
+    }
 }
