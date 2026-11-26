@@ -130,6 +130,53 @@ switch (args_[0])
         Console.WriteLine($"-> {Translator.ParseHeard(reply, target, null)}");
         return 0;
     }
+    case "bench":
+    {
+        // The fork's speed bench (spec 001): each clip plays in real time; the clock runs from the
+        // clip's last sample (the end of the question) to its line in Portuguese.
+        Environment.SetEnvironmentVariable("CICADA_HOME", Path.Combine(Path.GetTempPath(), "cicada-bench"));
+        cliSettings.Target = "pt";
+        var ling = Client();
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set OPENAI_API_KEY)"); return 2; }
+        var clips = Directory.GetFiles(args_[1], "*.wav").Order().ToList();
+        var rows = new List<(string clip, string lang, double hearMs, string src, string dst)>();
+        foreach (var clip in clips)
+        {
+            var store = new SessionStore();
+            var notes = new NotesEngine(ling, store);
+            var engine = new ListenEngine(ling, new Translator(ling) { GoogleOff = cliSettings.GoogleOff }, store, notes, cliSettings);
+            var seconds = Wav.Read(clip).Length / 16000.0;
+            var source = new FileAudioSource(clip, 1);
+            var began = DateTime.UtcNow;
+            engine.Start(source);
+            var speechEnd = began.AddSeconds(seconds);
+            TranscriptLine? line = null;
+            while (line is null && DateTime.UtcNow < speechEnd.AddSeconds(20))
+            {
+                await Task.Delay(20);
+                line = engine.SessionId is { } sid ? store.Get(sid)?.Lines.FirstOrDefault(l => l.Speaker == "them" && l.Dst is not null) : null;
+            }
+            var hearMs = line is null ? double.NaN : (DateTime.UtcNow - speechEnd).TotalMilliseconds;
+            await engine.Stop();
+            rows.Add((Path.GetFileNameWithoutExtension(clip), line?.SrcLang ?? "?", hearMs, line?.Src ?? "", line?.Dst ?? ""));
+            Console.WriteLine($"{rows[^1].clip,-5} {rows[^1].lang,-5} {(double.IsNaN(hearMs) ? "sem linha" : $"{hearMs,6:F0} ms")}  {rows[^1].dst}");
+        }
+        var ok = rows.Where(r => !double.IsNaN(r.hearMs)).Select(r => r.hearMs).ToList();
+        var report = new System.Text.StringBuilder();
+        report.AppendLine($"# Bateria da escuta — {DateTime.Now:dd/MM/yyyy HH:mm}");
+        report.AppendLine();
+        report.AppendLine($"Serviço {provider}: ouvir `{ling.Config.HearModel}`, texto `{ling.Config.TextModel}`. Do fim da pergunta até a linha em português.");
+        report.AppendLine();
+        report.AppendLine($"- **p50:** {LatencyLog.Percentile(ok, 50):F0} ms · **p95:** {LatencyLog.Percentile(ok, 95):F0} ms · {ok.Count} de {rows.Count} clipes com linha");
+        report.AppendLine();
+        report.AppendLine("| clipe | idioma | ms | ouvido | em português |");
+        report.AppendLine("|---|---|---|---|---|");
+        foreach (var r in rows) report.AppendLine($"| {r.clip} | {r.lang} | {(double.IsNaN(r.hearMs) ? "—" : r.hearMs.ToString("F0"))} | {r.src.Replace("|", "/")} | {r.dst.Replace("|", "/")} |");
+        var outFile = Opt("--out", Path.Combine(args_[1], "..", "report.md"));
+        File.WriteAllText(outFile, report.ToString());
+        Console.WriteLine($"\np50 {LatencyLog.Percentile(ok, 50):F0} ms, p95 {LatencyLog.Percentile(ok, 95):F0} ms → {Path.GetFullPath(outFile)}");
+        return 0;
+    }
     case "listen":
     {
         if (Environment.GetEnvironmentVariable("CICADA_HOME") is null)

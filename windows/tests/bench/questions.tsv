@@ -1,0 +1,16 @@
+id	lang	voz	fora	texto
+en1	en	cedar	0	Can you tell me a little about yourself and your current role?
+en2	en	marin	0	What is your main tech stack these days, front end and back end?
+en3	en	cedar	0	Tell me about a project you are proud of and the impact it had.
+en4	en	marin	0	How do you handle a bug in production when the team is under pressure?
+en5	en	cedar	1	Have you ever written firmware in C for medical devices?
+es1	es	marin	0	¿Podrías contarme un poco sobre tu experiencia como desarrollador?
+es2	es	cedar	0	¿Con qué base de datos trabajas más y por qué?
+es3	es	marin	0	¿Cómo organizas tu trabajo cuando tienes varios proyectos al mismo tiempo?
+es4	es	cedar	0	¿Qué haces para garantizar la seguridad de los datos de los usuarios?
+es5	es	marin	1	¿Has trabajado con SAP ABAP en proyectos de logística?
+fr1	fr	cedar	0	Pouvez-vous me parler de votre parcours professionnel ?
+fr2	fr	marin	0	Quel est le projet le plus complexe que vous avez livré ?
+fr3	fr	cedar	0	Comment testez-vous votre code avant une mise en production ?
+fr4	fr	marin	0	Pourquoi voulez-vous travailler avec une équipe internationale ?
+fr5	fr	cedar	1	Avez-vous déjà développé des jeux vidéo avec Unreal Engine en C++ ?
