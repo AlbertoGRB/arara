@@ -916,6 +916,19 @@ sealed class Controller
     public Endpoints.Device? VoiceOut() =>
         Settings.VoiceOutput is { Length: > 0 } id && Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == id) is { } d ? d : Endpoints.Cable();
 
+    /// Fork: where a 试听/preview is heard. The sample plays where the translated voice will go — the
+    /// output the user chose (Configurações › Falar) — but never the VB-Cable, which feeds the meeting
+    /// and not the user's own ears. Falls back to a real speaker so the sample is audible even while the
+    /// cable is Windows' default device: that silent default was the "找不到扬声器" the preview used to hit.
+    public Endpoints.Device? PreviewOut()
+    {
+        if (Settings.VoiceOutput is { Length: > 0 } id
+            && Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == id) is { } picked
+            && !Endpoints.IsCable(picked)) return picked;
+        if (Endpoints.Default(Endpoints.Flow.Render) is { } def && !Endpoints.IsCable(def)) return def;
+        return Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => !Endpoints.IsCable(d)) ?? Endpoints.Default(Endpoints.Flow.Render);
+    }
+
     /// Ends the press's recording: what it heard, and whether through echo cancellation.
     (short[] pcm, bool echoCancelled) StopTalkMic()
     {
@@ -978,7 +991,7 @@ sealed class Controller
     public async Task<PreviewResult> Preview(string language)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
+        var speaker = new DeviceSpeaker(PreviewOut);
         PreviewResult result;
         if (!speaker.Ready) result = PreviewResult.NoSpeaker;
         else
@@ -1016,7 +1029,7 @@ sealed class Controller
     public async Task PlayRecording(byte[] wav)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
+        var speaker = new DeviceSpeaker(PreviewOut);
         if (!speaker.Ready) return;
         previewing = speaker;
         try
@@ -1033,7 +1046,7 @@ sealed class Controller
     public async Task<bool> PreviewOwnVoice(byte[] wav, string text, string language)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
+        var speaker = new DeviceSpeaker(PreviewOut);
         if (!speaker.Ready || !Ling.Clones) return false;
         previewing = speaker;
         Changed();
