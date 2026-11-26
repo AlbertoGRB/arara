@@ -46,6 +46,62 @@ static partial class Tests
         Check(!TurnEnd.LooksLikeQuestion("Do you like it? I do."), "a question answered by the same person");
     }
 
+    public static void AQuestionIsHeardThroughAClosingCourtesy()
+    {
+        foreach (var q in new[] { "What is your stack? Take your time.", "Do you like it? Take your time.", "Tell me about the project. No rush.",
+            "How did you test it? Just briefly.", "Why this company? I'm curious.", "What did you build? Feel free to go deep." })
+            Check(TurnEnd.LooksLikeQuestion(q), $"en: «{q}»");
+        Check(!TurnEnd.LooksLikeQuestion("Do you like it? I do."), "en: a real statement after the question");
+        Check(!TurnEnd.LooksLikeQuestion("Thanks for coming. Take your time."), "en: a courtesy alone is not a question");
+        Check(!TurnEnd.LooksLikeQuestion("Go ahead."), "en: only a courtesy");
+    }
+
+    public static void AQuestionIsHeardThroughAClosingCourtesyEs()
+    {
+        foreach (var q in new[] { "¿Cuál es tu stack? Tómate tu tiempo.", "Cuéntame de tu proyecto. Con calma.", "Cuál es tu stack? Sin prisa.", "¿Qué construiste? Adelante." })
+            Check(TurnEnd.LooksLikeQuestion(q), $"es: «{q}»");
+        Check(!TurnEnd.LooksLikeQuestion("Gracias por venir. Con calma."), "es: a courtesy after a statement");
+    }
+
+    public static void AQuestionIsHeardThroughAClosingCourtesyFr()
+    {
+        foreach (var q in new[] { "Quelle est votre stack ? Prenez votre temps.", "Parlez-moi de votre projet. Allez-y.", "Comment avez-vous testé ? Sans pression." })
+            Check(TurnEnd.LooksLikeQuestion(q), $"fr: «{q}»");
+        Check(!TurnEnd.LooksLikeQuestion("Merci d'être venu. Allez-y."), "fr: a courtesy after a statement");
+    }
+
+    public static void MoreWaysToAskWithoutAMark()
+    {
+        foreach (var q in new[] { "Talk me through your last project", "Give me an example of a bug you fixed", "I'd like to hear about your experience",
+            "I’d like to know how you test", "Let's talk about your last job" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"en: «{q}»");
+        foreach (var q in new[] { "Háblame de tu último proyecto", "Dime cuál es tu stack", "Explícame cómo lo probaste", "Descríbeme tu rol", "Me gustaría saber cómo trabajas" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"es: «{q}»");
+        foreach (var q in new[] { "Dites-moi votre stack", "Expliquez-moi comment vous testez", "Décrivez-moi votre rôle", "J'aimerais savoir comment vous travaillez" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"fr: «{q}»");
+    }
+
+    public static void TheOtherSideTalkingAboutItselfIsNotAQuestion()
+    {
+        foreach (var s in new[] { "What we're looking for is a senior engineer.", "When I joined the company, it was small.", "So what we do here is mostly backend.",
+            "Where I work, we use C# every day." })
+            Check(!TurnEnd.LooksLikeQuestion(s), $"en: «{s}»");
+        foreach (var s in new[] { "Quand j'ai rejoint l'équipe, tout était petit.", "Où je travaille, on utilise C# tous les jours.", "Comment ça marche ici, c'est simple." })
+            Check(!TurnEnd.LooksLikeQuestion(s), $"fr: «{s}»");
+        foreach (var q in new[] { "What is your stack", "How did you test it", "When can you start", "Where do you live", "Why would you leave", "Who was on the team", "How many people were on the team" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"still a question without the mark: «{q}»");
+        foreach (var q in new[] { "Quand avez-vous commencé", "Où travaillez-vous", "Quel est votre rôle", "Pourquoi avez-vous quitté" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"fr, still a question: «{q}»");
+    }
+
+    public static void AQuestionMarkAloneIsEnough()
+    {
+        Check(TurnEnd.LooksLikeQuestion("You worked with React?"), "en: no opener, only the mark");
+        Check(TurnEnd.LooksLikeQuestion("Vous avez travaillé avec React ?"), "fr: no opener, only the mark");
+        Check(!TurnEnd.LooksLikeQuestion("You worked with React."), "the same words as a statement");
+        Check(!TurnEnd.LooksLikeQuestion("Vous avez travaillé avec React."), "fr: the same words as a statement");
+    }
+
     // MARK: 002 · janela da conversa
 
     static TranscriptLine Said(string id, string src, string who = "them") => new() { Id = id, Src = src, Speaker = who, SrcLang = who == "me" ? "pt" : "en" };

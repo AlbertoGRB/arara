@@ -14,18 +14,34 @@ public sealed record Suggestion(string QuestionPt, IReadOnlyList<string> Points,
 /// already heard the pause at the end of the speech.
 public static class TurnEnd
 {
+    // An English interrogative word opens a question only with an auxiliary after it: "What do you…",
+    // not "What we do here is…" or "When I joined…". Spanish interrogatives carry an accent, which
+    // the statements ("cuando", "donde") don't. French ones need the verb inverted ("Où travaillez-vous"),
+    // not a subject ("Où je travaille").
     static readonly Regex Opener = new(
         @"^\s*(?:(?:so|and|ok|okay|well|alright|right|now|y|entonces|bueno|pues|et|alors|donc|bon)[,\s]+)*" +
-        @"(?:tell me|can you|could you|would you|do you|did you|have you|are you|what|how|why|when|where|which|who|walk me|describe|explain|" +
-        @"podrías|podría|puedes|cuéntame|cuénteme|qué|cómo|por qué|cuándo|dónde|cuál|" +
-        @"pouvez-vous|pourriez-vous|parlez-moi|racontez-moi|qu['’]est-ce|est-ce que|quel|quelle|quels|quelles|comment|pourquoi|quand|où|avez-vous)\b",
+        @"(?:tell me|talk me through|give me|i['’]d like to (?:hear|know)|let['’]s talk about|can you|could you|would you|do you|did you|have you|are you|walk me|describe|explain|" +
+        @"(?:what|how|why|when|where|which|who)\s+(?:is|are|was|were|do|does|did|can|could|would|will|have|has|had)|how\s+(?:long|many|much|often)|" +
+        @"podrías|podría|puedes|cuéntame|cuénteme|háblame|dime|explícame|descríbeme|me gustaría saber|qué|cómo|por qué|cuándo|dónde|cuál|" +
+        @"pouvez-vous|pourriez-vous|parlez-moi|racontez-moi|dites-moi|expliquez-moi|décrivez-moi|j['’]aimerais savoir|qu['’]est-ce|est-ce que|avez-vous|" +
+        @"(?:quels?|quelles?|comment|pourquoi|quand|où)\s+(?:(?:est|sont|était|étaient)\b|(?:\p{L}+\s+){0,2}\p{L}+-(?:t-)?(?:vous|tu|il|elle|on|ils|elles|nous|je)\b))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// The last sentence ends with a question mark, has a "¿", or starts the way a question does
-    /// in English, Spanish or French ("Tell me about…" has no mark).
+    // A short courtesy closing a turn: "Take your time." It says nothing about whether a question came before.
+    static readonly Regex Courtesy = new(
+        @"^\W*(?:(?:oh|ok|okay|so|and|please|y|pues|et|bon|alors)[,\s]+)*" +
+        @"(?:take your time|take a moment|go ahead|no rush|no hurry|no pressure|just briefly|briefly|i['’]m (?:just |really |very )?curious|i am (?:just |really )?curious|feel free(?: to [\p{L} ]{1,30})?|(?:whenever|when) you['’]re ready|" +
+        @"tómate tu tiempo|tomate tu tiempo|tómese su tiempo|con calma|sin prisa|sin presión|no hay prisa|adelante|cuando quieras|cuando estés listo|" +
+        @"prenez votre temps|prends ton temps|allez-y|vas-y|sans pression|pas de pression|pas de souci|sans hâte|quand vous voulez|brièvement|en quelques mots)" +
+        @"(?:[,\s]+(?:please|por favor|s['’]il vous plaît|s['’]il te plaît))?\W*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// The last sentence that isn't a closing courtesy ends with a question mark, has a "¿", or
+    /// starts the way a question does in English, Spanish or French ("Tell me about…" has no mark).
     public static bool LooksLikeQuestion(string text)
     {
         var sentences = Regex.Split(text.Trim(), @"(?<=[.!?。？])\s+").Where(s => s.Trim().Length > 0).ToList();
+        while (sentences.Count > 0 && Courtesy.IsMatch(sentences[^1])) sentences.RemoveAt(sentences.Count - 1);
         if (sentences.Count == 0) return false;
         var last = sentences[^1].Trim();
         return last.EndsWith('?') || last.EndsWith('？') || last.Contains('¿') || Opener.IsMatch(last);
