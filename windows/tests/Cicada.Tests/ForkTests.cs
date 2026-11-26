@@ -115,4 +115,19 @@ static partial class Tests
         }
         finally { Environment.SetEnvironmentVariable("CICADA_SHARE_SERVER", old); }
     }
+
+    // MARK: 001 · nome
+
+    public static void TheForkHasItsOwnName()
+    {
+        try
+        {
+            Strings.Load(Path.Combine(AppContext.BaseDirectory, "Resources"), "en");
+            Equal("Copiloto de Conversa", Strings.L("知了"), "tray, window titles (English UI)");
+        }
+        finally { Strings.Load(Path.Combine(AppContext.BaseDirectory, "Resources"), "zh-Hans"); }
+        Equal("Copiloto de Conversa", SetupPlan.DisplayName, "Settings › Apps");
+        Equal("Copiloto de Conversa", SetupPlan.ShortcutName("en"), "Start menu");
+        Check(SetupPlan.ShortcutNames.Contains("Cicada") && SetupPlan.ShortcutNames.Contains("知了"), "a reinstall still removes the old shortcuts");
+    }
 }

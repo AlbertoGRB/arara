@@ -31,11 +31,10 @@ public static class SetupPlan
         catch { return false; }
     }
 
-    /// The Start menu entry is named in the language of the UI at install time, so people find
-    /// what they see; the files and paths stay "Cicada" (Chinese names get mangled in downloads).
-    public static string ShortcutName(string language) => language == "zh-Hans" ? "知了" : "Cicada";
+    /// The fork's name in every language (spec 001); the files and paths stay "Cicada".
+    public static string ShortcutName(string language) => "Copiloto de Conversa";
     /// Every name a shortcut may have had, so a reinstall in another language leaves only one.
-    public static readonly string[] ShortcutNames = ["知了", "Cicada"];
-    /// Settings › Apps sorts and searches by name: both names, so either language finds it.
-    public const string DisplayName = "知了 Cicada";
+    public static readonly string[] ShortcutNames = ["Copiloto de Conversa", "知了", "Cicada"];
+    /// Settings › Apps sorts and searches by name.
+    public const string DisplayName = "Copiloto de Conversa";
 }

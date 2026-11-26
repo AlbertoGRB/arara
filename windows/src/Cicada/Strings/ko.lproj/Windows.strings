@@ -369,3 +369,6 @@
 "已停止记录；插好麦克风后再开始听。" = "기록을 멈췄습니다. 마이크를 다시 연결한 뒤 듣기를 시작하세요.";
 "听不到电脑的声音了" = "PC 소리를 더 이상 들을 수 없습니다";
 "已停止记录；稍后再开始听，或重启电脑后再试。" = "기록을 멈췄습니다. 잠시 후 다시 듣기를 시작하거나 PC를 다시 시작한 뒤 시도하세요.";
+
+/* Fork (spec 001): the visible name. Sentences that name the app keep the original. */
+"知了" = "Copiloto de Conversa";
