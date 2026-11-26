@@ -1030,6 +1030,7 @@ sealed class Controller
     {
         previewing?.Stop();
         var speaker = new DeviceSpeaker(PreviewOut);
+        Log.Debug($"preview: recording on {PreviewOut()?.Name ?? "no speaker"}");
         if (!speaker.Ready) return;
         previewing = speaker;
         try
@@ -1047,6 +1048,7 @@ sealed class Controller
     {
         previewing?.Stop();
         var speaker = new DeviceSpeaker(PreviewOut);
+        Log.Debug($"preview: cloned voice on {PreviewOut()?.Name ?? "no speaker"}");
         if (!speaker.Ready || !Ling.Clones) return false;
         previewing = speaker;
         Changed();
@@ -1625,6 +1627,50 @@ static class DebugServer
                 {
                     var file = arg[6..].Trim();
                     app.Dispatcher().BeginInvoke(() => VoiceCloneDialog.Open(app, app.Speak.Target, file.Length > 0 ? Wav.Bytes(Wav.Read(file)) : null));
+                    break;
+                }
+                // Fork: "ownvoice probe <ref.wav>|<what it says>|<out.wav>[|<line to speak>]": a line
+                // (the sample one by default) in a voice cloned from that clip, into a file. The clip is
+                // trimmed and cut as the dialog keeps it (heard again by Ming when cut, since the words
+                // given no longer match). Nothing is kept or played: for finding what the service
+                // accepts as a reference and whether it says a long line whole.
+                if (arg.StartsWith("probe "))
+                {
+                    var q = arg[6..].Split('|', 5);
+                    if (q.Length < 3) return new JsonObject { ["error"] = "ownvoice probe <ref.wav>|<text>|<out.wav>[|<line>[|<max s>]]" };
+                    var max = q.Length > 4 && double.TryParse(q[4].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var m) ? m : VoiceReference.MaxSeconds;
+                    var raw = Wav.Bytes(Wav.Read(q[0].Trim()));
+                    var outFile = q[2].Trim();
+                    var lang = app.Speak.Target;
+                    var say = q.Length > 3 && q[3].Trim() is { Length: > 0 } l ? l : VoiceCatalog.Sample(lang);
+                    _ = Task.Run(async () =>
+                    {
+                        var trimmed = VoicePace.Trim(raw);
+                        var refWav = VoicePace.Fit(trimmed, max);
+                        string said;
+                        try { said = refWav.Length == trimmed.Length ? q[1].Trim() : await app.Transcribe(refWav) ?? ""; }
+                        catch (LingException) { said = ""; }
+                        var got = new List<byte>();
+                        string result;
+                        try
+                        {
+                            await foreach (var chunk in app.Ling.Speech(say, null, VoiceCatalog.MingLanguage(lang), ("data:audio/wav;base64," + Convert.ToBase64String(refWav), said)))
+                                got.AddRange(chunk);
+                            result = $"{got.Count / 48000.0:F1} s of audio";
+                        }
+                        catch (LingException e) { result = $"failed {e.Message}"; }
+                        var samples = new short[got.Count / 2];
+                        Buffer.BlockCopy(got.ToArray(), 0, samples, 0, samples.Length * 2);
+                        File.WriteAllBytes(outFile, Wav.Bytes(samples, 24000));
+                        // Whether the whole line came out: Ming hears the result back and only the word
+                        // counts are logged (never the words).
+                        if (samples.Length > 24000)
+                        {
+                            try { result += $", heard back {VoicePace.Tokens(await app.Transcribe(Wav.Bytes(Wav.Read(outFile))) ?? "").Count} of {VoicePace.Tokens(say).Count} words"; }
+                            catch (LingException e) { result += $", hearing back failed {e.Message}"; }
+                        }
+                        Log.Debug($"ownvoice probe: reference {(raw.Length - 44) / 32000.0:F1} s kept as {(refWav.Length - 44) / 32000.0:F1} s, {said.Length} chars, line {say.Length} chars -> {result}");
+                    });
                     break;
                 }
                 var p = arg.Split('|', 2);

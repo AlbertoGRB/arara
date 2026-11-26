@@ -7,9 +7,10 @@ using static Cicada.Strings;
 
 namespace Cicada.App;
 
-/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a passage for
-/// 20–30 s (it stops by itself at 30) → Ming hears what was said → listen to the recording and to the
-/// clone speaking the room's language → 用这个声音 keeps it. Nothing is kept until then.
+/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a passage of about
+/// 12 s (it stops by itself only at 25, so it can always be read to the end; past 15 s it is cut at a
+/// pause, Ling's limit) → Ming hears what was kept → listen to the recording and to the clone speaking
+/// the room's language → 用这个声音 keeps it. Nothing is kept until then.
 sealed class VoiceCloneDialog
 {
     enum Phase { Idle, Recording, Checking, Failed, Ready }
@@ -26,7 +27,9 @@ sealed class VoiceCloneDialog
     DispatcherTimer? timer;
     DateTime started;
     double seconds;
-    bool saved, playingOriginal, playingClone;
+    bool saved, playingOriginal, playingClone, stopped;
+    // Fork: why the cloned voice didn't play, under the two rows (it used to just stop, mute).
+    string? cloneNote;
     // Updated ten times a second while recording, without rebuilding the dialog.
     ColumnDefinition? levelOn, levelOff, timeOn, timeOff;
     TextBlock? clock;
@@ -112,6 +115,7 @@ sealed class VoiceCloneDialog
     {
         app.StopPreview();
         failure = null;
+        cloneNote = null;
         seconds = 0;
         if (app.OwnVoiceMic() is not { } mic) { Fail(L("麦克风没收到声音，请检查麦克风权限")); return; }
         var r = new DeviceRecorder(mic.Id);
@@ -132,7 +136,7 @@ sealed class VoiceCloneDialog
             if (recorder is not { } rec) return;
             seconds = (DateTime.UtcNow - started).TotalSeconds;
             Show(rec.Level, Math.Min(1, seconds / VoiceReference.MaxSeconds));
-            if (seconds >= VoiceReference.MaxSeconds) _ = Finish();
+            if (seconds >= VoiceReference.StopSeconds) _ = Finish();
         };
         timer.Start();
     }
@@ -202,6 +206,7 @@ sealed class VoiceCloneDialog
         rows.Children.Add(Row(playingOriginal, accent: false, L("你的原声"), transcript, null, PlayOriginal));
         rows.Children.Add(Row(playingClone, accent: true, LF("用你的声音说%@", Ui.TargetName(target)), VoiceCatalog.Sample(target), L("对方会听到这个"), PlayClone));
         stack.Children.Add(Spaced(new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = rows }, 16));
+        if (cloneNote is not null) stack.Children.Add(Spaced(Ui.Text(cloneNote, 12, Palette.Danger), 10));
         if (!app.Ling.Clones) stack.Children.Add(Spaced(Ui.Text(L("需先在“AI 服务”中填入 Ling key，才能使用你自己的声音。"), 12, Palette.Danger), 10));
         stack.Children.Add(Spaced(Ui.Text(L("听起来不像或有杂音？换个安静的地方重录一次。录音仅保存在本机，可随时删除。"), 12, Palette.Tertiary), 12));
         var use = Ui.Button(L("用这个声音"), Save, Ui.Kind.Primary);
@@ -234,7 +239,7 @@ sealed class VoiceCloneDialog
     async void PlayOriginal()
     {
         if (wav is null) return;
-        if (playingOriginal || playingClone) { app.StopPreview(); return; }
+        if (playingOriginal || playingClone) { stopped = true; app.StopPreview(); return; }
         playingOriginal = true; Render();
         try { await app.PlayRecording(wav); } finally { playingOriginal = false; Render(); }
     }
@@ -242,9 +247,16 @@ sealed class VoiceCloneDialog
     async void PlayClone()
     {
         if (wav is null) return;
-        if (playingOriginal || playingClone) { app.StopPreview(); return; }
-        playingClone = true; Render();
-        try { await app.PreviewOwnVoice(wav, transcript, target); } finally { playingClone = false; Render(); }
+        if (playingOriginal || playingClone) { stopped = true; app.StopPreview(); return; }
+        playingClone = true; stopped = false; cloneNote = null; Render();
+        var played = false;
+        try { played = await app.PreviewOwnVoice(wav, transcript, target); }
+        finally
+        {
+            playingClone = false;
+            if (!played && !stopped) cloneNote = "Não saiu som com a sua voz: o serviço de voz não devolveu áudio para esta gravação. Grave de novo.";
+            Render();
+        }
     }
 
     void Save()

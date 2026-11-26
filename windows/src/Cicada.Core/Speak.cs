@@ -69,9 +69,12 @@ public static class VoiceCatalog
     /// to ZenMux is not sent there, and "system" saved where Windows has no voice for the language
     /// (Chinese Windows often has only Chinese ones) left the voice blank and 试听 silent (#22). The
     /// user's own voice without its recording or without Ling falls back the same way, and comes
-    /// back with them (AppModel.voiceID).
+    /// back with them (AppModel.voiceID). Fork: once recorded, the user's own voice is also what every
+    /// language not set otherwise uses (Alberto: the room always hears his voice, also after the
+    /// conversation moves to another language).
     public static string Chosen(AppSettings settings, string language, AIConfig config, bool speaks, bool windowsHasIt = true, bool clone = false) =>
-        settings.SpeakVoices.TryGetValue(Key(language), out var id) && Options(language, config, windowsHasIt, clone).Any(v => v.Id == id) ? id : DefaultId(language, config, speaks, windowsHasIt);
+        settings.SpeakVoices.TryGetValue(Key(language), out var id) && Options(language, config, windowsHasIt, clone).Any(v => v.Id == id) ? id
+        : clone ? CloneId : DefaultId(language, config, speaks, windowsHasIt);
 
     /// A short line to try a voice with, in the language it will speak.
     public static string Sample(string language) => Key(language) switch

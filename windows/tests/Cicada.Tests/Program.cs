@@ -2947,6 +2947,8 @@ static partial class Tests
         Equal("ming:US_Emma,ming:UK_George,ming:UK_Charlotte,system,clone", string.Join(",", VoiceCatalog.Options("en", ling, clone: true).Select(v => v.Id)), "offered last, once recorded");
         Check(!VoiceCatalog.Options("en", ling).Any(v => v.Id == "clone"), "not before");
         Equal("clone", VoiceCatalog.Chosen(s, "en", ling, true, clone: true), "used when recorded on Ling");
+        Equal("clone", VoiceCatalog.Chosen(new AppSettings(), "de", ling, true, clone: true), "and in every language not set otherwise (the room always hears the user's voice)");
+        Equal("system", VoiceCatalog.Chosen(new AppSettings { SpeakVoices = { ["en"] = "system" } }, "en", ling, true, clone: true), "a voice picked for a language still wins");
         Equal("ming:US_Emma", VoiceCatalog.Chosen(s, "en", ling, true, clone: false), "the default without the recording");
         Equal("cloud:Kore", VoiceCatalog.Chosen(s, "en", zen, true, clone: false), "and on another service");
         Check(AIProvider.Ling.Clones && !AIProvider.ZenMux.Clones && !AIProvider.OpenRouter.Clones && !AIProvider.Custom.Clones, "only Ling clones");
@@ -3014,18 +3016,45 @@ static partial class Tests
         }
         Check(VoiceCloneCheck.Passage("pt-BR").StartsWith("Oi, pessoal"), "a Portuguese speaker reads a Portuguese passage, not the English one");
         Check(VoiceCloneCheck.Passage("en").StartsWith("Hello everyone"), "other languages fall to the English passage");
-        var passage = VoiceCloneCheck.Passage("zh-CN")[..70];
-        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(9), _ => Task.FromResult<string?>(passage))).outcome, "under the 20 s minimum");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(22), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(22), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
-        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(24), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in about 23 s");
-        var (ok, text, kept) = await VoiceCloneCheck.Check(Spoken(24), _ => Task.FromResult<string?>(" " + passage + " "));
+        var passage = VoiceCloneCheck.Passage("zh-CN");
+        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(8), _ => Task.FromResult<string?>(passage))).outcome, "under the 8 s minimum");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(11), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(11), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
+        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in about 11 s");
+        var (ok, text, kept) = await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>(" " + passage + " "));
         Equal((VoiceCloneCheck.Outcome.Ready, passage), (ok, text), "an ordinary reading is kept with its words");
-        Equal(23.4, Math.Round((kept.Length - 44) / 32000.0, 2), "and without its quiet ends (23 s read, 0.2 s kept each side)");
-        // 18.5 s read and a 3 s pause before 读完了: 21.5 s recorded, but under 20 s of reading.
-        var paused = Spoken(18.5).Concat(new byte[16000 * 3 * 2]).ToArray();
+        Equal(11.4, Math.Round((kept.Length - 44) / 32000.0, 2), "and without its quiet ends (11 s read, 0.2 s kept each side)");
+        // 7.5 s read and a 3 s pause before 读完了: 10.5 s recorded, but under 8 s of reading.
+        var paused = Spoken(7.5).Concat(new byte[16000 * 3 * 2]).ToArray();
         BitConverter.GetBytes(paused.Length - 44).CopyTo(paused, 40);
         Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(paused, _ => Task.FromResult<string?>(passage))).outcome, "the minimum is of the reading");
+        // Read on for 20 s: still kept, but only what Ling clones from (it drops words, then goes
+        // mute, past ~16 s).
+        var (longOk, _, longKept) = await VoiceCloneCheck.Check(Spoken(20), _ => Task.FromResult<string?>(passage));
+        Equal(VoiceCloneCheck.Outcome.Ready, longOk, "a long reading is kept");
+        Check((longKept.Length - 44) / 32000.0 <= VoiceReference.MaxSeconds, $"at most {VoiceReference.MaxSeconds} s of it ({(longKept.Length - 44) / 32000.0:F2} s)");
+    }
+
+    public static void CutsALongReadingAtAPause()
+    {
+        // 0.5 s quiet, reading, a 0.5 s pause 2 s before Ling's limit, more reading to 19.5 s, 0.5 s
+        // quiet: 20 s in all, past the limit.
+        var pause = VoiceReference.MaxSeconds - 2;
+        var pcm = new short[16000 * 20];
+        for (var i = 0; i < pcm.Length; i++)
+        {
+            var t = i / 16000.0;
+            if (t >= 0.5 && t < pause || t >= pause + 0.5 && t < 19.5) pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
+        }
+        var cut = VoicePace.Fit(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
+        var seconds = (cut.Length - 44) / 32000.0;
+        Check(seconds <= VoiceReference.MaxSeconds, $"no longer than {VoiceReference.MaxSeconds} s ({seconds:F2})");
+        // Trimmed it starts 0.3 s later, so the reading before the pause ends at pause − 0.3 s and
+        // 0.2 s of the pause is kept after it: cut there, not mid-word at the limit.
+        Check(Math.Abs(seconds - (pause - 0.1)) < 0.05, $"cut in the pause ({seconds:F2} s)");
+        Equal(0, (int)BitConverter.ToInt16(cut, cut.Length - 2), "ends quiet");
+        var shortOne = Wav.Bytes(new short[16000 * 5]);
+        Check(VoicePace.Fit(shortOne, VoiceReference.MaxSeconds).SequenceEqual(shortOne), "a shorter one is left as it is");
     }
 
     public static void TrimsTheQuietEndsOfTheRecording()

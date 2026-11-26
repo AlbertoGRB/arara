@@ -3,16 +3,17 @@ using System.Text;
 namespace Cicada;
 
 /// The recording Ming clones the user's voice from (Voices.swift › VoiceReference): `voice\reference.wav`
-/// (16 kHz mono, 10–15 s) and `voice\reference.txt` (what it says, as Ming heard it) under the app's
+/// (16 kHz mono, 8–15 s) and `voice\reference.txt` (what it says, as Ming heard it) under the app's
 /// folder, sealed with DPAPI like the keys. Never in a record, an export or the log; it leaves the
 /// PC only inside a speech request to Ling.
 public sealed class VoiceReference(IKeyProtector protector, string? folder = null)
 {
-    /// A middle ground chosen for this fork (Configurações › Falar, Alberto picked ~30 s): every cloned
-    /// sentence sends the whole clip again, so a longer clip is a closer voice but slightly later
-    /// sentences. 20–30 s captures the way someone speaks without blowing the ~2 s target; the Mac used
-    /// 8–30 s (#32), the old fork 10–15 s. At 30 s the recording stops by itself.
-    public const double MinSeconds = 20, MaxSeconds = 30;
+    /// Fork: Ling clones from about 15 s at most. Measured 2026-11-26, trimmed clips cloning a
+    /// 34-word line heard back by Ming: 8–15.7 s said all 34 words; 19.4 s said 16; 25 and 42 s came
+    /// back with no audio and no error. That is why a 30 s recording made the clone mute. So 15 s is
+    /// what is kept and sent (VoicePace.Fit cuts a longer reading at a pause), and the recorder runs
+    /// to StopSeconds so nobody is cut off mid-passage.
+    public const double MinSeconds = 8, MaxSeconds = 15, StopSeconds = 25;
 
     public string Folder => folder ?? Path.Combine(Paths.Root, "voice");
     public string AudioFile => Path.Combine(Folder, "reference.wav");
@@ -152,6 +153,28 @@ public static class VoicePace
         return Cicada.Wav.Bytes(pcm, rate);
     }
 
+    /// Fork: a reading longer than `seconds` cut at its quietest 0.1 s (a pause between words) in
+    /// the 3 s before `seconds`, then trimmed again. The transcript is taken after, so it says what
+    /// was kept. Shorter readings come back as they are.
+    public static byte[] Fit(byte[] wav, double seconds, int rate = 16000)
+    {
+        var start = wav.Length >= 44 && wav[0] == 'R' && wav[1] == 'I' ? 44 : 0;
+        var limit = (int)(seconds * rate);
+        if ((wav.Length - start) / 2 <= limit) return wav;
+        var samples = Samples(wav);
+        int step = rate / 50, span = rate / 10, cut = limit;
+        var quietest = double.MaxValue;
+        for (var at = Math.Max(0, limit - 3 * rate); at + span <= limit; at += step)
+        {
+            double sum = 0;
+            for (var k = at; k < at + span; k++) sum += samples[k] * samples[k];
+            if (sum <= quietest) { quietest = sum; cut = at + span / 2; }  // the latest, keeping the most
+        }
+        var pcm = new short[cut];
+        Buffer.BlockCopy(wav, start, pcm, 0, cut * 2);
+        return Trim(Cicada.Wav.Bytes(pcm, rate), rate);
+    }
+
     /// The first and last 20 ms windows within 35 dB of the loudest one, and the window size; null
     /// when it is all quiet.
     static (int first, int last, int size)? SpeechWindows(float[] samples, double sampleRate)
@@ -207,11 +230,12 @@ public static class VoiceCloneCheck
 {
     public enum Outcome { Ready, TooShort, NotHeard, Slow }
 
-    /// `wav` comes back trimmed of the quiet at its ends (VoicePace.Trim): that is what is kept, and
-    /// the 10 s minimum is of the reading itself, not of the pause before 读完了.
+    /// `wav` comes back trimmed of the quiet at its ends (VoicePace.Trim) and no longer than what Ling
+    /// clones from (VoicePace.Fit): that is what is kept, and the minimum is of the reading itself,
+    /// not of the pause before 读完了.
     public static async Task<(Outcome outcome, string text, byte[] wav)> Check(byte[] recorded, Func<byte[], Task<string?>> transcribe)
     {
-        var wav = VoicePace.Trim(recorded);
+        var wav = VoicePace.Fit(VoicePace.Trim(recorded), VoiceReference.MaxSeconds);
         var (outcome, text) = await CheckTrimmed(wav, transcribe);
         return (outcome, text, wav);
     }
@@ -230,12 +254,14 @@ public static class VoiceCloneCheck
         return (Outcome.Ready, text);
     }
 
-    /// The passage to read, in the user's own language (Voices.swift › VoiceReference.passage).
+    /// The passage to read, in the user's own language (Voices.swift › VoiceReference.passage). Fork:
+    /// about 12 s at a meeting's pace (under the 15 s kept), with a greeting, a statement, a question
+    /// and a short close for the ways a voice rises and falls; the 30 s ones couldn't be finished.
     public static string Passage(string language) => VoiceCatalog.Key(language) switch
     {
-        "pt" => "Oi, pessoal, obrigado por entrarem. Hoje a gente vai passar pelo plano de lançamento do novo produto: o cronograma, o que ainda falta testar e como vamos avisar os clientes. Antes de começar, queria ouvir rápido como cada time está e se tem algum risco que eu precise saber agora. Depois eu mostro os números da última semana e a gente decide junto as próximas prioridades. Pode me interromper se algo não ficar claro. Então, vamos começar pela agenda que está na tela.",
-        "zh" => "大家好，我是这次会议的主持人。今天我们主要讨论新产品的上线计划，包括时间安排、测试范围和市场推广。在开始之前，我想先听听每个小组有没有需要现在知道的风险。之后我会分享上周的数据，我们一起确定接下来的优先事项。如果有不清楚的地方，随时打断我。那我们就从屏幕上的议程开始吧。",
-        "ja" => "皆さん、こんにちは。今日の会議では、新製品の発売計画について話し合います。スケジュール、テストの範囲、そしてマーケティングについて順番に確認しましょう。始める前に、各チームから今知っておくべきリスクがないか、簡単に聞かせてください。そのあとで先週の数字を共有し、次の優先事項を一緒に決めましょう。分かりにくいところがあれば、いつでも止めてください。それでは、画面のアジェンダから始めます。",
-        _ => "Hello everyone, thanks for joining. Today we'll walk through the launch plan for the new product: the schedule, what we still need to test, and how we'll tell people about it. Before we dive in, I'd like a quick read from each team on anything that might be a risk I should know now. After that, I'll share last week's numbers and we'll decide the next priorities together. Feel free to stop me if something isn't clear. Let's start with the agenda on the screen.",
+        "pt" => "Oi, pessoal, obrigado por entrarem! Hoje vamos ver o cronograma do lançamento e o que ainda falta testar. Alguém tem algum risco que eu precise saber agora? Então, vamos começar pela agenda.",
+        "zh" => "大家好，感谢参加今天的会议。我们先看一下上线时间表，再确认还有哪些需要测试。有什么风险吗？那我们开始吧。",
+        "ja" => "皆さん、こんにちは。今日は新製品の発売スケジュールと、まだテストが必要なところを確認します。知っておくべきリスクはありますか？では、始めましょう。",
+        _ => "Hello everyone, thanks for joining! Today we'll walk through the launch schedule and what we still need to test. Is there any risk I should know about right now? Okay, let's start with the agenda.",
     };
 }

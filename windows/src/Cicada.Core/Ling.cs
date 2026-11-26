@@ -775,6 +775,9 @@ public sealed class LingClient
             if (kind.Contains("event-stream") || c.IsLing)
             {
                 using var reader = new StreamReader(stream);
+                // Fork: a stream that ends without audio used to leave no trace (the cloned voice came
+                // back mute and the log said nothing). The first line that wasn't audio says why.
+                string? other = null;
                 while (true)
                 {
                     string? line;
@@ -783,10 +786,11 @@ public sealed class LingClient
                     if (line is null) break;
                     var pcm = SpeechChunk(line, out var done);
                     if (done) break;
-                    if (pcm is null) continue;
+                    if (pcm is null) { other ??= SpeechNote(line); continue; }
                     if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
                     yield return pcm;
                 }
+                if (chunks == 0) Log.Debug($"ai {c.Provider.Id}: voice came back without audio after {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms{(other is null ? "" : $" ({other})")}");
             }
             else if (kind.Contains("json"))
             {
@@ -865,6 +869,21 @@ public sealed class LingClient
         if (Str(obj["type"]) == "speech.audio.done") { done = true; return null; }
         if (Str(obj["audio"]) is not { Length: > 0 } b64) return null;
         try { return Convert.FromBase64String(b64); } catch (FormatException) { return null; }
+    }
+
+    /// What a voice-stream line without audio says, for the log: its type, code and error message,
+    /// never the rest (a reply could echo the sentence, and the log never holds meeting text).
+    public static string? SpeechNote(string line)
+    {
+        if (!line.StartsWith("data:")) return null;
+        JsonNode? node;
+        try { node = JsonNode.Parse(line[5..]); } catch (JsonException) { return "not JSON"; }
+        if (node is not JsonObject o) return "not an object";
+        var error = o["error"] as JsonObject;
+        var parts = new[] { Str(o["type"]), (error?["code"] ?? o["code"])?.ToJsonString(), Str(error?["message"]) ?? Str(o["error"]) ?? Str(o["message"]) }
+            .Where(p => !string.IsNullOrEmpty(p)).ToList();
+        var note = parts.Count > 0 ? string.Join(" / ", parts) : "keys " + string.Join(",", o.Select(kv => kv.Key));
+        return note.Length > 200 ? note[..200] : note;
     }
 
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
