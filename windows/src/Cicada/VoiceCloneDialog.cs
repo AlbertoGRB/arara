@@ -135,6 +135,14 @@ sealed class VoiceCloneDialog
         {
             if (recorder is not { } rec) return;
             seconds = (DateTime.UtcNow - started).TotalSeconds;
+            // Fork: a microphone that opened but sends nothing is said at once, not after the whole
+            // passage was read for "too short".
+            if (seconds >= 2.5 && rec.Captured == 0)
+            {
+                Log.Debug("voice clone: the microphone sends nothing");
+                Fail($"O microfone “{mic.Name}” não está mandando som. Desligue e ligue o fone de novo, ou escolha outro microfone em Configurações › Microfone, e grave de novo.");
+                return;
+            }
             Show(rec.Level);
             if (seconds >= VoiceReference.StopSeconds) _ = Finish();
         };

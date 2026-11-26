@@ -1739,6 +1739,23 @@ static class DebugServer
             case "fakemic": app.SetFakeMic(arg == "off" ? null : arg); break;
             // talkmic <name>: the talk key reads this input (with fakemic the WAV is still what is sent).
             case "talkmic": app.SetTalkMic(arg is "" or "off" ? null : arg); break;
+            // Fork: "miccheck": 1.5 s from every microphone, how much sound came and how loud (numbers
+            // and names only), for "recorded 0 s".
+            case "miccheck":
+                _ = Task.Run(() =>
+                {
+                    foreach (var d in Endpoints.All(Endpoints.Flow.Capture))
+                    {
+                        var r = new DeviceRecorder(d.Id);
+                        r.Start();
+                        Thread.Sleep(1500);
+                        var pcm = r.Stop();
+                        var peak = pcm.Length == 0 ? 0 : pcm.Max(s => Math.Abs((int)s)) / 32768.0;
+                        Log.Debug($"miccheck: {d.Name}: {pcm.Length / 16000.0:F2} s, peak {peak:F3}{(r.Error is { } e ? $", error {e}" : "")}");
+                    }
+                    Log.Debug("miccheck: done");
+                });
+                break;
             case "record": _ = app.RecordCable(arg); break;
             // 回放: "open <id> [transcript]", "play <seconds>|toggle|speed|follow|row <i>" (follow: 回到正在播放; row: a line
             // clicked), "recordaudio on|off".
