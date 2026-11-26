@@ -9,7 +9,8 @@ static partial class Tests
     public static void ProfileIsNeverVersioned()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !Path.Exists(Path.Combine(dir.FullName, ".git"))) dir = dir.Parent;
+        // The root is the folder with the .gitignore and the windows folder: a checkout may have no .git (an archive).
+        while (dir is not null && !(File.Exists(Path.Combine(dir.FullName, ".gitignore")) && Directory.Exists(Path.Combine(dir.FullName, "windows")))) dir = dir.Parent;
         Check(dir is not null, "inside the repository");
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
         var found = Directory.EnumerateFiles(dir!.FullName, "profile.md", options).ToList();
