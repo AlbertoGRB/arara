@@ -20,7 +20,7 @@ public static class Strings
     /// Dates in the app's language, not Windows': English Cicada on Chinese Windows writes "Nov 4".
     public static CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo("zh-CN");
 
-    /// Loads the table for `language` ("en", "ja", "ko"; anything else is Chinese) from
+    /// Loads the table for `language` ("en", "ja", "ko"; anything else is English, Chinese for zh) from
     /// `folder`/<lang>.lproj/Localizable.strings.
     public static void Load(string folder, string? language = null) =>
         Load(path => File.Exists(Path.Combine(folder, path)) ? File.ReadAllText(Path.Combine(folder, path), Encoding.UTF8) : null, language);
@@ -31,7 +31,8 @@ public static class Strings
     {
         var ui = language ?? CultureInfo.CurrentUICulture.Name;
         var head = ui.Split('-')[0];
-        Language = head is "en" or "ja" or "ko" ? head : "zh-Hans";
+        // The fork reads English on any language it has no table for (a Chinese UI only for Chinese).
+        Language = head is "en" or "ja" or "ko" ? head : head == "zh" ? "zh-Hans" : "en";
         Culture = CultureInfo.GetCultureInfo(Language switch { "en" => "en-US", "ja" => "ja-JP", "ko" => "ko-KR", _ => "zh-CN" });
         // The Mac's table, then the Windows-only strings over it (Windows.strings, same format).
         table = [];

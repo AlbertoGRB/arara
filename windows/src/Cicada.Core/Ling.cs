@@ -714,6 +714,13 @@ public sealed class LingClient
         return wait <= MaxPause ? wait : null;
     }
 
+    /// A 429 that says the account is out of credit (`insufficient_quota`), not that it is asking too fast.
+    static async Task<bool> OutOfQuota(HttpResponseMessage res, CancellationToken cancel)
+    {
+        try { return (await res.Content.ReadAsStringAsync(cancel)).Contains("insufficient_quota"); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException) { return false; }
+    }
+
     /// A Retry-After header in seconds: a delay or a date. Null when there is none.
     public static double? RetryAfterSeconds(System.Net.Http.Headers.RetryConditionHeaderValue? value, DateTimeOffset now) =>
         value?.Delta is { } d ? Math.Max(0, d.TotalSeconds)
@@ -757,7 +764,9 @@ public sealed class LingClient
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     Observe(new LingException(LingException.Kind.InvalidKey), 0, audio: false);
                     throw new LingException(LingException.Kind.InvalidKey);
-                case HttpStatusCode.TooManyRequests: throw new LingException(LingException.Kind.RateLimited);
+                case HttpStatusCode.TooManyRequests:
+                    if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
+                    throw new LingException(LingException.Kind.RateLimited);
                 default: Log.Debug($"ai {c.Provider.Id}: voice HTTP {(int)res.StatusCode}"); throw new LingException(LingException.Kind.Http, (int)res.StatusCode);
             }
             var kind = res.Content.Headers.ContentType?.MediaType ?? "";
@@ -928,6 +937,8 @@ public sealed class LingClient
                 // Chat reports it to the check (Observe), which stops every request after it.
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden: throw new LingException(LingException.Kind.InvalidKey);
                 case HttpStatusCode.TooManyRequests:
+                    // OpenAI answers 429 to an account with no credit left too: waiting won't help, so it is a 402.
+                    if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
                     throw new LingException(LingException.Kind.RateLimited, 429, RetryAfterSeconds(res.Headers.RetryAfter, DateTimeOffset.UtcNow));
                 default:
                     Log.Debug($"ling: HTTP {(int)res.StatusCode}");

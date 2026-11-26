@@ -130,6 +130,8 @@ static partial class Tests
         Equal("Copiloto de Conversa", SetupPlan.DisplayName, "Settings › Apps");
         Equal("Copiloto de Conversa", SetupPlan.ShortcutName("en"), "Start menu");
         Check(SetupPlan.ShortcutNames.Contains("Cicada") && SetupPlan.ShortcutNames.Contains("知了"), "a reinstall still removes the old shortcuts");
+        foreach (var lang in new[] { "en", "zh-Hans", "ja", "ko", "pt" })
+            Check(SetupPlan.ShortcutNames.Contains(SetupPlan.ShortcutName(lang)), $"the new name is in ShortcutNames ({lang}), or a reinstall leaves two shortcuts");
     }
 
     // MARK: 001 · latency.log
@@ -172,5 +174,172 @@ static partial class Tests
         Equal("sk-proj-fromenv000000", k.Read(), "the environment's key");
         Check(!File.Exists(Path.Combine(Paths.Root, "no-such-key")), "never written to disk");
         Equal(null, new AIKey(new PlainProtector(), Path.Combine(Paths.Root, "no-such-key")).Read(), "no value, no file: no key");
+    }
+
+    // MARK: 001 · achados da revisão
+
+    public static void ReasoningEffortGoesOnlyToModelsThatTakeIt()
+    {
+        var c = new AppSettings { AiProvider = "openai" }.AIConfig();
+        string? Effort(string model)
+        {
+            var body = new JsonObject { ["model"] = model };
+            c.Shape(body, 10);
+            return body["reasoning_effort"]?.GetValue<string>();
+        }
+        foreach (var m in new[] { "gpt-5.1", "gpt-5.4-mini", "gpt-5.12", "gpt-6", "gpt-6-mini" })
+            Equal<string?>("none", Effort(m), m + " takes none");
+        foreach (var m in new[] { "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-chat-latest", "gpt-5.0", "gpt-5.0-mini", "gpt-4o-mini", "gpt-audio-1.5" })
+            Equal<string?>(null, Effort(m), m + " refuses it");
+    }
+
+    public static async Task AReadySentenceIsNotAskedOfGoogleWhenItIsOff()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var google = new Service((_, _) => Status(200, "[[[\"oi\",\"hi\"]]]"));
+            var (ling, s) = Using(new Service((_, _) => Status(500)), "openai");
+            var t = new Translator(ling, google) { GoogleOff = s.GoogleOff };
+            Equal(null, await t.Translate("Can we ship on Friday?", "en", "pt", Translator.Kind.Sentence), "OpenAI failed: no translation");
+            Equal(0, google.Sent.Count, "nothing to translate.googleapis.com");
+            Check(t.SentencesUntranslated, "the bar is told sentences go untranslated");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task TheKeyCheckSpeaksOpenAI()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var svc = new Service((url, body) =>
+            {
+                if (url.EndsWith("/models")) return Status(200, "{\"data\":[{\"id\":\"gpt-5.4-mini\"},{\"id\":\"gpt-audio-1.5\"}]}");
+                var o = JsonNode.Parse(body)!.AsObject();
+                if (o.ContainsKey("max_tokens") || o.ContainsKey("temperature") || o["store"]?.GetValue<bool>() != false) return Status(400, "{\"error\":{\"message\":\"Unsupported parameter\"}}");
+                return Reply("ok");
+            });
+            var (ling, _) = Using(svc, "openai", "sk-proj-test0000000000");
+            var (state, _) = await ling.Check();
+            Equal(KeyState.Ok, state, "a good OpenAI key checks out: " + ling.Health.Summary);
+            Check(svc.Sent.Count >= 2, "text and hearing were both asked");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task OpenAIWithoutCreditIsNotBusy()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var svc = new Service((_, _) => Status(429, "{\"error\":{\"message\":\"You exceeded your current quota\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}"));
+            var (ling, _) = Using(svc, "openai", "sk-proj-test0000000000");
+            await ling.Check();
+            Equal<AICheck.Reason?>(AICheck.Reason.NoCredit, ling.Health.Failure?.Why, "no credit says so: " + ling.Health.Summary);
+            Check(!ling.Health.IsBusy, "not 'busy, retrying'");
+            Equal(1, svc.Sent.Count, "and it isn't asked again");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static void NoStateOfTheCheckSendsAnyoneToTheAuthorsSite()
+    {
+        Equal<string?>(null, AICheck.HelpUrl, "no proxy help page of the author's");
+        foreach (var why in Enum.GetValues<AICheck.Reason>())
+        {
+            var r = new AICheck();
+            r.Fail(AICheck.StepId.Key, why, 400);
+            Check(!r.Summary.Contains("indaloop"), "no state mentions the author's site: " + why);
+        }
+    }
+
+    public static void ForeignLanguagesFallToEnglishNotChinese()
+    {
+        var res = Path.Combine(AppContext.BaseDirectory, "Resources");
+        try
+        {
+            foreach (var ui in new[] { "pt-BR", "es-ES", "fr", "de-DE" })
+            {
+                Strings.Load(res, ui);
+                Equal("en", Strings.Language, ui + " reads English");
+                Equal("Copiloto de Conversa", Strings.L("知了"), ui + ": the name");
+                Equal("Live notes", Strings.L("实时纪要"), ui + ": English text, not Chinese");
+            }
+            Strings.Load(res, "zh-Hans");
+            Equal("zh-Hans", Strings.Language, "Chinese is still Chinese");
+            Equal("Copiloto de Conversa", Strings.L("知了"), "the name in Chinese UI");
+            Equal("实时纪要", Strings.L("实时纪要"), "the rest of the Chinese UI untouched");
+            Strings.Load(res, "zh-CN");
+            Equal("zh-Hans", Strings.Language, "zh-CN is Chinese too");
+            Strings.Load(res, "ja");
+            Equal("ja", Strings.Language, "Japanese stays");
+        }
+        finally { Strings.Load(res, "zh-Hans"); }
+    }
+
+    public static void ALanguageWithALineBreakIsUnknown()
+    {
+        var line = LatencyLog.Line("hear", 1, "en\n");
+        Equal("latency stage=hear ms=1 lang=und", line, "a trailing newline is not a language");
+        Check(!line.Contains('\n'), "one line, no break in it");
+    }
+
+    sealed class MuteVoice : ISystemVoice
+    {
+        public Task<(byte[] pcm, int rate)?> Speak(string text, string language) => Task.FromResult<(byte[], int)?>(null);
+        public bool Has(string language) => false;
+    }
+
+    static string[] LatencyLines() => File.Exists(LatencyLog.File_) ? File.ReadAllLines(LatencyLog.File_) : [];
+
+    public static async Task OnlyASpokenSentenceIsTimed()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0.01;
+        File.Delete(LatencyLog.File_);
+        try
+        {
+            const string said = "LANG: zh-CN\nORIGINAL: 我们周三能测完吗？\nTRANSLATION: Can we finish testing by Wednesday?";
+            var voiced = new Fake(body => body.Contains(LingClient.AudioModel) ? Reply(said)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data:{\"type\":\"speech.audio.delta\",\"audio\":\"AAABAA==\"}\n\ndata:{\"type\":\"speech.audio.done\"}\n\n") });
+            var ok = Speaker(Client(voiced), new NoVoice(), new AppSettings { SpeakFrom = "zh-CN" });
+            Check(await ok.Speak(Wav.Bytes(Tone(1)), new Sink()) is not null, "spoken");
+            var after = LatencyLines();
+            Equal(1, after.Length, "a spoken sentence is one line");
+            Check(after[0].StartsWith("latency stage=speak ms="), "stage=speak: " + after[0]);
+
+            // The translation came, but no voice could say it: nothing to time.
+            var broken = new Fake(body => body.Contains(LingClient.AudioModel) ? Reply(said) : new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            var ling = Client(broken);
+            var failed = new SpeakEngine(ling, new Translator(ling, new Fake(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))), new SessionStore(), new AppSettings { SpeakFrom = "zh-CN" }, () => "en", () => null, new MuteVoice());
+            Check(await failed.Speak(Wav.Bytes(Tone(1)), new Sink()) is null, "not spoken");
+            Equal(SpeakEngine.Phase.Failed, failed.State, "the bar says it failed");
+            Equal(1, LatencyLines().Length, "a failed speech isn't logged");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static async Task HearingWritesItsTimeToTheLog()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0.01;
+        File.Delete(LatencyLog.File_);
+        try
+        {
+            var fake = new Fake(_ => Reply("LANG: en\nORIGINAL: Can we ship on Friday?\nTRANSLATION: Podemos lançar na sexta?"));
+            var ling = Client(fake);
+            var store = new SessionStore();
+            var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "pt", SpeakerVoices = false });
+            var path = Path.Combine(Path.GetTempPath(), $"cicada-latency-{Environment.ProcessId}.wav");
+            File.WriteAllBytes(path, Wav.Bytes([.. Tone(2), .. Silence(1)]));
+            var source = new FileAudioSource(path, speed: 0);
+            var ended = new TaskCompletionSource();
+            source.Ended += _ => ended.TrySetResult();
+            engine.Start(source);
+            await ended.Task;
+            await Task.Delay(1500);
+            await engine.Stop();
+            Check(LatencyLines().Any(l => l.StartsWith("latency stage=hear ms=")), "a heard line is timed: " + string.Join(" | ", LatencyLines()));
+        }
+        finally { LingClient.Spacing = old; }
     }
 }
