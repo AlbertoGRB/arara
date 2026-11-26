@@ -217,9 +217,9 @@ public sealed class SpeakEngine
             Record(heard, text, to, pressedAt ?? DateTimeOffset.Now.AddSeconds(-(wav.Length - 44) / 32000.0));
             pressedAt = null;
             var voiced = await Voice(text, to, sink);
-            LatencyLog.Write("speak", (translatedAt - released).TotalMilliseconds, to);
             Log.Debug($"speak: {heard.Lang} → {to} via {LastVoice ?? "nothing"}, translated in {(translatedAt - released).TotalMilliseconds:F0} ms, voiced by {(DateTime.UtcNow - released).TotalMilliseconds:F0} ms");
             if (!voiced) return Fail(systemVoice.Has(to) ? Strings.L("没能发出声音") : Strings.L("这台电脑没有这种语言的声音，没有发出去"));
+            LatencyLog.Write("speak", (translatedAt - released).TotalMilliseconds, to);
             GroundTruth.Write("voz");
             State = Phase.Idle;
             Changed?.Invoke();

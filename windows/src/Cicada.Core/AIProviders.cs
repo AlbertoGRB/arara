@@ -164,6 +164,9 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
     /// Each service turns thinking off its own way (AIConfig.shape on the Mac). A custom service
     /// gets `chat_template_kwargs` (vLLM, SGLang and llama.cpp pass it to the chat template, which
     /// is how Qwen3 turns thinking off); `templateKwargs` false leaves it out for a server that refused it.
+    /// gpt-5.1 and newer (5.N, N ≥ 1) and gpt-6 accept "none"; gpt-5, -mini, -nano, -chat and 5.0 answer 400 to it.
+    static readonly Regex TakesNoEffort = new(@"^(gpt-6|gpt-5\.[1-9])", RegexOptions.IgnoreCase);
+
     public void Shape(JsonObject body, int maxTokens, bool templateKwargs = true)
     {
         if (Provider.Id == "openai")
@@ -173,7 +176,7 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
             // thinks before every line unless told not to.
             body["max_completion_tokens"] = maxTokens;
             body["store"] = false;
-            if (body["model"]?.GetValue<string>() is { } m && (m.StartsWith("gpt-5") || m.StartsWith("gpt-6"))) body["reasoning_effort"] = "none";
+            if (body["model"]?.GetValue<string>() is { } m && TakesNoEffort.IsMatch(m)) body["reasoning_effort"] = "none";
             return;
         }
         body["max_tokens"] = maxTokens;

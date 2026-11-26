@@ -511,6 +511,10 @@ sealed partial class SettingsWindow : Window
         yield return notesOn && check.IsBusy ? Row(L("实时纪要"), L("很忙"), "warn", L("会自动重试，纪要可能晚一点"))
             : notesOn ? Row(L("实时纪要"), uses, "ok", L("会中每 45 秒更新"))
             : Row(L("实时纪要"), off, "off", reason == AICheck.Reason.NoJSON ? L("这个服务不支持 JSON") : reason == AICheck.Reason.NoModel ? L("换一个模型后可用") : later);
+        // No Google anywhere with OpenAI (or a custom service kept to itself): the row says so in the fork's own words.
+        if (app.Settings.GoogleOff)
+            yield return textOn ? Row(L("翻译"), uses, "ok", app.Settings.AiProvider == "openai" ? "Só a OpenAI. Se ela falhar, a legenda mostra o original." : "Só o seu serviço. Se ele falhar, a legenda mostra o original.") : Row(L("翻译"), off, "off", ling.HasKey ? "Sem resposta do serviço, a legenda mostra o original." : "Sem chave, nada é traduzido.");
+        else
         yield return textOn ? Row(L("翻译"), uses, "ok", L("整句用它；不行时换 Google")) : Row(L("翻译"), "Google", "off", ling.HasKey ? L("先用 Google 翻译") : L("没有 key 时照常可用"));
         // 改正听错的词 (the Mac hides this row where the service hears, as here: Windows has no other
         // way to hear, so it is shown, and says what it costs: Ming's translation leaves no text

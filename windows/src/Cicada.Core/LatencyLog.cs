@@ -15,7 +15,7 @@ public static class LatencyLog
     public static string Line(string stage, double ms, string? lang)
     {
         if (!Stages.Contains(stage)) throw new ArgumentException("stage");
-        var code = lang is not null && Regex.IsMatch(lang, "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$") ? lang : "und";
+        var code = lang is not null && Regex.IsMatch(lang, @"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?\z") ? lang : "und";
         return $"latency stage={stage} ms={(int)Math.Round(Math.Max(0, ms))} lang={code}";
     }
 
