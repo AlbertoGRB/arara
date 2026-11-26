@@ -873,6 +873,7 @@ sealed class Controller
                 if (fakeMic is null) { Speak.Report(err == "denied" ? L("Windows 不让知了用麦克风：设置 › 隐私和安全性 › 麦克风") : L("麦克风打不开")); return; }
             }
         }
+        GroundTruth.Write("fala_inicio");
         Speak.BeginRecording();
         // What you say isn't someone in the room.
         foreach (var r in roomSources) r.Muted = true;

@@ -210,12 +210,14 @@ public sealed class SuggestEngine
             if (!waiting || !TurnEnd.QuestionDone(question, now() - heardAt, pause)) return;
             waiting = false;
         }
+        GroundTruth.Write("pergunta_fim");
         _ = Run();
     }
 
     /// "Sugerir agora" (button and F9): whatever was said last, now.
     public void SuggestNow()
     {
+        GroundTruth.Write("f9");
         lock (gate) waiting = false;
         _ = Run();
     }
@@ -245,7 +247,7 @@ public sealed class SuggestEngine
             var json = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
             if (SuggestPrompt.Parse(json, seconds) is not { } s) { Finish(mine, State.Failed, null, "A resposta veio num formato errado."); return; }
-            if (Finish(mine, State.Ready, s, null)) LatencyLog.Write("suggest", seconds * 1000, lang);
+            if (Finish(mine, State.Ready, s, null)) { LatencyLog.Write("suggest", seconds * 1000, lang); GroundTruth.Write("sugestao"); }
         }
         catch (Exception e) when (e is TimeoutException or OperationCanceledException)
         {

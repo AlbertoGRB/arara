@@ -164,6 +164,18 @@ static partial class Tests
         Equal(0.0, LatencyLog.Percentile([], 50), "nothing measured");
     }
 
+    // MARK: 002 · gabarito
+    public static void GroundTruthIsTimeAndEventOnly()
+    {
+        var line = GroundTruth.Line("sugestao", new DateTime(2026, 11, 26, 13, 5, 7, 123, DateTimeKind.Utc));
+        Equal("gabarito t=2026-11-26T13:05:07.123Z evento=sugestao", line, "exact format, UTC with ms");
+        var threw = false;
+        try { GroundTruth.Line("Why do you want this job?", DateTime.UtcNow); } catch (ArgumentException) { threw = true; }
+        Check(threw, "an unknown event is refused, so no conversation text can leak in");
+        foreach (var e in new[] { "pergunta_fim", "sugestao", "f9", "fala_inicio", "voz" })
+            Equal(true, GroundTruth.Line(e, DateTime.UtcNow).StartsWith("gabarito "), $"{e} is a known event");
+    }
+
     // MARK: 001 · linha de comando
 
     public static void AKeyCanLiveOnlyInMemory()

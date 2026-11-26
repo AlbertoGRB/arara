@@ -220,6 +220,7 @@ public sealed class SpeakEngine
             LatencyLog.Write("speak", (translatedAt - released).TotalMilliseconds, to);
             Log.Debug($"speak: {heard.Lang} → {to} via {LastVoice ?? "nothing"}, translated in {(translatedAt - released).TotalMilliseconds:F0} ms, voiced by {(DateTime.UtcNow - released).TotalMilliseconds:F0} ms");
             if (!voiced) return Fail(systemVoice.Has(to) ? Strings.L("没能发出声音") : Strings.L("这台电脑没有这种语言的声音，没有发出去"));
+            GroundTruth.Write("voz");
             State = Phase.Idle;
             Changed?.Invoke();
             return text;

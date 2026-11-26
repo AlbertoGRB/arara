@@ -39,4 +39,5 @@ server/.dev.vars
 # Fork (spec 002): the real profile lives in %APPDATA%\Cicada, never here. The bench's grades
 # quote suggestions made from it, so they stay local too.
 profile.md
+gabarito.log
 windows/tests/bench/notas.csv
