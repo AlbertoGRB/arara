@@ -117,8 +117,6 @@ public sealed class SuggestEngine
 {
     public enum State { Idle, Thinking, Ready, Failed }
 
-    /// "Avisar", said in the other side's language by SpeakEngine.SayText.
-    public const string Notice = "Aviso: estou usando tradução simultânea por inteligência artificial nesta conversa.";
     /// Seconds a suggestion may take before it counts as failed (spec 002).
     public const double Timeout = 5;
     /// The real profile: %APPDATA%\Cicada\profile.md, never in the repository.

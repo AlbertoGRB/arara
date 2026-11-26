@@ -1422,9 +1422,6 @@ sealed class Controller
         Changed();
     }
 
-    /// Fork (spec 002) "Avisar": the AI notice in the other side's language, into the call.
-    public void SayNotice() => _ = Speak.SayText(SuggestEngine.Notice, new DeviceSpeaker(Endpoints.Cable));
-
     public async Task Quit()
     {
         if (Listen.Listening) await StopListening();

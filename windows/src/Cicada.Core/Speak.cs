@@ -227,35 +227,6 @@ public sealed class SpeakEngine
         finally { one.Release(); }
     }
 
-    /// Fork (spec 002) "Avisar": a sentence typed in my language, translated into the meeting's and
-    /// spoken the interpreter's way, through the same queue and bar. Never spoken untranslated,
-    /// nor in my own language.
-    public async Task<string?> SayText(string text, ISpeechSink sink)
-    {
-        await one.WaitAsync();
-        try
-        {
-            var to = Target;
-            if (VoiceCatalog.Key(to) == VoiceCatalog.Key(MyLanguage)) return Fail("Aviso não enviado: a outra pessoa fala o seu idioma");
-            State = Phase.Translating; Said = text; Heard = Problem = null;
-            Changed?.Invoke();
-            var started = DateTime.UtcNow;
-            var said = await translator.Translate(text, MyLanguage, to, Translator.Kind.Sentence, Priority.Speak);
-            if (string.IsNullOrWhiteSpace(said)) return Fail(Strings.L("这句没翻译成 · 没有说出去"));
-            if (!sink.Ready) return Fail(Strings.L("没有虚拟麦克风 · 没有说出去"));
-            Heard = said;
-            State = Phase.Speaking;
-            Changed?.Invoke();
-            Record(new Heard(MyLanguage, text, said), said, to, DateTimeOffset.Now);
-            LatencyLog.Write("speak", (DateTime.UtcNow - started).TotalMilliseconds, to);
-            if (!await Voice(said, to, sink)) return Fail(Strings.L("没能发出声音"));
-            State = Phase.Idle;
-            Changed?.Invoke();
-            return said;
-        }
-        finally { one.Release(); }
-    }
-
     /// Something stopped the sentence before it got here (no mic, no virtual mic): say so on the bar.
     public void Report(string why) => Fail(why);
 

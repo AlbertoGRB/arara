@@ -25,8 +25,7 @@ sealed class SuggestionWindow : Window
         SourceInitialized += (_, _) => Native.MakeNonActivating(this);
         now = Ui.Button("Sugerir agora (F9)", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
         retry = Ui.Button("Tentar de novo", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
-        var notice = Ui.Button("Avisar", app.SayNotice, Ui.Kind.Standard, height: 32);
-        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, points, note, Ui.Row(8, now, retry, notice));
+        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, points, note, Ui.Row(8, now, retry));
         Content = Ui.Floating(new Border { Padding = new Thickness(14), Child = body }, Palette.Surface, 14);
         // Not focusable, but it can be moved off whatever it covers.
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
