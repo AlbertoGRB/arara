@@ -29,7 +29,7 @@ try { Directory.Delete(Paths.Root, true); } catch { }
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 
-static class Tests
+static partial class Tests
 {
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
     static void Equal<T>(T expected, T actual, string what)
