@@ -2,6 +2,7 @@
 // Program.cs; the fork's live here so upstream updates merge cleanly.
 using System.Net;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Cicada;
 
 static partial class Tests
@@ -129,5 +130,37 @@ static partial class Tests
         Equal("Copiloto de Conversa", SetupPlan.DisplayName, "Settings › Apps");
         Equal("Copiloto de Conversa", SetupPlan.ShortcutName("en"), "Start menu");
         Check(SetupPlan.ShortcutNames.Contains("Cicada") && SetupPlan.ShortcutNames.Contains("知了"), "a reinstall still removes the old shortcuts");
+    }
+
+    // MARK: 001 · latency.log
+
+    public static void LatencyLineCarriesNoText()
+    {
+        Equal("latency stage=hear ms=812 lang=en", LatencyLog.Line("hear", 812.4, "en"), "the frozen format");
+        Equal("latency stage=speak ms=1500 lang=es-419", LatencyLog.Line("speak", 1499.6, "es-419"), "rounded, region kept");
+        Equal("latency stage=suggest ms=0 lang=und", LatencyLog.Line("suggest", -3, "my salary is 10k"), "never text, even in the language field");
+        Equal("latency stage=hear ms=5 lang=und", LatencyLog.Line("hear", 5, null), "unknown language");
+        var threw = false;
+        try { LatencyLog.Line("Hello, how are you?", 1, "en"); } catch (ArgumentException) { threw = true; }
+        Check(threw, "only the three stages");
+    }
+
+    public static void LatencyLogAppendsLines()
+    {
+        var file = Path.Combine(Paths.Root, "latency.log");
+        File.Delete(file);
+        LatencyLog.Write("hear", 900, "fr");
+        LatencyLog.Write("suggest", 1800, "fr");
+        var lines = File.ReadAllLines(file);
+        Equal(2, lines.Length, "one line per stage");
+        Check(lines.All(l => Regex.IsMatch(l, "^latency stage=(hear|suggest|speak) ms=\\d+ lang=[a-z]{2,3}(-[A-Za-z0-9]+)?$|^latency stage=(hear|suggest|speak) ms=\\d+ lang=und$")), "every line in the format");
+    }
+
+    public static void PercentileIsNearestRank()
+    {
+        var ms = Enumerable.Range(1, 15).Select(i => (double)i * 100).ToList();
+        Equal(800.0, LatencyLog.Percentile(ms, 50), "p50 of 15");
+        Equal(1500.0, LatencyLog.Percentile(ms, 95), "p95 of 15 is the slowest");
+        Equal(0.0, LatencyLog.Percentile([], 50), "nothing measured");
     }
 }

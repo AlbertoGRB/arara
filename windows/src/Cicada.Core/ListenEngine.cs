@@ -359,6 +359,7 @@ public sealed class ListenEngine
             try
             {
                 heard = await translator.Hear(wav, Target, lang);
+                if (heard is not null) LatencyLog.Write("hear", (DateTime.UtcNow - started).TotalMilliseconds, heard.Lang);
                 Interlocked.Exchange(ref serverErrors, 0);
                 Problem = null;
             }
