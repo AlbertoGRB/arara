@@ -120,10 +120,11 @@ public static class SuggestPrompt
             var points = a.Select(p => p is JsonValue v && v.TryGetValue<string>(out var t) ? t.Trim() : "").Where(t => t.Length > 0).Take(5).ToList();
             if (points.Count == 0) return null;
             var question = o["pergunta"] is JsonValue q && q.TryGetValue<string>(out var qt) ? qt.Trim() : "";
-            var outside = o["foraDoPerfil"] is JsonValue f && f.TryGetValue<bool>(out var fb) && fb;
+            // "true" as a string counts: a flag that fails to read must not turn into "inside the profile".
+            var outside = o["foraDoPerfil"] is JsonValue f && (f.TryGetValue<bool>(out var fb) ? fb : f.TryGetValue<string>(out var fs) && fs.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
             return new Suggestion(question, points, outside, seconds);
         }
-        catch (JsonException) { return null; }
+        catch (Exception e) when (e is JsonException or ArgumentException) { return null; } // a repeated key is an ArgumentException
     }
 }
 

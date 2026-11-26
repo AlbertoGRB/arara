@@ -152,6 +152,15 @@ static partial class Tests
         Equal(3, conv.Split('\n').Length, "three lines: open, one speech, close");
     }
 
+    public static void SuggestParseSurvivesOddJson()
+    {
+        Equal(null, SuggestPrompt.Parse("{\"pontos\":[\"a\"],\"pontos\":[\"b\"]}", 1), "a repeated key is a bad answer, not a crash");
+        Check(SuggestPrompt.Parse("{\"pontos\":[\"a\"],\"foraDoPerfil\":\"true\"}", 1)!.OutsideProfile, "\"true\" as a string still means outside");
+        Check(SuggestPrompt.Parse("{\"pontos\":[\"a\"],\"foraDoPerfil\":\"True\"}", 1)!.OutsideProfile, "any case");
+        Check(!SuggestPrompt.Parse("{\"pontos\":[\"a\"],\"foraDoPerfil\":\"false\"}", 1)!.OutsideProfile, "\"false\" as a string means inside");
+        Check(SuggestPrompt.Parse("{\"pontos\":[\"a\"],\"foraDoPerfil\":true}", 1)!.OutsideProfile, "the plain bool still reads");
+    }
+
     public static void SuggestParseAcceptsOnlyPoints()
     {
         var s = SuggestPrompt.Parse("{\"pergunta\":\"Qual é a sua stack?\",\"pontos\":[\"C# e .NET no desktop\",\" \",\"Next.js e Supabase na web\"],\"foraDoPerfil\":false}", 1.4);
