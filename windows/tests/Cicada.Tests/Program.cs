@@ -3787,7 +3787,7 @@ static partial class Tests
             }
             return Status(404, "{\"code\":\"not_found\"}");
         });
-        var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", server, folder);
+        var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", server, folder) { Base = new Uri("https://share.test/") };
         var s = ShareSession();
         var shared = await client.Share(s, new ShareOptions { Password = "ruby-41-lake" }) as ShareOutcome.Shared;
         Check(shared is not null, "shared");

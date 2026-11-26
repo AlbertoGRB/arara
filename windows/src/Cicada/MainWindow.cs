@@ -540,10 +540,6 @@ sealed class MainWindow : Window
             tools.Children.Add(copy);
         }
         tools.Children.Add(Spaced(Small(Ui.Button(L("导出…"), () => Export(s), Ui.Kind.Standard, height: 32)), 8));
-        // Not while the meeting is still going, nor with nothing in it.
-        var share = Small(Ui.Button(L("分享…"), () => app.ShareSheet(s), Ui.Kind.Standard, height: 32));
-        share.IsEnabled = !live && (s.Lines.Count > 0 || hasNotes);
-        tools.Children.Add(Spaced(share, 8));
         Button? more = null;
         more = Ui.Button("···", () =>
         {

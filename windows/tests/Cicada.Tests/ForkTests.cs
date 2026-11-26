@@ -100,4 +100,19 @@ static partial class Tests
         }
         finally { Environment.SetEnvironmentVariable("CICADA_UPDATE_FEED", old); }
     }
+
+    public static async Task ShareHasNoServerOfItsOwn()
+    {
+        var old = Environment.GetEnvironmentVariable("CICADA_SHARE_SERVER");
+        Environment.SetEnvironmentVariable("CICADA_SHARE_SERVER", null);
+        try
+        {
+            var fake = new Service((_, _) => Status(500));
+            var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", fake, Path.Combine(Paths.Root, "share-none"));
+            Equal<Uri?>(null, client.Base, "no default server (never cicada.indaloop.app)");
+            Check(await client.Share(ShareSession(), new ShareOptions()) is ShareOutcome.Failed, "refused");
+            Equal(0, fake.Sent.Count, "no request at all");
+        }
+        finally { Environment.SetEnvironmentVariable("CICADA_SHARE_SERVER", old); }
+    }
 }
