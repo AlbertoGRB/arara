@@ -77,6 +77,12 @@ public sealed class AppSettings
     [JsonPropertyName("speakTo")] public string SpeakTo { get; set; } = "room";
     /// The voice for each language the room hears ("en" → "ming:US_Emma", or "system").
     [JsonPropertyName("speakVoices")] public Dictionary<string, string> SpeakVoices { get; set; } = [];
+    /// Fork: the audio devices the user can adapt (Configurações › Falar). MicDevice is the input
+    /// for my own voice while I hold the talk key ("" = Windows' default mic); VoiceOutput is where
+    /// the translated voice is played ("" = VB-Cable). Both hold an endpoint Id, and fall back to the
+    /// default when that device is gone, so a saved choice never leaves the app mute.
+    [JsonPropertyName("micDevice")] public string MicDevice { get; set; } = "";
+    [JsonPropertyName("voiceOutput")] public string VoiceOutput { get; set; } = "";
     /// The one-time "知了还在听" notice after the panel is first collapsed while listening.
     [JsonPropertyName("toldStillListening")] public bool ToldStillListening { get; set; }
     /// 结束会议 (MeetingEnd.cs), the Mac's keys: end when the meeting app hangs up; when nobody

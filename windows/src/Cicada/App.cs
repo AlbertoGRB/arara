@@ -863,7 +863,7 @@ sealed class Controller
     {
         if (!Settings.Speak || Speak.State is SpeakEngine.Phase.Recording or SpeakEngine.Phase.Translating) return;
         if (!Ling.HasKey) { Speak.Report(Ling.Config.IsLing ? L("需要 Ling key 才能说") : LF("需要 %@ 的 key 才能说", Ling.Config.Name)); return; }
-        if (Endpoints.Cable() is null) { Speak.Report(L("还没装虚拟麦克风，去设置里装一下")); return; }
+        if (VoiceOut() is null) { Speak.Report(L("还没装虚拟麦克风，去设置里装一下")); return; }
         // With a fake mic the WAV is what is sent; a dev talk mic still opens, to run the real capture.
         if (fakeMic is null || talkMic is not null)
         {
@@ -905,9 +905,16 @@ sealed class Controller
     }
 
     /// The talk key's microphone. Dev: `talkmic <name>` picks any input (the VM's only one is CABLE Output).
+    /// The user's own pick (Configurações › Falar) comes next, by Id; then Windows' default mic.
     Endpoints.Device? TalkMic() => talkMic is { } name
         ? Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Description == name || d.Name.StartsWith(name))
+        : Settings.MicDevice is { Length: > 0 } micId && Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Id == micId) is { } picked ? picked
         : Endpoints.Microphone();
+
+    /// Fork: where the translated voice is played — the device the user chose (Configurações › Falar),
+    /// or VB-Cable when none is chosen or the chosen one is gone. Null only when there is no output at all.
+    public Endpoints.Device? VoiceOut() =>
+        Settings.VoiceOutput is { Length: > 0 } id && Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == id) is { } d ? d : Endpoints.Cable();
 
     /// Ends the press's recording: what it heard, and whether through echo cancellation.
     (short[] pcm, bool echoCancelled) StopTalkMic()
@@ -958,7 +965,7 @@ sealed class Controller
         if (pcm.Length < Segmenter.Rate * 3 / 10) { Speak.Cancel(); return; }
         // Held but nothing said (a muted mic): Ming would make something up from the hiss.
         if (pcm.Max(x => Math.Abs((int)x)) < 300) { Speak.Report(L("没听到你说话，没有发出去")); return; }
-        _ = Speak.Speak(Wav.Bytes(pcm), new DeviceSpeaker(Endpoints.Cable), echoCancelled);
+        _ = Speak.Speak(Wav.Bytes(pcm), new DeviceSpeaker(VoiceOut), echoCancelled);
     }
 
     public enum PreviewResult { Played, Stopped, NoSpeaker, NoVoice, FellBack, Failed }

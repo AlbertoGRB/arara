@@ -117,6 +117,14 @@ sealed class MainWindow : Window
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(pill, true);
         Grid.SetColumnSpan(pill, 2);
         grid.Children.Add(pill);
+        // The fork: a visible way into the settings and the AI key, so no one has to find the tray.
+        var settingsButton = Ui.Button(L("设置"), app.ShowSettings, Ui.Kind.Pale, Icons.Gear, 30);
+        settingsButton.HorizontalAlignment = HorizontalAlignment.Right;
+        settingsButton.VerticalAlignment = VerticalAlignment.Top;
+        settingsButton.Margin = new Thickness(0, 7, 142, 0);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(settingsButton, true);
+        Grid.SetColumnSpan(settingsButton, 2);
+        grid.Children.Add(settingsButton);
         Content = Ui.Frameless(this, grid);
         // The pill's clock and level move while listening; nothing else needs a timer.
         tick.Tick += (_, _) => { if (app.Listen.Listening) Pill(); else { tick.Stop(); Pill(); } };

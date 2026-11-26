@@ -295,14 +295,28 @@ sealed partial class SettingsWindow : Window
                 : Ui.Stack(0, Card(null, LF("线上的人听到的声音（%@）", Ui.TargetName(target)), null, voice), PreviewNoteBox(note.Value)),
             OwnVoiceCard(target, chosen == VoiceCatalog.CloneId));
         yield return Label(L("麦克风"));
+        // Fork (Configurações › Falar): the user adapts the audio in and out. Labels in Portuguese —
+        // fork-only settings the Mac's string tables don't carry.
+        var inputs = new List<(string, string)> { ("", "Padrão do Windows") };
+        inputs.AddRange(Endpoints.All(Endpoints.Flow.Capture).Select(d => (d.Id, d.Name)));
+        var micValue = s.MicDevice is { Length: > 0 } mv && inputs.Any(i => i.Item1 == mv) ? mv : "";
+        var micPick = Card(null, "Meu microfone", "O que entra como a sua voz quando você segura a tecla de falar.",
+            Ui.Choice(inputs, micValue, v => { s.MicDevice = v; Save(); }, 280));
+        var outputs = Endpoints.All(Endpoints.Flow.Render)
+            .Select(d => (d.Id, Endpoints.IsCable(d) ? d.Name + "  ·  VB-Cable" : d.Name)).ToList();
+        var outValue = s.VoiceOutput is { Length: > 0 } ov && outputs.Any(o => o.Item1 == ov) ? ov : Endpoints.Cable()?.Id ?? "";
+        var outPick = Card(null, "A voz traduzida sai em",
+            cable ? "Deixe no VB-Cable para a voz entrar na chamada (e escolha “CABLE Output” como microfone no app da chamada). Escolha outra saída se usar outro sistema de áudio."
+                  : "Escolha a saída, ou instale o VB-Cable abaixo para a voz entrar na chamada.",
+            Ui.Choice(outputs, outValue, v => { s.VoiceOutput = v; Save(); }, 280));
         var mic = Card(null, L("译文送进会议"), cable ? L("在会议软件里把麦克风选成 CABLE Output") : L("需要装免费的 VB-Cable；装的时候 Windows 会请你确认"), cableControl);
         if (cable && Endpoints.SpeakerIsCable())
         {
             var strip = CableInstaller.SpeakerStrip(this, Render);
             strip.Margin = new Thickness(0, 4, 0, 12);
-            yield return Group(mic, strip);
+            yield return Group(micPick, outPick, mic, strip);
         }
-        else yield return Group(mic);
+        else yield return Group(micPick, outPick, mic);
     }
 
     // 按住说话's 更改: waiting for a key, and why the last one pressed can't be it.
