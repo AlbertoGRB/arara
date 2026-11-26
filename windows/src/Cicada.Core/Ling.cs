@@ -829,8 +829,8 @@ public sealed class LingClient
         }
         else
         {
-            // OpenRouter documents no `stream` (it streams the bytes anyway); ZenMux needs it.
-            if (c.Provider.Id != "openrouter") body["stream"] = true;
+            // OpenRouter and OpenAI document no `stream` (they stream the bytes anyway); ZenMux needs it.
+            if (c.Provider.Id is not ("openrouter" or "openai")) body["stream"] = true;
             var ids = c.Voices.Select(v => v.Id).ToList();
             body["voice"] = voice is not null && ids.Contains(voice) ? voice : ids.FirstOrDefault() ?? c.CustomVoice ?? "Kore";
         }

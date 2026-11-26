@@ -6,4 +6,62 @@ using Cicada;
 
 static partial class Tests
 {
+    // MARK: 001 · OpenAI como serviço
+
+    public static void OpenAIIsAService()
+    {
+        var p = AIProvider.Named("openai");
+        Equal("openai", p.Id, "named");
+        Check(AIProvider.All.Contains(p), "offered in Settings › AI Service");
+        Equal("https://api.openai.com/v1/", p.Base, "base");
+        var c = new AppSettings { AiProvider = "openai" }.AIConfig();
+        Equal("gpt-5.4-mini", c.TextModel, "a GPT-5.4 text model by default");
+        Equal("gpt-audio-1.5", c.HearModel, "hears with gpt-audio");
+        Equal("gpt-4o-mini-tts-2025-12-15", c.VoiceModel, "speaks with gpt-4o-mini-tts");
+        Check(c.Voices.Any(v => v.Id == "marin"), "OpenAI's own voices");
+        Check(!c.Voices.Any(v => v.Id == "Kore"), "no Gemini voices");
+    }
+
+    public static async Task OpenAIRequestShape()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            var svc = new Service((_, _) => Reply("ok"));
+            var (ling, _) = Using(svc, "openai", "sk-proj-test0000000000");
+            await ling.Chat("the content", "Translate.", Priority.Translate, maxTokens: 64);
+            await ling.Chat("the content", "Hear.", Priority.Translate, maxTokens: 64, model: "gpt-audio-1.5", audio: [1, 2, 3]);
+
+            var (url, body) = svc.Sent[0];
+            Equal("https://api.openai.com/v1/chat/completions", url, "chat completions");
+            var text = JsonNode.Parse(body)!.AsObject();
+            Equal(64, text["max_completion_tokens"]!.GetValue<int>(), "max_completion_tokens");
+            Check(!text.ContainsKey("max_tokens"), "no max_tokens (GPT-5.x refuses it)");
+            Check(!text.ContainsKey("temperature"), "no temperature (GPT-5.x takes only 1)");
+            Equal(false, text["store"]!.GetValue<bool>(), "nothing stored on OpenAI's side");
+            Equal("none", text["reasoning_effort"]!.GetValue<string>(), "GPT-5.x answers without thinking first");
+            Check(!text.ContainsKey("thinking") && !text.ContainsKey("reasoning") && !text.ContainsKey("chat_template_kwargs"), "no other service's switches");
+
+            var hear = JsonNode.Parse(svc.Sent[1].body)!.AsObject();
+            Equal("gpt-audio-1.5", hear["model"]!.GetValue<string>(), "the hear model");
+            Check(!hear.ContainsKey("reasoning_effort"), "gpt-audio isn't a reasoning model");
+            Equal(false, hear["store"]!.GetValue<bool>(), "nothing stored, audio too");
+            var part = hear["messages"]![1]!["content"]![0]!;
+            Equal("input_audio", part["type"]!.GetValue<string>(), "audio as input_audio");
+            Equal("AQID", part["input_audio"]!["data"]!.GetValue<string>(), "plain base64, no data URL");
+            Equal("wav", part["input_audio"]!["format"]!.GetValue<string>(), "wav");
+        }
+        finally { LingClient.Spacing = old; }
+    }
+
+    public static void OpenAISpeechBody()
+    {
+        var c = new AppSettings { AiProvider = "openai" }.AIConfig();
+        var body = LingClient.SpeechBody(c, "Hello", "cedar", null);
+        Equal("gpt-4o-mini-tts-2025-12-15", body["model"]!.GetValue<string>(), "model");
+        Equal("pcm", body["response_format"]!.GetValue<string>(), "pcm, 24 kHz");
+        Equal("cedar", body["voice"]!.GetValue<string>(), "the chosen voice");
+        Check(!body.ContainsKey("stream"), "no stream field (OpenAI doesn't document it)");
+        Equal("marin", LingClient.SpeechBody(c, "Hi", "Kore", null)["voice"]!.GetValue<string>(), "a voice OpenAI lacks falls back to the first");
+    }
 }

@@ -13,8 +13,8 @@ public sealed record CloudVoice(string Id, string Gender);
 /// the reference: Ming hears each stretch of audio and answers language, original and translation
 /// in one call, and only Ling clones the user's voice. The others are OpenAI-compatible and hear
 /// through an audio-input chat model with the same prompt (tools/audio-probe measured them against
-/// Ming, 2026-11: about as accurate, 0.5–2 s slower). OpenAI itself is left out: a port needs a
-/// model that hears, and its audio models are untested.
+/// Ming, 2026-11: about as accurate, 0.5–2 s slower). The fork adds OpenAI itself (gpt-audio hears,
+/// a GPT-5.x model translates, gpt-4o-mini-tts speaks); windows/tests/bench measures it.
 ///
 /// Recommended models come first in every menu and are the defaults. For hearing, the first is the
 /// one that wrote nothing for a clip without speech: a made-up line ends up in the notes and, when
@@ -41,13 +41,19 @@ public sealed record AIProvider(string Id, string Name, string? Base, string? Si
         [new("qwen/qwen3.8-omni-flash", "没人说话时不乱写"), new("bytedance/doubao-seed-2.0-mini", "更快"), new("google/gemini-3.1-flash-lite", "最快，偶尔把杂音写成字")],
         [new("google/gemini-3.8-flash-tts", "效果和价格最均衡"), new("google/gemini-3.8-flash-lite-tts", "更省")], Gemini);
 
+    /// The fork's service (spec 001): OpenAI end to end, with its own voices. Shape sends what
+    /// GPT-5.x accepts. Text models are the bench's candidates; the first is the default.
+    public static readonly AIProvider OpenAI = new("openai", "OpenAI", "https://api.openai.com/v1/", "https://platform.openai.com/api-keys",
+        [new("gpt-5.4-mini", "更准"), new("gpt-5.4-nano", "更快、更省")], [new("gpt-audio-1.5")], [new("gpt-4o-mini-tts-2025-12-15")],
+        [new("marin", "女"), new("cedar", "男"), new("coral", "女"), new("nova", "女"), new("ash", "男"), new("onyx", "男")]);
+
     /// Any OpenAI-compatible address (a company gateway, Ollama…). Its hear model must take audio
     /// in; voices only when the user names a speech model, else Windows speaks.
     public static readonly AIProvider Custom = new("custom", "其他（兼容 OpenAI）", null, null, [], [], [], []);
 
-    public static readonly AIProvider[] All = [Ling, OpenRouter, ZenMux, Custom];
+    public static readonly AIProvider[] All = [Ling, OpenRouter, ZenMux, OpenAI, Custom];
 
-    /// A service never named (or OpenAI, which the ports don't offer) is Ling.
+    /// A service never named is Ling.
     public static AIProvider Named(string? id) => All.FirstOrDefault(p => p.Id == id) ?? Ling;
 
     /// This computer: a key isn't needed.
@@ -160,6 +166,16 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
     /// is how Qwen3 turns thinking off); `templateKwargs` false leaves it out for a server that refused it.
     public void Shape(JsonObject body, int maxTokens, bool templateKwargs = true)
     {
+        if (Provider.Id == "openai")
+        {
+            // GPT-5.x refuses max_tokens and any temperature but 1 (HTTP 400). Chat Completions
+            // stores conversations by default on new accounts: never here. A reasoning model
+            // thinks before every line unless told not to.
+            body["max_completion_tokens"] = maxTokens;
+            body["store"] = false;
+            if (body["model"]?.GetValue<string>() is { } m && (m.StartsWith("gpt-5") || m.StartsWith("gpt-6"))) body["reasoning_effort"] = "none";
+            return;
+        }
         body["max_tokens"] = maxTokens;
         body["temperature"] = 0.2;
         if (IsLing) body["thinking"] = new JsonObject { ["type"] = "disabled" };

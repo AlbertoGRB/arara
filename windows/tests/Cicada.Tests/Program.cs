@@ -2016,7 +2016,7 @@ static partial class Tests
         var ling = new AppSettings().AIConfig();
         Equal(("Ming-3.0-audio-flash", "Ling-3.1-flash"), (ling.HearModel, ling.TextModel), "Ling");
         Equal("Ling-3.0-flash", new AppSettings { Model = "Ling-3.0-flash" }.AIConfig().TextModel, "Ling keeps its own key");
-        Equal("ling", AIProvider.Named("openai").Id, "OpenAI isn't offered: Ling");
+        Equal("openai", AIProvider.Named("openai").Id, "the fork offers OpenAI");
         Equal(0.6, AIProvider.Ling.Spacing, "Ling's gate");
         Equal(0.1, AIProvider.ZenMux.Spacing, "the aggregators'");
     }
