@@ -166,7 +166,7 @@ sealed class Controller
         // Fork (spec 002): every line recorded or grown goes to the suggestion engine, both sides
         // (the PC's and the room's engines write to the same store). Text goes to OpenAI, store off.
         Suggest = new SuggestEngine(
-            (prompt, cancel) => Ling.Chat(prompt, "Suggest.", Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout, cancel: cancel),
+            (prefix, conversation, cancel) => Ling.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout, cancel: cancel),
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null);
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };

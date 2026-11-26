@@ -56,8 +56,9 @@ public static class ConversationWindow
 }
 
 /// The suggestion prompt. `prefix` is the rules and the profile, the same in every call so
-/// OpenAI's prompt cache keeps it; `conversation` is the window, last. Both go in the system
-/// message (LingClient.Chat), the prefix first.
+/// OpenAI's prompt cache keeps it; `conversation` is the window. The prefix goes in the system
+/// message and the conversation in the user message (LingClient.Chat), so speech never sits in
+/// the instructions' role.
 public static class SuggestPrompt
 {
     public const string Rules = """
@@ -87,8 +88,8 @@ public static class SuggestPrompt
         return (prefix, b.ToString());
     }
 
-    /// A line can't close the data block nor open one of its own.
-    static string Data(string text) => text.Replace('<', '‹').Replace('>', '›');
+    /// A line can't close the data block, open one of its own, nor start a new "[eu]" line.
+    static string Data(string text) => text.Replace('<', '‹').Replace('>', '›').Replace('\r', ' ').Replace('\n', ' ');
 
     /// The model's JSON, or null when it has no points. Text around the object (a ```json fence)
     /// is ignored.
@@ -128,7 +129,7 @@ public sealed class SuggestEngine
     public string? Problem { get; private set; }
     public event Action? Changed;
 
-    readonly Func<string, CancellationToken, Task<string>> ask;
+    readonly Func<string, string, CancellationToken, Task<string>> ask;
     readonly Func<string?> profile;
     readonly Func<double> now;
     readonly double pause, timeout;
@@ -140,10 +141,10 @@ public sealed class SuggestEngine
     bool waiting;
     int generation;
 
-    /// `ask` sends the whole prompt and returns the model's JSON. `profile` reads profile.md, null
+    /// `ask(prefix, conversation, cancel)` sends the prompt and returns the model's JSON. `profile` reads profile.md, null
     /// when there is none. `now` is seconds on any clock; `pause` the silence a question waits
     /// (0 in the app: the line already comes after the pause).
-    public SuggestEngine(Func<string, CancellationToken, Task<string>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout)
+    public SuggestEngine(Func<string, string, CancellationToken, Task<string>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout)
     {
         this.ask = ask; this.profile = profile; this.pause = pause; this.timeout = timeout;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -200,7 +201,7 @@ public sealed class SuggestEngine
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
         try
         {
-            var json = await ask(prefix + conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
+            var json = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
             if (SuggestPrompt.Parse(json, seconds) is not { } s) { Finish(mine, State.Failed, null, "A resposta veio num formato errado."); return; }
             LatencyLog.Write("suggest", seconds * 1000, lang);
