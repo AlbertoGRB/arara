@@ -182,18 +182,117 @@ static partial class Tests
         Equal(1, asks, "the same line again is not new speech");
     }
 
+    /// The engine's clock is read right after `ask` returns, so a clock that sees `answered` done
+    /// proves the older call went past its answer. The answer completes on the caller's thread
+    /// (the source has no async continuations), so no wait is needed.
     public static async Task ALateAnswerIsDropped()
     {
         var first = new TaskCompletionSource<string>();
         int asks = 0;
-        var e = new SuggestEngine((_, _, _) => ++asks == 1 ? first.Task : Task.FromResult(Answer.Replace("C# e .NET", "segunda")), () => "perfil");
+        var passedTheAnswer = false;
+        var e = new SuggestEngine((_, _, _) => ++asks == 1 ? first.Task : Task.FromResult(Answer.Replace("C# e .NET", "segunda")), () => "perfil",
+            now: () => { if (first.Task.IsCompleted) passedTheAnswer = true; return 0; });
         e.Heard(Them("h1-0", "Tell me"));
         Equal(SuggestEngine.State.Thinking, e.Status, "asked at once");
         Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "Tell me about your last project"))), "the grown line asked again");
         first.SetResult(Answer);
-        await Task.Delay(50);
+        Check(passedTheAnswer, "the older call went past its answer");
         Equal("segunda", e.Current!.Points[0], "the older answer doesn't replace the newer one");
         Equal(2, asks, "two asks");
+    }
+
+    // MARK: 002 · uma chamada nova, o log de latência, o perfil que não abre
+
+    static void ClearLatency() { try { File.Delete(LatencyLog.File_); } catch (IOException) { } }
+    /// The suggest lines of latency.log; it may be mid-write, so it is opened shared.
+    static List<string> SuggestLatency()
+    {
+        if (!File.Exists(LatencyLog.File_)) return [];
+        using var file = new FileStream(LatencyLog.File_, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd().Split('\n').Where(l => l.StartsWith("latency stage=suggest ")).ToList();
+    }
+    static int SuggestLatencyLines() => SuggestLatency().Count;
+
+    public static async Task ANewCallStartsClean()
+    {
+        var sent = new List<string>();
+        var e = new SuggestEngine((_, conversation, _) => { sent.Add(conversation); return Task.FromResult(Answer); }, () => "perfil");
+        Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "Where did you work before?"))), "first call");
+        e.Heard(Said("m1-1", "Num banco.", "me"));
+        e.Reset();
+        Equal(SuggestEngine.State.Idle, e.Status, "idle again");
+        Equal(null, e.Current, "no answer left");
+        Equal(null, e.Problem, "no problem left");
+        Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "the second call reuses the id h1-0");
+        Equal(2, sent.Count, "two asks");
+        Check(sent[1].Contains("What is your stack?"), "the new line is there");
+        Check(!sent[1].Contains("Where did you work") && !sent[1].Contains("Num banco"), "nothing of the call before");
+    }
+
+    public static void AResetKeepsAWaitingQuestionFromFiring()
+    {
+        int asks = 0;
+        double t = 0;
+        var e = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => "perfil", now: () => t, pause: 1.2);
+        e.Heard(Them("h1-0", "What is your stack?"));
+        e.Reset();
+        t = 5; e.Tick();
+        Equal(0, asks, "the question of the old call never goes out");
+    }
+
+    public static async Task AResetDropsTheLateAnswerOfTheOldCall()
+    {
+        var late = new TaskCompletionSource<string>();
+        var passedTheAnswer = false;
+        var e = new SuggestEngine((_, _, _) => late.Task, () => "perfil", now: () => { if (late.Task.IsCompleted) passedTheAnswer = true; return 0; });
+        e.Heard(Them("h1-0", "What is your stack?"));
+        Equal(SuggestEngine.State.Thinking, e.Status, "asked");
+        e.Reset();
+        late.SetResult(Answer);
+        Check(passedTheAnswer, "the old call went past its answer");
+        Equal(SuggestEngine.State.Idle, e.Status, "still idle");
+        Equal(null, e.Current, "the old answer didn't come back");
+        await Task.CompletedTask;
+    }
+
+    public static async Task OnlyTheWinningAnswerIsTimed()
+    {
+        ClearLatency();
+        var e = new SuggestEngine((_, _, _) => Task.FromResult(Answer), () => "perfil");
+        Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "ready");
+        Check(SpinWait.SpinUntil(() => SuggestLatencyLines() == 1, 2000), "the winner logs one line");
+        Equal(1, SuggestLatencyLines(), "exactly one");
+
+        ClearLatency();
+        var late = new TaskCompletionSource<string>();
+        var passedTheAnswer = false;
+        var dropped = new SuggestEngine((_, _, _) => late.Task, () => "perfil", now: () => { if (late.Task.IsCompleted) passedTheAnswer = true; return 0; });
+        dropped.Heard(Them("h1-0", "What is your stack?"));
+        dropped.Reset();
+        late.SetResult(Answer);
+        Check(passedTheAnswer, "the old call went past its answer");
+        Equal(0, SuggestLatencyLines(), "a dropped answer logs nothing");
+        await Task.CompletedTask;
+    }
+
+    public static async Task ATimeoutIsTimedToo()
+    {
+        ClearLatency();
+        var e = new SuggestEngine(async (_, _, cancel) => { await Task.Delay(TimeSpan.FromSeconds(6), cancel); return Answer; }, () => "perfil", timeout: 0.2);
+        Equal(SuggestEngine.State.Failed, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "failed");
+        Check(SpinWait.SpinUntil(() => SuggestLatencyLines() == 1, 2000), "the timeout logs one line");
+        var line = SuggestLatency().Single();
+        Check(Regex.IsMatch(line, @"^latency stage=suggest ms=\d+ lang=en$"), $"only the time and the language: {line}");
+    }
+
+    public static async Task AProfileThatWontOpenFails()
+    {
+        int asks = 0;
+        var e = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => throw new IOException("locked"));
+        Equal(SuggestEngine.State.Failed, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "failed, not thinking for ever");
+        Check(e.Problem!.Contains("Não deu para ler o profile.md"), "says which file");
+        Equal(0, asks, "nothing sent");
     }
 
     public static async Task SuggestEngineWithoutProfileFails()

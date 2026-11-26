@@ -677,6 +677,8 @@ sealed class Controller
         Ending = null;
         problemNotified = false;
         endWatch = new MeetingEndWatch(EndConfig(), DateTimeOffset.Now);
+        // One reset per call, here: the room side joins this same meeting and writes to the same store.
+        Suggest.Reset();
         Listen.Start(source, room: source is GatedSource);
         if (Settings.HearsBoth && source is SystemAudioTap) StartRoomSide();
         ShowNotes();

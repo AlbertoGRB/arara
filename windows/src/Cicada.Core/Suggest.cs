@@ -169,6 +169,20 @@ public sealed class SuggestEngine
         Tick();
     }
 
+    /// A new call begins (App: when listening starts): nothing of the one before is kept, and an
+    /// answer still on its way from it is dropped. The ids restart in every call, so the old lines
+    /// would otherwise be taken for the new ones.
+    public void Reset()
+    {
+        lock (gate)
+        {
+            lines.Clear(); question = ""; questionLang = null; waiting = false;
+            generation++;
+            Status = State.Idle; Current = null; Problem = null;
+        }
+        Changed?.Invoke();
+    }
+
     /// The window's timer: a question that has waited its pause is sent.
     public void Tick()
     {
@@ -193,9 +207,17 @@ public sealed class SuggestEngine
         IReadOnlyList<TranscriptLine> window;
         string? lang;
         lock (gate) { mine = ++generation; window = ConversationWindow.Take(lines.ToList()); lang = questionLang; }
-        if (profile() is not { } text) { Finish(mine, State.Failed, null, "Sem perfil: crie o arquivo profile.md na pasta de dados do app."); return; }
+        string? text;
+        try { text = profile(); }
+        catch (Exception e)
+        {
+            Log.Debug($"suggest: profile not read {e.GetType().Name}");
+            Finish(mine, State.Failed, null, "Não deu para ler o profile.md.");
+            return;
+        }
+        if (text is null) { Finish(mine, State.Failed, null, "Sem perfil: crie o arquivo profile.md na pasta de dados do app."); return; }
         if (window.Count == 0) { Finish(mine, State.Failed, null, "Ainda não há fala para responder."); return; }
-        Finish(mine, State.Thinking, null, null);
+        if (!Finish(mine, State.Thinking, null, null)) return;
         var (prefix, conversation) = SuggestPrompt.Build(text, window);
         var started = now();
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
@@ -204,12 +226,12 @@ public sealed class SuggestEngine
             var json = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
             if (SuggestPrompt.Parse(json, seconds) is not { } s) { Finish(mine, State.Failed, null, "A resposta veio num formato errado."); return; }
-            LatencyLog.Write("suggest", seconds * 1000, lang);
-            Finish(mine, State.Ready, s, null);
+            if (Finish(mine, State.Ready, s, null)) LatencyLog.Write("suggest", seconds * 1000, lang);
         }
         catch (Exception e) when (e is TimeoutException or OperationCanceledException)
         {
-            Finish(mine, State.Failed, null, $"Demorou mais de {timeout:0.#} s.");
+            // A timeout counts too, or the p95 would only see the answers that came in time.
+            if (Finish(mine, State.Failed, null, $"Demorou mais de {timeout:0.#} s.")) LatencyLog.Write("suggest", (now() - started) * 1000, lang);
         }
         catch (Exception e)
         {
@@ -219,15 +241,16 @@ public sealed class SuggestEngine
     }
 
     /// Only the newest request speaks: an older one that answers late is dropped. While thinking,
-    /// the last points stay on screen.
-    void Finish(int mine, State state, Suggestion? s, string? problem)
+    /// the last points stay on screen. False when it was dropped.
+    bool Finish(int mine, State state, Suggestion? s, string? problem)
     {
         lock (gate)
         {
-            if (mine != generation) return;
+            if (mine != generation) return false;
             Status = state; Problem = problem;
             if (state != State.Thinking) Current = s;
         }
         Changed?.Invoke();
+        return true;
     }
 }
