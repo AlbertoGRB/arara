@@ -27,7 +27,7 @@ public sealed class PlainProtector : IKeyProtector
 /// Windows each file holds DPAPI-sealed bytes, "dpapi:" + base64, readable only by this Windows
 /// user. `service` says which one is in use, so switching services never deletes another's key;
 /// `file` pins one file (the CLI reads the Mac app's in place).
-public sealed class AIKey(IKeyProtector protector, string? file = null, Func<string>? service = null)
+public sealed class AIKey(IKeyProtector protector, string? file = null, Func<string>? service = null, string? value = null)
 {
     readonly Func<string> service = service ?? (() => "ling");
     public string File_ => file ?? Paths.KeyFile(service());
@@ -35,7 +35,8 @@ public sealed class AIKey(IKeyProtector protector, string? file = null, Func<str
     readonly Dictionary<string, string?> cache = [];
     readonly object gate = new();
 
-    public string? Read() => ReadAt(File_);
+    /// `value`: a key that lives only in memory (the fork's CLI reads OPENAI_API_KEY).
+    public string? Read() => value ?? ReadAt(File_);
 
     /// Another service's saved key, without switching to it (改用 Ling asks whether Ling has one).
     public string? Read(string service) => file is null ? ReadAt(Paths.KeyFile(service)) : null;

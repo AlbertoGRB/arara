@@ -163,4 +163,14 @@ static partial class Tests
         Equal(1500.0, LatencyLog.Percentile(ms, 95), "p95 of 15 is the slowest");
         Equal(0.0, LatencyLog.Percentile([], 50), "nothing measured");
     }
+
+    // MARK: 001 · linha de comando
+
+    public static void AKeyCanLiveOnlyInMemory()
+    {
+        var k = new AIKey(new PlainProtector(), Path.Combine(Paths.Root, "no-such-key"), value: "sk-proj-fromenv000000");
+        Equal("sk-proj-fromenv000000", k.Read(), "the environment's key");
+        Check(!File.Exists(Path.Combine(Paths.Root, "no-such-key")), "never written to disk");
+        Equal(null, new AIKey(new PlainProtector(), Path.Combine(Paths.Root, "no-such-key")).Read(), "no value, no file: no key");
+    }
 }

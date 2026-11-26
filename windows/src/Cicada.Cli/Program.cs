@@ -13,9 +13,12 @@
 //   cicada-cli segments <file.wav>       where the segmenter cuts (compare with ming_asr.py)
 //   cicada-cli roundtrip <session.json>…  reads and writes records, says if anything changed
 //
-// --provider ling|openrouter|zenmux|custom (default ling) and --hear / --text <model> pick the AI
-// service. Records go to CICADA_HOME (default: a temp folder). The key comes from CICADA_KEY_FILE,
-// else the Mac app's dev or release key file for that service; it is never printed.
+// --provider ling|openrouter|zenmux|openai|custom (default ling) and --hear / --text <model> pick
+// the AI service. Records go to CICADA_HOME (default: a temp folder). The key comes from
+// OPENAI_API_KEY for openai (the fork, on Windows), else CICADA_KEY_FILE, else the Mac app's dev or
+// release key file for that service; it is never printed nor written.
+//
+//   cicada-cli bench <clips folder> [--out report.md]   the fork's speed bench (windows/tests/bench)
 using System.Text.Json.Nodes;
 using Cicada;
 
@@ -30,7 +33,8 @@ if (Opt("--text", "") is { Length: > 0 } textModel) cliSettings.AiModels[provide
 var keyFile = Environment.GetEnvironmentVariable("CICADA_KEY_FILE")
     ?? new[] { "LiveSubs Dev", "LiveSubs" }.Select(d => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Application Support", d,
         provider == "ling" ? "ling-api-key" : "ai-key-" + provider)).FirstOrDefault(File.Exists);
-LingClient Client() => new(new AIKey(new PlainProtector(), keyFile), config: cliSettings.AIConfig);
+var envKey = provider == "openai" ? Environment.GetEnvironmentVariable("OPENAI_API_KEY") : null;
+LingClient Client() => new(new AIKey(new PlainProtector(), keyFile, value: envKey is { Length: > 0 } ? envKey : null), config: cliSettings.AIConfig);
 
 switch (args_[0])
 {
@@ -133,7 +137,7 @@ switch (args_[0])
         Log.Echo = args_.Contains("--log");
         var settings = cliSettings;
         var ling = Client();
-        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set CICADA_KEY_FILE)"); return 2; }
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set OPENAI_API_KEY or CICADA_KEY_FILE)"); return 2; }
         Console.WriteLine($"{provider}: hear {ling.Config.HearModel}, text {ling.Config.TextModel}");
         var store = new SessionStore();
         var notes = new NotesEngine(ling, store);
