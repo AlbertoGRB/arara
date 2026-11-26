@@ -34,3 +34,23 @@ public static class TurnEnd
     /// `silent`: seconds since the line arrived with no new speech after it.
     public static bool QuestionDone(string text, double silent, double pause) => silent >= pause && LooksLikeQuestion(text);
 }
+
+/// The conversation the model sees: the newest lines of both sides that fit in `maxChars`, in
+/// their order, never cut. The newest line is always there, even when it alone is longer.
+public static class ConversationWindow
+{
+    public static IReadOnlyList<TranscriptLine> Take(IReadOnlyList<TranscriptLine> all, int maxChars = 6000)
+    {
+        var picked = new List<TranscriptLine>();
+        var used = 0;
+        for (int i = all.Count - 1; i >= 0; i--)
+        {
+            var size = all[i].Src.Length;
+            if (picked.Count > 0 && used + size > maxChars) break;
+            picked.Add(all[i]);
+            used += size;
+        }
+        picked.Reverse();
+        return picked;
+    }
+}

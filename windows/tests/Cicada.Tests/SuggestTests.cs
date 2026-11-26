@@ -44,4 +44,18 @@ static partial class Tests
         Check(TurnEnd.LooksLikeQuestion("Great project. Tell me more about the database"), "the last sentence counts");
         Check(!TurnEnd.LooksLikeQuestion("Do you like it? I do."), "a question answered by the same person");
     }
+
+    // MARK: 002 · janela da conversa
+
+    static TranscriptLine Said(string id, string src, string who = "them") => new() { Id = id, Src = src, Speaker = who, SrcLang = who == "me" ? "pt" : "en" };
+
+    public static void ConversationWindowKeepsWholeLinesInOrder()
+    {
+        var all = new[] { Said("h1", new string('a', 10)), Said("m1", new string('b', 10), "me"), Said("h2", new string('c', 10)) };
+        Equal("m1,h2", string.Join(",", ConversationWindow.Take(all, 25).Select(l => l.Id)), "the newest that fit, in order");
+        Equal("h1,m1,h2", string.Join(",", ConversationWindow.Take(all, 30).Select(l => l.Id)), "all when they fit");
+        Equal("h2", string.Join(",", ConversationWindow.Take(all, 5).Select(l => l.Id)), "the newest line whole, even past the limit");
+        Check(ConversationWindow.Take(all, 25).All(l => l.Src.Length == 10), "never cut");
+        Equal(0, ConversationWindow.Take([], 100).Count, "nothing said");
+    }
 }
