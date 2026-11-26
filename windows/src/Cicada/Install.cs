@@ -138,6 +138,7 @@ static class Install
         k.SetValue("DisplayName", SetupPlan.DisplayName);
         k.SetValue("DisplayVersion", Controller.Version);
         k.SetValue("Publisher", "Alberto");
+        k.DeleteValue("URLInfoAbout", false);
         k.SetValue("DisplayIcon", $"{Exe},0");
         k.SetValue("InstallLocation", Folder);
         k.SetValue("UninstallString", $"\"{Exe}\" --uninstall");

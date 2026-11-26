@@ -100,7 +100,7 @@ static class AICheckView
             case AICheck.Reason.Unreachable:
                 // A proxy has nothing to do with a server on this PC or the local network.
                 if (AIProvider.IsNearby(ling.ServiceHost)) return recheck;
-                return [(L("怎么设置代理"), () => Open(AICheck.HelpUrl)), .. recheck];
+                return AICheck.HelpUrl is { } help ? [(L("怎么设置代理"), () => Open(help)), .. recheck] : recheck;
             case AICheck.Reason.InvalidKey or AICheck.Reason.MgmtKey:
                 return p.Site is { } site ? [(L("更换 key"), changeKey), (LF("打开 %@", ling.ServiceName), () => Open(site))] : [(L("更换 key"), changeKey)];
             case AICheck.Reason.NoCredit:
@@ -116,7 +116,7 @@ static class AICheckView
     }
 
     /// Where to add money: OpenRouter's credits page, else the service's own site.
-    public static string TopUp(AIProvider p) => p.Id == "openrouter" ? "https://openrouter.ai/settings/credits" : p.Site ?? "https://zenmux.ai";
+    public static string TopUp(AIProvider p) => p.Id == "openrouter" ? "https://openrouter.ai/settings/credits" : p.Id == "openai" ? "https://platform.openai.com/settings/organization/billing/overview" : p.Site ?? "https://zenmux.ai";
 
     public static void Open(string url)
     {
