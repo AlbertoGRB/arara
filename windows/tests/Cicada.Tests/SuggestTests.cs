@@ -99,4 +99,99 @@ static partial class Tests
         Equal(null, SuggestPrompt.Parse("{\"pergunta\":\"x\",\"pontos\":[]}", 1), "empty points");
         Equal(5, SuggestPrompt.Parse("{\"pontos\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]}", 1)!.Points.Count, "at most five");
     }
+
+    // MARK: 002 · motor
+
+    static TranscriptLine Them(string id, string text) => Said(id, text);
+    const string Answer = "{\"pergunta\":\"Qual é a sua stack?\",\"pontos\":[\"C# e .NET\",\"Next.js\",\"Supabase\"],\"foraDoPerfil\":false}";
+
+    /// Runs `start` and waits for the engine to leave Thinking.
+    static async Task<SuggestEngine.State> Settled(SuggestEngine e, Action start)
+    {
+        var done = new TaskCompletionSource<SuggestEngine.State>(TaskCreationOptions.RunContinuationsAsynchronously);
+        e.Changed += () => { if (e.Status is not SuggestEngine.State.Thinking) done.TrySetResult(e.Status); };
+        start();
+        return await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    public static async Task SuggestEngineReadyFromTheModel()
+    {
+        string? sent = null;
+        var e = new SuggestEngine((prompt, _) => { sent = prompt; return Task.FromResult(Answer); }, () => "## Stack\nC#");
+        Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "ready");
+        Equal("C# e .NET|Next.js|Supabase", string.Join("|", e.Current!.Points), "the model's points");
+        Check(sent!.Contains("## Stack") && sent.Contains("What is your stack?"), "profile and conversation sent");
+    }
+
+    public static async Task SuggestEngineFailsAfterTimeout()
+    {
+        // The spec's "a model that takes 6 s": the limit is 0.3 s here so the suite stays fast.
+        var e = new SuggestEngine(async (_, cancel) => { await Task.Delay(TimeSpan.FromSeconds(6), cancel); return Answer; }, () => "perfil", timeout: 0.3);
+        var started = DateTime.UtcNow;
+        Equal(SuggestEngine.State.Failed, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "failed");
+        Check((DateTime.UtcNow - started).TotalSeconds < 2, "at the limit, not when the model answers");
+        Check(e.Problem!.Contains("Demorou"), "says it took too long");
+    }
+
+    public static async Task SuggestNowNeedsNoPause()
+    {
+        int asks = 0;
+        var e = new SuggestEngine((_, _) => { asks++; return Task.FromResult(Answer); }, () => "perfil", now: () => 0, pause: 10);
+        e.Heard(Them("h1-0", "I worked at a bank for two years."));
+        e.Tick();
+        Equal(0, asks, "a statement waits for the user");
+        Equal(SuggestEngine.State.Ready, await Settled(e, e.SuggestNow), "on demand");
+        Equal(1, asks, "asked once");
+    }
+
+    public static void MyOwnLinesNeverTrigger()
+    {
+        int asks = 0;
+        var e = new SuggestEngine((_, _) => { asks++; return Task.FromResult(Answer); }, () => "perfil");
+        e.Heard(Said("m1", "E qual é o próximo passo?", "me"));
+        e.Tick();
+        Equal(0, asks, "my question is not theirs");
+        Equal(SuggestEngine.State.Idle, e.Status, "idle");
+    }
+
+    public static void NewSpeechRestartsTheWait()
+    {
+        int asks = 0;
+        double t = 0;
+        var e = new SuggestEngine((_, _) => { asks++; return Task.FromResult(Answer); }, () => "perfil", now: () => t, pause: 1.2);
+        e.Heard(Them("h1-0", "What is your stack?"));
+        t = 1.0; e.Heard(Them("h2-0", "And which database?"));
+        t = 1.5; e.Tick();
+        Equal(0, asks, "the second question restarted the wait");
+        t = 2.3; e.Tick();
+        Equal(1, asks, "sent after its own pause");
+        t = 5; e.Tick();
+        Equal(1, asks, "once");
+        e.Heard(Them("h2-0", "And which database?"));
+        t = 9; e.Tick();
+        Equal(1, asks, "the same line again is not new speech");
+    }
+
+    public static async Task ALateAnswerIsDropped()
+    {
+        var first = new TaskCompletionSource<string>();
+        int asks = 0;
+        var e = new SuggestEngine((_, _) => ++asks == 1 ? first.Task : Task.FromResult(Answer.Replace("C# e .NET", "segunda")), () => "perfil");
+        e.Heard(Them("h1-0", "Tell me"));
+        Equal(SuggestEngine.State.Thinking, e.Status, "asked at once");
+        Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "Tell me about your last project"))), "the grown line asked again");
+        first.SetResult(Answer);
+        await Task.Delay(50);
+        Equal("segunda", e.Current!.Points[0], "the older answer doesn't replace the newer one");
+        Equal(2, asks, "two asks");
+    }
+
+    public static async Task SuggestEngineWithoutProfileFails()
+    {
+        int asks = 0;
+        var e = new SuggestEngine((_, _) => { asks++; return Task.FromResult(Answer); }, () => null);
+        Equal(SuggestEngine.State.Failed, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "failed");
+        Check(e.Problem!.Contains("profile.md"), "says where the profile goes");
+        Equal(0, asks, "nothing sent without a profile");
+    }
 }

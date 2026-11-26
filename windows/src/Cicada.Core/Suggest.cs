@@ -109,3 +109,126 @@ public static class SuggestPrompt
         catch (JsonException) { return null; }
     }
 }
+
+/// The fork's suggestion engine (spec 002), without UI. It sees every line the store records or
+/// grows, sends the conversation once the other side's question is done (or on SuggestNow), and
+/// keeps the newest answer. `Changed` fires off the UI thread.
+public sealed class SuggestEngine
+{
+    public enum State { Idle, Thinking, Ready, Failed }
+
+    /// "Avisar", said in the other side's language by SpeakEngine.SayText.
+    public const string Notice = "Aviso: estou usando tradução simultânea por inteligência artificial nesta conversa.";
+    /// Seconds a suggestion may take before it counts as failed (spec 002).
+    public const double Timeout = 5;
+    /// The real profile: %APPDATA%\Cicada\profile.md, never in the repository.
+    public static string ProfileFile => Path.Combine(Paths.Root, "profile.md");
+
+    public State Status { get; private set; }
+    public Suggestion? Current { get; private set; }
+    /// Why the last one failed, in Portuguese (the window shows it).
+    public string? Problem { get; private set; }
+    public event Action? Changed;
+
+    readonly Func<string, CancellationToken, Task<string>> ask;
+    readonly Func<string?> profile;
+    readonly Func<double> now;
+    readonly double pause, timeout;
+    readonly object gate = new();
+    readonly List<TranscriptLine> lines = [];
+    string question = "";
+    string? questionLang;
+    double heardAt;
+    bool waiting;
+    int generation;
+
+    /// `ask` sends the whole prompt and returns the model's JSON. `profile` reads profile.md, null
+    /// when there is none. `now` is seconds on any clock; `pause` the silence a question waits
+    /// (0 in the app: the line already comes after the pause).
+    public SuggestEngine(Func<string, CancellationToken, Task<string>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout)
+    {
+        this.ask = ask; this.profile = profile; this.pause = pause; this.timeout = timeout;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        this.now = now ?? (() => clock.Elapsed.TotalSeconds);
+    }
+
+    /// Every line recorded or grown (App: SessionStore.Words). The same id with more text is the
+    /// same line growing and restarts the wait; the same text again changes nothing. My own lines
+    /// are context only.
+    public void Heard(TranscriptLine line)
+    {
+        lock (gate)
+        {
+            var i = lines.FindIndex(l => l.Id == line.Id);
+            if (i >= 0 && lines[i].Src == line.Src) return;
+            if (i >= 0) lines[i] = line.Copy(); else lines.Add(line.Copy());
+            if (lines.Count > 200) lines.RemoveRange(0, lines.Count - 200);
+            if (line.Speaker == "me") return;
+            question = line.Src; questionLang = line.SrcLang; heardAt = now();
+            waiting = TurnEnd.LooksLikeQuestion(line.Src);
+        }
+        Tick();
+    }
+
+    /// The window's timer: a question that has waited its pause is sent.
+    public void Tick()
+    {
+        lock (gate)
+        {
+            if (!waiting || !TurnEnd.QuestionDone(question, now() - heardAt, pause)) return;
+            waiting = false;
+        }
+        _ = Run();
+    }
+
+    /// "Sugerir agora" (button and F9): whatever was said last, now.
+    public void SuggestNow()
+    {
+        lock (gate) waiting = false;
+        _ = Run();
+    }
+
+    async Task Run()
+    {
+        int mine;
+        IReadOnlyList<TranscriptLine> window;
+        string? lang;
+        lock (gate) { mine = ++generation; window = ConversationWindow.Take(lines.ToList()); lang = questionLang; }
+        if (profile() is not { } text) { Finish(mine, State.Failed, null, "Sem perfil: crie o arquivo profile.md na pasta de dados do app."); return; }
+        if (window.Count == 0) { Finish(mine, State.Failed, null, "Ainda não há fala para responder."); return; }
+        Finish(mine, State.Thinking, null, null);
+        var (prefix, conversation) = SuggestPrompt.Build(text, window);
+        var started = now();
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
+        try
+        {
+            var json = await ask(prefix + conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
+            var seconds = now() - started;
+            if (SuggestPrompt.Parse(json, seconds) is not { } s) { Finish(mine, State.Failed, null, "A resposta veio num formato errado."); return; }
+            LatencyLog.Write("suggest", seconds * 1000, lang);
+            Finish(mine, State.Ready, s, null);
+        }
+        catch (Exception e) when (e is TimeoutException or OperationCanceledException)
+        {
+            Finish(mine, State.Failed, null, $"Demorou mais de {timeout:0.#} s.");
+        }
+        catch (Exception e)
+        {
+            Log.Debug($"suggest: failed {e.GetType().Name}");
+            Finish(mine, State.Failed, null, "Não deu para sugerir agora.");
+        }
+    }
+
+    /// Only the newest request speaks: an older one that answers late is dropped. While thinking,
+    /// the last points stay on screen.
+    void Finish(int mine, State state, Suggestion? s, string? problem)
+    {
+        lock (gate)
+        {
+            if (mine != generation) return;
+            Status = state; Problem = problem;
+            if (state != State.Thinking) Current = s;
+        }
+        Changed?.Invoke();
+    }
+}
