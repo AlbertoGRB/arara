@@ -194,4 +194,35 @@ static partial class Tests
         Check(e.Problem!.Contains("profile.md"), "says where the profile goes");
         Equal(0, asks, "nothing sent without a profile");
     }
+
+    // MARK: 002 · avisar
+
+    public static async Task NoticeIsSpokenTranslatedOrNotAtAll()
+    {
+        var old = LingClient.Spacing; LingClient.Spacing = 0;
+        try
+        {
+            const string english = "Notice: I am using AI simultaneous translation in this conversation.";
+            var svc = new Service((_, _) => Reply(english));
+            var settings = new AppSettings { AiCustomBase = "https://x.example/v1", AiModels = { ["custom"] = "m" }, SpeakFrom = "pt", SpeakTo = "room" };
+            var (ling, _) = Using(svc, "custom", s: settings);
+            var voice = new NoVoice();
+            var engine = new SpeakEngine(ling, new Translator(ling) { GoogleOff = true }, new SessionStore(), settings, () => "en", () => null, voice);
+            Equal(english, await engine.SayText(SuggestEngine.Notice, new Sink()), "translated into the meeting's language");
+            Equal(1, voice.Calls, "spoken (Windows' voice: no speech model on this service)");
+            Check(svc.Sent.Single().body.Contains("Aviso: estou usando"), "the Portuguese sentence went to the translator");
+
+            var mine = new SpeakEngine(ling, new Translator(ling) { GoogleOff = true }, new SessionStore(), new AppSettings { SpeakFrom = "pt", SpeakTo = "pt" }, () => "pt", () => null, voice);
+            Equal(null, await mine.SayText(SuggestEngine.Notice, new Sink()), "never in my own language");
+            Equal(1, voice.Calls, "nothing more spoken");
+
+            var blank = new Service((_, _) => Reply(""));
+            var (silent, _) = Using(blank, "custom", s: settings);
+            var nothing = new SpeakEngine(silent, new Translator(silent) { GoogleOff = true }, new SessionStore(), settings, () => "en", () => null, voice);
+            Equal(null, await nothing.SayText(SuggestEngine.Notice, new Sink()), "an empty translation is never spoken");
+            Equal(SpeakEngine.Phase.Failed, nothing.State, "and says so");
+            Equal(1, voice.Calls, "still nothing more spoken");
+        }
+        finally { LingClient.Spacing = old; }
+    }
 }
