@@ -280,7 +280,7 @@ sealed class Onboarding : Window
     /// Another service than Ling is chosen (用不了 Ling？): step 1 asks for its key instead.
     bool Other => app.Settings.AiProvider != "ling";
     /// What the page offers; a custom address is set up in 设置 › AI 服务.
-    static readonly string[] Others = ["openrouter", "zenmux"];
+    static readonly string[] Others = ["openai", "openrouter", "zenmux"];
 
     void Switch(string provider)
     {
