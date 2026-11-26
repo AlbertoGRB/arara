@@ -137,7 +137,7 @@ switch (args_[0])
         Environment.SetEnvironmentVariable("CICADA_HOME", Path.Combine(Path.GetTempPath(), "cicada-bench"));
         cliSettings.Target = "pt";
         var ling = Client();
-        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set OPENAI_API_KEY)"); return 2; }
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set {(provider == "openai" ? "OPENAI_API_KEY" : "CICADA_KEY_FILE")})"); return 2; }
         var clips = Directory.GetFiles(args_[1], "*.wav").Order().ToList();
         var rows = new List<(string clip, string lang, double hearMs, string src, string dst)>();
         foreach (var clip in clips)
@@ -184,7 +184,7 @@ switch (args_[0])
         Log.Echo = args_.Contains("--log");
         var settings = cliSettings;
         var ling = Client();
-        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set OPENAI_API_KEY or CICADA_KEY_FILE)"); return 2; }
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set {(provider == "openai" ? "OPENAI_API_KEY or " : "")}CICADA_KEY_FILE)"); return 2; }
         Console.WriteLine($"{provider}: hear {ling.Config.HearModel}, text {ling.Config.TextModel}");
         var store = new SessionStore();
         var notes = new NotesEngine(ling, store);
