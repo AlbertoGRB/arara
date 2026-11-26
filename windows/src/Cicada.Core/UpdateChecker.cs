@@ -27,8 +27,9 @@ public sealed class UpdateChecker
     /// a list or a single release; a file path or file:// URL works, for testing.
     /// The list, not `releases/latest`: a release that ships only the Mac, Android or Linux has no
     /// Windows zip, so the newest Windows release may be further down.
-    public string Feed { get; set; } = Environment.GetEnvironmentVariable("CICADA_UPDATE_FEED") is { Length: > 0 } f
-        ? f : "https://api.github.com/repos/wquguru/cicada/releases?per_page=20";
+    /// The fork has no feed of its own (spec 001): without CICADA_UPDATE_FEED nothing is asked,
+    /// and the author's releases never replace this build.
+    public string? Feed { get; set; } = Environment.GetEnvironmentVariable("CICADA_UPDATE_FEED") is { Length: > 0 } f ? f : null;
 
     /// The running version, three parts ("1.4.0"), from VERSION via Directory.Build.props.
     public string Current { get; set; } = "0";
@@ -77,10 +78,11 @@ public sealed class UpdateChecker
     /// False when the feed couldn't be reached or answered with something unexpected.
     public async Task<bool> Check()
     {
+        if (Feed is not { } feed) return false;
         if (Interlocked.Exchange(ref checking, 1) == 1) return true;
         try
         {
-            var text = await Read(Feed);
+            var text = await Read(feed);
             if (Decode(text) is not { } releases) { Log.Debug("update: feed unreadable"); return false; }
             var newest = NewestWindows(releases, Arch);
             LastChecked = DateTimeOffset.UtcNow;

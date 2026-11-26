@@ -82,4 +82,22 @@ static partial class Tests
         Check(Json.Read<AppSettings>("{\"recordAudio\":true}")!.RecordAudio, "an old choice to record is kept");
         Check(!Json.Read<AppSettings>("{}")!.RecordAudio, "settings without the field: off");
     }
+
+    // MARK: 001 · nada para o autor
+
+    public static async Task UpdatesAskNobodyWithoutAFeed()
+    {
+        var old = Environment.GetEnvironmentVariable("CICADA_UPDATE_FEED");
+        Environment.SetEnvironmentVariable("CICADA_UPDATE_FEED", null);
+        try
+        {
+            var fake = new Service((_, _) => Status(200, "[]"));
+            var u = new UpdateChecker(null, _ => { }, fake);
+            Equal<string?>(null, u.Feed, "no default feed (never api.github.com/repos/wquguru)");
+            Check(!await u.Check(), "nothing checked");
+            await u.CheckIfDue(TimeSpan.Zero);
+            Equal(0, fake.Sent.Count, "no request at all, not even when due");
+        }
+        finally { Environment.SetEnvironmentVariable("CICADA_UPDATE_FEED", old); }
+    }
 }
