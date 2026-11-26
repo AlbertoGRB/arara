@@ -271,13 +271,16 @@ static partial class Tests
         var res = Path.Combine(AppContext.BaseDirectory, "Resources");
         try
         {
-            foreach (var ui in new[] { "pt-BR", "es-ES", "fr", "de-DE" })
+            foreach (var ui in new[] { "es-ES", "fr", "de-DE" })
             {
                 Strings.Load(res, ui);
                 Equal("en", Strings.Language, ui + " reads English");
                 Equal("Copiloto de Conversa", Strings.L("知了"), ui + ": the name");
                 Equal("Live notes", Strings.L("实时纪要"), ui + ": English text, not Chinese");
             }
+            Strings.Load(res, "pt-BR");
+            Equal("pt", Strings.Language, "pt-BR reads Portuguese");
+            Equal("Copiloto de Conversa", Strings.L("知了"), "pt-BR: the name");
             Strings.Load(res, "zh-Hans");
             Equal("zh-Hans", Strings.Language, "Chinese is still Chinese");
             Equal("Copiloto de Conversa", Strings.L("知了"), "the name in Chinese UI");

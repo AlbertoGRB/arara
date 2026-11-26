@@ -50,8 +50,8 @@ public sealed class AppSettings
     /// The setup checklist (主窗口 › 还差几步): the onboarding heard the PC's sound / played the sample.
     [JsonPropertyName("heardSystemAudio")] public bool HeardSystemAudio { get; set; }
     [JsonPropertyName("sampleSeen")] public bool SampleSeen { get; set; }
-    /// The UI language: "system", "zh-Hans", "en", "ja" or "ko".
-    [JsonPropertyName("uiLanguage")] public string UiLanguage { get; set; } = "system";
+    /// The UI language: "system", "pt", "zh-Hans", "en", "ja" or "ko". The fork defaults to "pt".
+    [JsonPropertyName("uiLanguage")] public string UiLanguage { get; set; } = "pt";
     /// 字幕文字大小, in px.
     [JsonPropertyName("subtitleSize")] public int SubtitleSize { get; set; } = 24;
     /// 保存会议录音 (the Mac's key): keep what was heard as system.m4a in the meeting's folder.
