@@ -18,4 +18,30 @@ static partial class Tests
         Check(ignore.Contains("profile.md"), ".gitignore blocks profile.md");
         Check(File.Exists(Path.Combine(dir.FullName, "windows", "profile.example.md")), "the template is versioned");
     }
+
+    // MARK: 002 · fim da pergunta
+
+    public static void TurnEndNeedsAQuestion()
+    {
+        Check(TurnEnd.QuestionDone("What is your main stack?", 1.2, 1.2), "a question mark and the pause");
+        Check(!TurnEnd.QuestionDone("I worked on the billing team for two years.", 5, 1.2), "a statement never fires");
+        Check(!TurnEnd.QuestionDone("", 5, 1.2), "nothing said");
+    }
+
+    public static void TurnEndWaitsForThePause()
+    {
+        Check(!TurnEnd.QuestionDone("What is your main stack?", 0.5, 1.2), "a short pause waits");
+        Check(TurnEnd.QuestionDone("What is your main stack?", 0, 0), "no pause asked: at once");
+    }
+
+    public static void QuestionShapesWithoutAMark()
+    {
+        foreach (var q in new[] { "Tell me about your last project", "So, how did you test it", "¿Podrías contarme sobre tu experiencia",
+            "Cuéntame de tu último proyecto", "Parlez-moi de votre parcours", "Est-ce que vous avez travaillé en équipe" })
+            Check(TurnEnd.LooksLikeQuestion(q), $"a question: «{q}»");
+        foreach (var s in new[] { "Thanks, that makes sense.", "Gracias por venir.", "Merci beaucoup.", "Quelque chose a changé." })
+            Check(!TurnEnd.LooksLikeQuestion(s), $"not a question: «{s}»");
+        Check(TurnEnd.LooksLikeQuestion("Great project. Tell me more about the database"), "the last sentence counts");
+        Check(!TurnEnd.LooksLikeQuestion("Do you like it? I do."), "a question answered by the same person");
+    }
 }
