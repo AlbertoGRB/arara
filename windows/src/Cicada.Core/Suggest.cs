@@ -130,7 +130,9 @@ public static class SuggestPrompt
 
 /// The fork's suggestion engine (spec 002), without UI. It sees every line the store records or
 /// grows, sends the conversation once the other side's question is done (or on SuggestNow), and
-/// keeps the newest answer. `Changed` fires off the UI thread.
+/// keeps the newest answer. `Changed` fires on the thread that made the call (Heard, Tick,
+/// SuggestNow, Reset) or on the one `ask` resumes on; in the app that is the UI thread, where the
+/// DispatcherTimer ticks, and the window still hands its refresh to the dispatcher.
 public sealed class SuggestEngine
 {
     public enum State { Idle, Thinking, Ready, Failed }
