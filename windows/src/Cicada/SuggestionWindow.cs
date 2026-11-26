@@ -57,6 +57,10 @@ sealed class SuggestionWindow : Window
             SuggestEngine.State.Ready when c is not null => $"pronta · {c.Seconds:0.0} s",
             _ => "esperando uma pergunta",
         };
+        // Spec 006: who writes them, and when the reserve took over.
+        var route = app.Services.Suggest;
+        if (AIProvider.Find(route.InUse) is { } service)
+            state.Text += $" · {service.Name}{(route.OnReserve ? " (reserva)" : "")}";
         question.Text = c?.QuestionPt ?? "";
         question.Visibility = question.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         points.Children.Clear();

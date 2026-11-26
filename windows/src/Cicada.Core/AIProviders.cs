@@ -20,11 +20,12 @@ public sealed record CloudVoice(string Id, string Gender);
 /// one that wrote nothing for a clip without speech: a made-up line ends up in the notes and, when
 /// interpreting, in the room.
 public sealed record AIProvider(string Id, string Name, string? Base, string? Site,
-    AIModel[] TextModels, AIModel[] HearModels, AIModel[] VoiceModels, CloudVoice[] Voices, bool Clones = false, double Spacing = 0.1)
+    AIModel[] TextModels, AIModel[] HearModels, AIModel[] VoiceModels, CloudVoice[] Voices, bool Clones = false, double Spacing = 0.1,
+    bool TextOnly = false, bool JsonMode = true)
 {
     public bool HasVoices => VoiceModels.Length > 0;
 
-    static readonly CloudVoice[] Gemini = [new("Kore", "女"), new("Aoede", "女"), new("Charon", "男"), new("Puck", "男")];
+    static readonly CloudVoice[] GeminiVoices = [new("Kore", "女"), new("Aoede", "女"), new("Charon", "男"), new("Puck", "男")];
 
     // Ling allows ~2 request starts a second; the aggregators far more.
     public static readonly AIProvider Ling = new("ling", "Ling", "https://api.ant-ling.com/v1/", "https://chat.ant-ling.com/platform/api",
@@ -34,12 +35,12 @@ public sealed record AIProvider(string Id, string Name, string? Base, string? Si
     public static readonly AIProvider OpenRouter = new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/", "https://openrouter.ai/settings/keys",
         [new("inclusionai/ling-3.1-flash", "和 Ling 同款"), new("qwen/qwen3.8-flash", "中文好")],
         [new("qwen/qwen3.8-omni-flash", "没人说话时不乱写"), new("google/gemini-3.1-flash-lite", "最快，偶尔把杂音写成字")],
-        [new("google/gemini-3.8-flash-tts", "效果和价格最均衡"), new("google/gemini-3.8-flash-lite-tts", "更省")], Gemini);
+        [new("google/gemini-3.8-flash-tts", "效果和价格最均衡"), new("google/gemini-3.8-flash-lite-tts", "更省")], GeminiVoices);
 
     public static readonly AIProvider ZenMux = new("zenmux", "ZenMux", "https://zenmux.ai/api/v1/", "https://zenmux.ai/settings/keys",
         [new("inclusionai/ling-3.0-flash", "和 Ling 同款"), new("qwen/qwen3.8-flash", "中文好")],
         [new("qwen/qwen3.8-omni-flash", "没人说话时不乱写"), new("bytedance/doubao-seed-2.0-mini", "更快"), new("google/gemini-3.1-flash-lite", "最快，偶尔把杂音写成字")],
-        [new("google/gemini-3.8-flash-tts", "效果和价格最均衡"), new("google/gemini-3.8-flash-lite-tts", "更省")], Gemini);
+        [new("google/gemini-3.8-flash-tts", "效果和价格最均衡"), new("google/gemini-3.8-flash-lite-tts", "更省")], GeminiVoices);
 
     /// The fork's service (spec 001): OpenAI end to end, with its own voices. Shape sends what
     /// GPT-5.x accepts. Text models are the bench's candidates; the first is the default.
@@ -53,8 +54,31 @@ public sealed record AIProvider(string Id, string Name, string? Base, string? Si
 
     public static readonly AIProvider[] All = [Ling, OpenRouter, ZenMux, OpenAI, Custom];
 
+    // Fork (spec 006): services that only write text, for the suggestions. Neither hears nor
+    // speaks here, so they are never the service in use (AiProvider), only a function's.
+    // Checked against each one's documentation on 2026-11-26.
+
+    /// Gemini through its OpenAI-compatible address. Reasoning can't be turned off on 3.x and
+    /// newer, only kept minimal (Shape); 2.5 Flash is routed to 3.5 Flash-Lite from 2026-12-01.
+    public static readonly AIProvider Gemini = new("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", "https://aistudio.google.com/apikey",
+        [new("gemini-3.5-flash-lite", "Mais rápido"), new("gemini-3.8-flash", "Mais preciso")], [], [], [], TextOnly: true);
+
+    /// Claude through Anthropic's OpenAI compatibility layer, which takes no JSON mode (only a
+    /// strict schema) and no temperature below 1 on the 5.x models: the prompt asks for JSON.
+    public static readonly AIProvider Claude = new("claude", "Claude", "https://api.anthropic.com/v1/", "https://platform.claude.com/settings/keys",
+        [new("claude-haiku-5-5", "Mais rápido"), new("claude-sonnet-5", "Mais preciso")], [], [], [], TextOnly: true, JsonMode: false);
+
+    /// DeepSeek's own API (servers in China): thinking is on by default and turned off as on Ling.
+    public static readonly AIProvider DeepSeek = new("deepseek", "DeepSeek", "https://api.deepseek.com/", "https://platform.deepseek.com/api_keys",
+        [new("deepseek-flash", "Mais rápido"), new("deepseek-v4-pro", "Mais preciso")], [], [], [], TextOnly: true);
+
+    public static readonly AIProvider[] Thinkers = [Gemini, Claude, DeepSeek];
+
     /// A service never named is Ling.
     public static AIProvider Named(string? id) => All.FirstOrDefault(p => p.Id == id) ?? Ling;
+
+    /// Any service a function can use, the text-only ones too; null for an unknown id.
+    public static AIProvider? Find(string? id) => All.Concat(Thinkers).FirstOrDefault(p => p.Id == id);
 
     /// This computer: a key isn't needed.
     public static bool IsLocal(string hostOrUrl) => Host(hostOrUrl) is "localhost" or "127.0.0.1" or "::1";
@@ -112,6 +136,8 @@ public sealed record AIProvider(string Id, string Name, string? Base, string? Si
             foreach (var m in data.OfType<JsonObject>())
             {
                 if (Str(m["id"]) is not { Length: > 0 } id || id.EndsWith(":batch")) continue;
+                // Gemini may list "models/gemini-…"; requests name the model without it.
+                if (id.StartsWith("models/")) id = id["models/".Length..];
                 var arch = m["architecture"] as JsonObject;
                 var ins = Strs(m["input_modalities"] ?? arch?["input_modalities"]);
                 var outs = Strs(m["output_modalities"] ?? arch?["output_modalities"]);
@@ -166,6 +192,7 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
     /// is how Qwen3 turns thinking off); `templateKwargs` false leaves it out for a server that refused it.
     /// gpt-5.1 and newer (5.N, N ≥ 1) and gpt-6 accept "none"; gpt-5, -mini, -nano, -chat and 5.0 answer 400 to it.
     static readonly Regex TakesNoEffort = new(@"^(gpt-6|gpt-5\.[1-9])", RegexOptions.IgnoreCase);
+    static readonly Regex ClaudeStopsThinking = new(@"^claude-(haiku-5|sonnet-5$|sonnet-5-\d{8})", RegexOptions.IgnoreCase);
 
     public void Shape(JsonObject body, int maxTokens, bool templateKwargs = true)
     {
@@ -179,9 +206,19 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
             if (body["model"]?.GetValue<string>() is { } m && TakesNoEffort.IsMatch(m)) body["reasoning_effort"] = "none";
             return;
         }
+        var model = body["model"]?.GetValue<string>() ?? "";
         body["max_tokens"] = maxTokens;
+        if (Provider.Id == "claude")
+        {
+            // No temperature: the 5.x models answer 400 to anything but 1. Haiku 5.5 and Sonnet 5
+            // think by default and take "disabled"; Sonnet 5.5 and Opus 5.5 refuse it.
+            if (ClaudeStopsThinking.IsMatch(model)) body["thinking"] = new JsonObject { ["type"] = "disabled" };
+            return;
+        }
         body["temperature"] = 0.2;
-        if (IsLing) body["thinking"] = new JsonObject { ["type"] = "disabled" };
+        if (IsLing || Provider.Id == "deepseek") body["thinking"] = new JsonObject { ["type"] = "disabled" };
+        // Only 2.5 turns reasoning off; 3.x and newer keep it minimal.
+        else if (Provider.Id == "gemini") body["reasoning_effort"] = model.StartsWith("gemini-2.5-flash") ? "none" : "minimal";
         else if (Provider.Id is "openrouter" or "zenmux") body["reasoning"] = new JsonObject { ["enabled"] = false };
         else if (Provider.Id == "custom" && templateKwargs) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
     }
@@ -209,9 +246,18 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
     }
 
     /// The service, its address and models from the app's settings.
-    public static AIConfig From(AppSettings s)
+    public static AIConfig From(AppSettings s) => Build(s, AIProvider.Named(s.AiProvider));
+
+    /// Another service a function uses (spec 006), with the models chosen for it in settings.
+    public static AIConfig For(AppSettings s, string id) => Build(s, AIProvider.Find(id) ?? AIProvider.Ling);
+
+    static AIConfig Build(AppSettings s, AIProvider p)
     {
-        var p = AIProvider.Named(s.AiProvider);
+        if (p.TextOnly)
+        {
+            var chosen = s.AiModels.TryGetValue(p.Id, out var t) ? t.Trim() : "";
+            return new(p, p.Base, chosen.Length > 0 ? chosen : p.TextModels[0].Id, "");
+        }
         if (p.Id == "ling")
         {
             var text = p.TextModels.Any(m => m.Id == s.Model) ? s.Model : p.TextModels[0].Id;

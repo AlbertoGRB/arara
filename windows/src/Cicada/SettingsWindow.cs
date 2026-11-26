@@ -51,7 +51,8 @@ sealed partial class SettingsWindow : Window
         scroll.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0 && scroll.Content is FrameworkElement p) p.Width = PageWidth(); };
         app.Ling.Changed += OnLingChanged;
         app.OwnVoice.Changed += OnLingChanged;
-        Closed += (_, _) => { app.Ling.Changed -= OnLingChanged; app.OwnVoice.Changed -= OnLingChanged; };
+        app.Services.Changed += OnServicesChanged;
+        Closed += (_, _) => { app.Ling.Changed -= OnLingChanged; app.OwnVoice.Changed -= OnLingChanged; app.Services.Changed -= OnServicesChanged; };
         // While a talk key is being chosen no key reaches any app: leaving the window ends it.
         Deactivated += (_, _) => StopChoosingKey();
         Closed += (_, _) => { if (choosingKey) app.StopChoosingTalkKey(); };
@@ -59,6 +60,9 @@ sealed partial class SettingsWindow : Window
     }
 
     void OnLingChanged() => Dispatcher.BeginInvoke(Render);
+
+    // A reserve taking over mid-call repaints only the page that shows it, and never under a key being typed.
+    void OnServicesChanged() => Dispatcher.BeginInvoke(() => { if (current == "ai" && editingService is null) Render(); });
 
     void Render()
     {
@@ -204,7 +208,7 @@ sealed partial class SettingsWindow : Window
         if (id == "speak") h = Ui.Spread(h, Ui.Switch(app.Settings.Speak, v => { app.Settings.Speak = v; Save(); }, L("同声传译")));
         // The service menu in the page's header, Ling first and recommended.
         if (id == "ai") h = Ui.Spread(h, Ui.Choice(AIProvider.All.Select(p => (p.Id, p.Id == "ling" ? "Ling" + L("（推荐）") : L(p.Name))), app.Settings.AiProvider,
-            v => { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; app.SetAIProvider(v); }, 220));
+            v => { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; editingService = null; app.SetAIProvider(v); }, 220));
         h.Margin = new Thickness(0, 0, 0, 20);
         sections[id] = h;
         page.Children.Add(h);
@@ -367,7 +371,8 @@ sealed partial class SettingsWindow : Window
     FrameworkElement OwnVoiceCard(string target, bool chosen)
     {
         var own = app.OwnVoice;
-        if (!app.Ling.Config.Provider.Clones)
+        // Fork (spec 006): cloned through Ling's own client whatever service hears; only without a Ling key.
+        if (!app.Services.Cloner.HasKey)
         {
             var title = Ui.Text(L("我自己的声音"), 14, Palette.Secondary);
             return CardWith(title, L("只有 Ling 能用你自己的声音"), Ui.Button(L("去换成 Ling"), () => Show("ai"), height: 32));
@@ -383,7 +388,7 @@ sealed partial class SettingsWindow : Window
             return CardWith(title, LF("已录 %lld 秒 · %@", (int)Math.Round(own.Duration), note), buttons);
         }
         var record = Ui.Button(L("录制"), () => RecordOwnVoice(target), Ui.Kind.Primary, height: 32);
-        record.IsEnabled = app.Ling.Clones;
+        record.IsEnabled = app.Services.Cloner.Clones;
         return CardWith(Ui.Text(L("我自己的声音"), 14, Palette.Ink), L("录 15 秒原声，对方听到你的音色，晚约 3 秒"), record);
     }
 
@@ -463,8 +468,10 @@ sealed partial class SettingsWindow : Window
     /// what is sent where. The service menu is in the page's header.
     IEnumerable<FrameworkElement> AICards()
     {
+        foreach (var e in FunctionCards()) yield return e;
         var c = app.Ling.Config;
         var p = c.Provider;
+        yield return Label($"Serviço que ouve: {c.Name}");
         if (p.Id == "custom")
         {
             foreach (var e in CustomCards()) yield return e;
@@ -488,6 +495,138 @@ sealed partial class SettingsWindow : Window
         var foot = Ui.Helper(p.Id == "ling" ? LF("听的时候，电脑里的声音会发给 %@。", sent) : L("按所选模型计费。") + LF("听的时候，电脑里的声音会发给 %@。", sent));
         foot.Margin = new Thickness(6, 0, 0, 0);
         yield return foot;
+    }
+
+    // MARK: Fork, services by function (spec 006)
+
+    /// Each other service's key field, kept across repaints like keyBox; the one being changed.
+    readonly Dictionary<string, PasswordBox> serviceKeyBoxes = [];
+    string? editingService;
+
+    static string ServiceName(string id) => AIProvider.Find(id) is { } p ? (p.Id == "custom" ? L(p.Name) : p.Name) : id;
+
+    /// Por função: who hears, who writes the suggestions and who speaks, each with a reserve, and
+    /// which one is in use now; then the key of every other service they name.
+    IEnumerable<FrameworkElement> FunctionCards()
+    {
+        var s = app.Settings;
+        var services = app.Services;
+        yield return Label("Por função");
+        static FrameworkElement Pair(FrameworkElement main, FrameworkElement backup) =>
+            Ui.Row(8, main, Ui.Text("reserva", 12, Palette.Secondary, wrap: false), backup);
+        IEnumerable<(string, string)> Names(IEnumerable<string> ids) => ids.Select(id => (id, ServiceName(id)));
+        string[] hearers = AIServices.Hearers.Contains(s.AiProvider) ? AIServices.Hearers : [s.AiProvider, .. AIServices.Hearers];
+        var hear = Card(null, "Ouvir e traduzir", RouteLine(services.Hear), Pair(
+            Ui.Choice(Names(hearers), s.AiProvider, v => Pick("hearMain", v), 120),
+            Ui.Choice([("", "Nenhuma"), .. Names(AIServices.Hearers.Where(id => id != s.AiProvider))], s.HearBackup == s.AiProvider ? "" : s.HearBackup, v => Pick("hearBackup", v), 120)));
+        var suggest = Card(null, "Sugestões", RouteLine(services.Suggest), Pair(
+            Ui.Choice(Names(AIServices.Writers), s.SuggestMain, v => Pick("suggestMain", v), 120),
+            Ui.Choice([("", "Nenhuma"), .. Names(AIServices.Writers.Where(id => id != s.SuggestMain))], s.SuggestBackup == s.SuggestMain ? "" : s.SuggestBackup, v => Pick("suggestBackup", v), 120)));
+        // The reserve voices are OpenAI's: the row says so once, the menu names the voice.
+        var voice = Card(null, "Voz", VoiceLine(), Ui.Row(8,
+            Ui.Text("sua voz (Ling)", 13, Palette.Body, wrap: false),
+            Ui.Text("reserva OpenAI", 12, Palette.Secondary, wrap: false),
+            Ui.Choice([("", "Windows"), .. AIProvider.OpenAI.Voices.Select(v => ("openai:" + v.Id, $"{v.Id} · {L(v.Gender)}"))], s.VoiceBackup, v => Pick("voiceBackup", v), 170)));
+        yield return Group(hear, suggest, voice);
+        var keys = app.FunctionServiceIds().Select(ServiceKeyRows).ToArray();
+        if (keys.Length > 0) yield return Group(keys);
+        var note = Ui.Helper("Se a principal falhar (sem conexão, tempo esgotado, chave recusada ou sem crédito), a reserva assume sozinha e a principal volta a ser tentada depois de 1 minuto. Cada serviço recebe a conversa e o seu perfil; o DeepSeek fica na China.");
+        note.TextWrapping = TextWrapping.Wrap;
+        note.Margin = new Thickness(6, -4, 0, 8);
+        yield return note;
+    }
+
+    void Pick(string slot, string value)
+    {
+        // The service that hears is the page's own service: as its header menu does.
+        if (slot == "hearMain") { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; }
+        editingService = null;
+        app.SetFunction(slot, value);
+        Render();
+    }
+
+    /// "Em uso: OpenAI", or the reserve and who failed; what's missing when nothing can answer.
+    static string RouteLine(AIRoute r)
+    {
+        if (r.InUse is not { } id) return "Nenhum serviço escolhido";
+        var c = r.Chain().First(x => x.Provider.Id == id);
+        if (!c.HasKey) return $"Falta a chave: {ServiceName(id)}";
+        if (c.KeyState == KeyState.Invalid) return $"A chave não funciona: {ServiceName(id)}";
+        if (!r.OnReserve) return $"Em uso: {ServiceName(id)}";
+        var line = $"Em uso: {ServiceName(id)} (reserva)";
+        return r.LastFailure is { } f && f.Service != id ? line + $" · {ServiceName(f.Service)} falhou às {f.At:HH:mm}" : line;
+    }
+
+    string VoiceLine()
+    {
+        var first = app.Speak.CloneReady ? "Sua voz está pronta"
+            : app.OwnVoice.Exists ? "Sua voz está gravada; falta a chave do Ling"
+            : "Grave sua voz em Interpretação";
+        var last = app.Speak.LastVoice switch
+        {
+            "clone" => "última frase: sua voz",
+            "reserve" => "última frase: a reserva",
+            "system" => "última frase: Windows",
+            "ming" or "cloud" => "última frase: voz do serviço",
+            _ => null,
+        };
+        return last is null ? first : $"{first} · {last}";
+    }
+
+    /// One other service's key: masked and its check, or a field to paste it; for a text-only
+    /// service also its model. The key goes only to its own file (AIKey), never to settings.
+    FrameworkElement ServiceKeyRows(string id)
+    {
+        var c = app.Services.For(id);
+        var p = c.Provider;
+        var key = c.CurrentKey();
+        var check = c.Health;
+        string desc;
+        Brush color = Palette.Secondary;
+        if (key is null) desc = "Sem chave";
+        else if (check.IsRunning) desc = L("正在检查…");
+        else if (AICheckView.Status(check) is { } status) { desc = status; color = Palette.Danger; }
+        else if (AICheckView.Summary(check) is { } passed) { desc = $"{AIKey.Masked(key)} · {passed}"; color = Palette.Success; }
+        else desc = AIKey.Masked(key);
+        FrameworkElement control;
+        if (editingService == id || key is null)
+        {
+            if (!serviceKeyBoxes.TryGetValue(id, out var box))
+            {
+                serviceKeyBoxes[id] = box = new PasswordBox();
+                System.Windows.Automation.AutomationProperties.SetName(box, $"Chave {p.Name}");
+            }
+            if (box.Parent is Panel old) old.Children.Remove(box);
+            if (box.Parent is Border oldBorder) oldBorder.Child = null;
+            var field = Ui.Field(box); field.Width = 200; field.Height = 34;
+            var parts = new List<UIElement> { field, Ui.Button("Salvar", () => SaveServiceKey(id), Ui.Kind.Primary, height: 34) };
+            if (editingService == id) parts.Add(Ui.Button(L("取消"), () => { editingService = null; box.Clear(); Render(); }, height: 34));
+            else if (p.Site is { } site) parts.Add(Ui.IconButton(Icons.OpenExternal, LF("打开 %@", p.Name), () => Process.Start(new ProcessStartInfo(site) { UseShellExecute = true }), Palette.Secondary, 32, 16));
+            control = Ui.Row(8, [.. parts]);
+        }
+        else
+        {
+            var recheck = Ui.Button(check.IsRunning ? L("正在检查…") : L("重新检查"), () => _ = c.Check(), height: 32);
+            recheck.IsEnabled = !check.IsRunning;
+            control = Ui.Row(8,
+                Ui.Button(L("更换"), () => { editingService = id; Render(); }, height: 32),
+                Ui.Button(L("删除"), () => { app.RemoveServiceKey(id); Render(); }, height: 32),
+                recheck);
+        }
+        var card = Card(Icons.Key, $"Chave: {p.Name}", desc, control);
+        if (card is DockPanel dock && dock.Children.OfType<StackPanel>().LastOrDefault() is { Children.Count: > 1 } text && text.Children[1] is TextBlock line)
+            line.Foreground = color;
+        if (!p.TextOnly) return card;
+        var model = Card(null, $"Modelo: {p.Name}", null,
+            Ui.Choice(p.TextModels.Select(m => (m.Id, $"{m.Id} · {m.Note}")), c.Config.TextModel, v => app.SetFunctionModel(id, v == p.TextModels[0].Id ? "" : v), 260));
+        return new StackPanel { Children = { card, new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = model } } };
+    }
+
+    void SaveServiceKey(string id)
+    {
+        if (!serviceKeyBoxes.TryGetValue(id, out var box) || box.Password.Trim().Length == 0) return;
+        if (app.SaveServiceKey(id, box.Password)) { box.Clear(); editingService = null; }
+        Render();
     }
 
     /// 现在能用的 (AISettings.swift › usage), with 听对方 first: on the ports the service hears.
@@ -527,7 +666,7 @@ sealed partial class SettingsWindow : Window
             : Row(L("实时纪要"), off, "off", reason == AICheck.Reason.NoJSON ? L("这个服务不支持 JSON") : reason == AICheck.Reason.NoModel ? L("换一个模型后可用") : later);
         // No Google anywhere with OpenAI (or a custom service kept to itself): the row says so in the fork's own words.
         if (app.Settings.GoogleOff)
-            yield return textOn ? Row(L("翻译"), uses, "ok", app.Settings.AiProvider == "openai" ? "Só a OpenAI. Se ela falhar, a legenda mostra o original." : "Só o seu serviço. Se ele falhar, a legenda mostra o original.") : Row(L("翻译"), off, "off", ling.HasKey ? "Sem resposta do serviço, a legenda mostra o original." : "Sem chave, nada é traduzido.");
+            yield return textOn ? Row(L("翻译"), uses, "ok", $"Só {c.Name}, sem Google. Se falhar, a legenda mostra o original.") : Row(L("翻译"), off, "off", ling.HasKey ? "Sem resposta do serviço, a legenda mostra o original." : "Sem chave, nada é traduzido.");
         else
         yield return textOn ? Row(L("翻译"), uses, "ok", L("整句用它；不行时换 Google")) : Row(L("翻译"), "Google", "off", ling.HasKey ? L("先用 Google 翻译") : L("没有 key 时照常可用"));
         // 改正听错的词 (the Mac hides this row where the service hears, as here: Windows has no other

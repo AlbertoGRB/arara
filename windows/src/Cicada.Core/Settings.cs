@@ -31,9 +31,18 @@ public sealed class AppSettings
     /// forth loses nothing. The notes model is AiModels["custom.notes"] (empty: the translation model).
     [JsonPropertyName("aiCustomNotesOwn")] public bool AiCustomNotesOwn { get; set; }
     [JsonPropertyName("aiCustomNotesBase")] public string AiCustomNotesBase { get; set; } = "";
-    /// The fork never asks Google with OpenAI (spec 001): a draft shows the original until the
-    /// sentence ends and OpenAI translates it.
-    [JsonIgnore] public bool GoogleOff => AiProvider == "openai" || AiProvider == "custom" && AiCustomOnly;
+    /// The fork never asks Google, whatever the service (spec 001; with Ling in use for the user's
+    /// own voice it used to): a draft shows the original until the sentence ends and the service
+    /// translates it.
+    [JsonIgnore] public bool GoogleOff => true;
+    /// Fork (spec 006): the services by function, each with a reserve that takes over when the
+    /// first one fails. Hearing (and translating) is AiProvider, its reserve HearBackup. The
+    /// suggestions' SuggestMain and SuggestBackup. The voice is the user's own (Ling), else
+    /// VoiceBackup, "openai:<voice>", else Windows'. "" is no reserve.
+    [JsonPropertyName("hearBackup")] public string HearBackup { get; set; } = "openai";
+    [JsonPropertyName("suggestMain")] public string SuggestMain { get; set; } = "openai";
+    [JsonPropertyName("suggestBackup")] public string SuggestBackup { get; set; } = "ling";
+    [JsonPropertyName("voiceBackup")] public string VoiceBackup { get; set; } = "openai:marin";
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;

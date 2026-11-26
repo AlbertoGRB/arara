@@ -2202,7 +2202,8 @@ static partial class Tests
         var s = new AppSettings { AiProvider = "custom", AiCustomOnly = true };
         Check(s.GoogleOff, "on with the custom service");
         s.AiProvider = "zenmux";
-        Check(!s.GoogleOff && s.AiCustomOnly, "kept but inert with another service");
+        // Fork: Google is off with every service (TheForkNeverAsksGoogle); the choice is kept.
+        Check(s.GoogleOff && s.AiCustomOnly, "kept with another service");
         Check(Json.Write(new AppSettings { AiCustomOnly = true }).Contains("\"aiCustomOnly\": true"), "the Mac's key");
         Check(Json.Read<AppSettings>("{\"aiCustomOnly\":true}")!.AiCustomOnly, "read back");
     }

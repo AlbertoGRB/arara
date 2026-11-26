@@ -52,6 +52,8 @@ sealed class Controller
     /// The key of the AI service in use (one file per service).
     public readonly AIKey Key;
     public readonly LingClient Ling;
+    /// Fork (spec 006): the services by function, each with its reserve.
+    public readonly AIServices Services;
     public readonly SessionStore Store = new();
     public readonly NotesEngine Notes;
     public readonly Translator Translator;
@@ -136,15 +138,20 @@ sealed class Controller
         Key = new AIKey(new DpapiProtector(), service: () => Settings.AiProvider);
         Ling = new LingClient(Key, config: Settings.AIConfig) { ProxyHint = () => ProxyProbe.Hint(WinProxy.SystemOn) };
         Ling.Changed += Changed;
+        Services = new AIServices(Ling, Settings, id => new LingClient(new AIKey(new DpapiProtector(), service: () => id), config: () => AIConfig.For(Settings, id))
+            { ProxyHint = () => ProxyProbe.Hint(WinProxy.SystemOn) });
+        Services.Changed += Changed;
         SpeakerLabels.Voices = Settings.SpeakerVoices;
         Notes = new NotesEngine(Ling, Store);
-        Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff };
+        Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff, HearRoute = Services.Hear };
         Translator.Changed += Changed;
         Listen = new ListenEngine(Ling, Translator, Store, Notes, Settings);
         Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Spoken,
             () => Listen.Listening && Listen.SessionId is { } id && Store.Get(id) is { } s ? (id, s.StartedAt) : null, WindowsVoice);
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
         Speak.Reference = OwnVoice;
+        Speak.Cloner = () => Services.Cloner;
+        Speak.VoiceReserve = () => Services.VoiceReserve;
         Listen.Voiceprint = new WinVoiceprint();
         // No voices on the room side: its numbers would collide with the PC's.
         // The talk key's echo check: the meeting playing through a press is sent back otherwise.
@@ -164,11 +171,15 @@ sealed class Controller
         Store.Changed += _ => Changed();
         Store.Words += id => Dispatch.BeginInvoke(() => HeardWords(id));
         // Fork (spec 002): every line recorded or grown goes to the suggestion engine, both sides
-        // (the PC's and the room's engines write to the same store). Text goes to OpenAI, store off.
+        // (the PC's and the room's engines write to the same store). Text goes to the suggestions'
+        // service (spec 006), its reserve when it fails. The request gives up half a second before
+        // the engine does, so a principal that is too slow counts as failed and the next
+        // suggestion goes straight to the reserve.
         Suggest = new SuggestEngine(
-            (prefix, conversation, cancel) => Ling.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout, cancel: cancel),
+            (prefix, conversation, cancel) => Services.Suggest.Run(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), cancel),
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null);
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
+        Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
         // 存到文件夹: written once a record is settled, rewritten when it changes. Its state is the
         // dispatcher's, as the Mac's is the main actor's.
@@ -239,6 +250,7 @@ sealed class Controller
         else
         {
             if (Ling.HasKey) _ = Ling.Check();
+            CheckFunctionServices();
             NotifyCableSpeaker();
             if (Arrived == "--updated") Toast(LF("知了已更新到 %@", Version), L("会议记录、设置和 Ling key 都在。"));
             else if (Arrived is not null) FromInstaller();
@@ -585,6 +597,14 @@ sealed class Controller
     {
         if (Listen.Listening || starting) return;
         if (!Ling.HasKey) { StartListening(source()); return; }
+        // Fork (spec 006): a principal that is out doesn't stop the start while a reserve can
+        // hear: the reserve takes the audio, and the settings say which one is in use.
+        if (Ling.Health.Failure is not null && HearReserve is { } reserve)
+        {
+            Log.Debug($"listen: start, {Ling.Provider.Id} {Ling.Health.Failure?.Why}, the reserve {reserve.Provider.Id} hears");
+            StartListening(source());
+            return;
+        }
         starting = true;
         try
         {
@@ -644,6 +664,10 @@ sealed class Controller
     }
 
     bool starting;
+
+    /// The hearing reserve, when it has a key that works and can hear (spec 006).
+    LingClient? HearReserve => Services.Hear.Chain().Skip(1).FirstOrDefault(c => c.CanHear && c.Health.Failure is null);
+
     /// How long 开始听 waits for a fresh look at an unreachable service before asking.
     static readonly TimeSpan QuickLook = TimeSpan.FromSeconds(2);
 
@@ -1049,14 +1073,15 @@ sealed class Controller
         previewing?.Stop();
         var speaker = new DeviceSpeaker(PreviewOut);
         Log.Debug($"preview: cloned voice on {PreviewOut()?.Name ?? "no speaker"}");
-        if (!speaker.Ready || !Ling.Clones) return false;
+        var cloner = Services.Cloner;
+        if (!speaker.Ready || !cloner.Clones) return false;
         previewing = speaker;
         Changed();
         int chunks = 0;
         try
         {
             var reference = ("data:audio/wav;base64," + Convert.ToBase64String(wav), text);
-            await foreach (var pcm in Ling.Speech(VoiceCatalog.Sample(language), null, VoiceCatalog.MingLanguage(language), reference))
+            await foreach (var pcm in cloner.Speech(VoiceCatalog.Sample(language), null, VoiceCatalog.MingLanguage(language), reference))
             {
                 if (speaker.Stopped) break;
                 if (chunks++ == 0) speaker.Begin(24000);
@@ -1273,7 +1298,8 @@ sealed class Controller
         if (!Ling.HasKey || !h.NeedsUser) return null;
         var name = Ling.ServiceLabel;
         if (h.Failure is not { } f) return h.BalanceLine(name) is { } low ? (low, L("用完后就听不了对方")) : null;
-        var stopped = L("听对方暂时用不了");
+        // Fork (spec 006): the reserve hears meanwhile.
+        var stopped = HearReserve is { } reserve ? $"A reserva ({reserve.Config.Name}) está ouvindo no lugar" : L("听对方暂时用不了");
         return f.Why switch
         {
             AICheck.Reason.Unreachable => (LF("连不上 %@", name), stopped),
@@ -1330,7 +1356,105 @@ sealed class Controller
         Translator.GoogleOff = Settings.GoogleOff;
         Ling.KeyChanged();
         if (Ling.HasKey) _ = Ling.Check();
+        Services.Hear.Reset();
+        Services.Suggest.Reset();
+        CheckFunctionServices();
         Changed();
+    }
+
+    // MARK: Fork, services by function (spec 006)
+
+    /// The ids the functions name besides the service in use, each once.
+    public IReadOnlyList<string> FunctionServiceIds() =>
+        new[] { Settings.HearBackup, Settings.SuggestMain, Settings.SuggestBackup, Settings.VoiceBackup.Split(':')[0], OwnVoice.Exists ? "ling" : "" }
+            .Where(id => id.Length > 0 && id != Settings.AiProvider && AIProvider.Find(id) is not null).Distinct().ToList();
+
+    /// Each function's other services with a key is checked once (launch, a change): the settings
+    /// show whether its key works before a call needs it.
+    void CheckFunctionServices()
+    {
+        foreach (var id in FunctionServiceIds())
+            if (Services.For(id) is { HasKey: true } c && c.Health.At is null && !c.Health.IsRunning) _ = c.Check();
+    }
+
+    /// Settings › AI 服务 › Por função: `slot` is hearMain, hearBackup, suggestMain, suggestBackup or
+    /// voiceBackup. A principal never is its own reserve: picking the reserve's service as the
+    /// principal swaps them.
+    public void SetFunction(string slot, string value)
+    {
+        var s = Settings;
+        switch (slot)
+        {
+            case "hearMain":
+                if (value == s.AiProvider || AIProvider.Named(value).Id != value) return;
+                if (s.HearBackup == value) s.HearBackup = s.AiProvider;
+                s.Save();
+                SetAIProvider(value);
+                return;
+            case "hearBackup": s.HearBackup = value == s.AiProvider ? "" : value; break;
+            case "suggestMain":
+                if (s.SuggestBackup == value) s.SuggestBackup = s.SuggestMain;
+                s.SuggestMain = value;
+                break;
+            case "suggestBackup": s.SuggestBackup = value == s.SuggestMain ? "" : value; break;
+            case "voiceBackup": s.VoiceBackup = value; break;
+            default: return;
+        }
+        Log.Debug($"ai functions: {slot} -> {(value.Length == 0 ? "none" : value)}");
+        s.Save();
+        Services.Hear.Reset();
+        Services.Suggest.Reset();
+        CheckFunctionServices();
+        Changed();
+    }
+
+    /// A text-only service's model (Settings › Por função); "" goes back to the recommended one.
+    public void SetFunctionModel(string id, string model)
+    {
+        if (AIProvider.Find(id) is not { TextOnly: true }) return;
+        if (model.Length > 0) Settings.AiModels[id] = model; else Settings.AiModels.Remove(id);
+        Settings.Save();
+        Services.For(id).KeyChanged();
+        if (Services.For(id).HasKey) _ = Services.For(id).Check();
+        Changed();
+    }
+
+    /// Another service's key, saved in its own file (never in settings) and checked.
+    public bool SaveServiceKey(string id, string key)
+    {
+        if (AIProvider.Find(id) is null || key.Trim().Length == 0) return false;
+        if (id == Settings.AiProvider) { if (!Key.Save(key)) return false; AIChanged(); return true; }
+        if (!Key.Save(key, id)) return false;
+        var c = Services.For(id);
+        c.KeyChanged();
+        _ = c.Check();
+        Changed();
+        return true;
+    }
+
+    public void RemoveServiceKey(string id)
+    {
+        if (id == Settings.AiProvider || AIProvider.Find(id) is null) return;
+        Key.Remove(id);
+        Services.For(id).KeyChanged();
+        Changed();
+    }
+
+    /// For the debug pipe: each function's chain, who is in use and the last failure (never a key).
+    public JsonObject FunctionState()
+    {
+        JsonObject Route(AIRoute r) => new()
+        {
+            ["chain"] = new JsonArray([.. r.Chain().Select(c => (JsonNode)new JsonObject { ["id"] = c.Provider.Id, ["model"] = c.Config.TextModel, ["key"] = c.HasKey, ["state"] = c.KeyState.ToString(), ["check"] = c.Health.Summary })]),
+            ["inUse"] = r.InUse, ["onReserve"] = r.OnReserve, ["answered"] = r.Answered,
+            ["lastFailure"] = r.LastFailure is { } f ? $"{f.Service} {f.At:HH:mm:ss}" : null,
+        };
+        var v = Services.VoiceReserve;
+        return new JsonObject
+        {
+            ["hear"] = Route(Services.Hear), ["suggest"] = Route(Services.Suggest),
+            ["voice"] = new JsonObject { ["clone"] = Speak.CloneReady, ["reserve"] = v is { } r ? $"{r.Client.Provider.Id}:{r.Voice}" : null, ["reserveSpeaks"] = v?.Client.Speaks, ["last"] = Speak.LastVoice },
+        };
     }
 
     /// For the debug pipe: the AI service in use and what its last check found (never the key).
@@ -1654,7 +1778,7 @@ static class DebugServer
                         string result;
                         try
                         {
-                            await foreach (var chunk in app.Ling.Speech(say, null, VoiceCatalog.MingLanguage(lang), ("data:audio/wav;base64," + Convert.ToBase64String(refWav), said)))
+                            await foreach (var chunk in app.Services.Cloner.Speech(say, null, VoiceCatalog.MingLanguage(lang), ("data:audio/wav;base64," + Convert.ToBase64String(refWav), said)))
                                 got.AddRange(chunk);
                             result = $"{got.Count / 48000.0:F1} s of audio";
                         }
@@ -1693,6 +1817,25 @@ static class DebugServer
                 return new JsonObject { ["voice"] = app.Speak.ChosenVoice(kv[0]), ["clone"] = app.Speak.CloneReady };
             }
             case "provider": app.SetAIProvider(arg); break;
+            // Fork (spec 006): "functions" says each function's chain and who is in use; "function
+            // <slot> <id>" sets one (hearMain, hearBackup, suggestMain, suggestBackup, voiceBackup;
+            // "-" for none); "ai-fail <id> <Network|Timeout|InvalidKey|off>" makes that service's
+            // requests fail at once, to watch its reserve take over.
+            case "functions": return app.FunctionState();
+            case "function":
+            {
+                var kv = arg.Split(' ', 2);
+                if (kv.Length == 2) app.SetFunction(kv[0], kv[1].Trim() == "-" ? "" : kv[1].Trim());
+                return app.FunctionState();
+            }
+            case "ai-fail":
+            {
+                var kv = arg.Split(' ', 2);
+                if (kv.Length < 2 || AIProvider.Find(kv[0]) is null) return new JsonObject { ["error"] = "ai-fail <id> <Network|Timeout|InvalidKey|off>" };
+                app.Services.For(kv[0]).SimulateFailure = Enum.TryParse<LingException.Kind>(kv[1], true, out var kind) ? kind : null;
+                Log.Debug($"ai-fail {kv[0]} -> {app.Services.For(kv[0]).SimulateFailure?.ToString() ?? "off"}");
+                return app.FunctionState();
+            }
             // switchtoling: the 改用 Ling on a status line (logs why when it isn't offered).
             case "switchtoling": Log.Debug($"switchtoling offered={app.CanSwitchToLing}"); app.SwitchToLing(); break;
             case "ai-check":

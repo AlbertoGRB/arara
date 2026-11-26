@@ -70,11 +70,15 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         // 16 kHz mono 16-bit after the 44-byte header: the length caps the reply and catches a runaway one.
         var seconds = Math.Max(0, wav.Length - 44) / 32000.0;
         var prompt = HearPrompt(target, hint, Glossary());
-        var config = ling.Config;
-        var reply = await ling.Chat(prompt, HearInstruction(target), priority, maxTokens: HearTokens(seconds), timeout: HearTimeout(config),
-                                    model: config.HearModel, audio: wav, cancel: cancel);
+        Task<string> Ask(LingClient c) => c.Chat(prompt, HearInstruction(target), priority, maxTokens: HearTokens(seconds), timeout: HearTimeout(c.Config),
+                                                 model: c.Config.HearModel, audio: wav, cancel: cancel);
+        var reply = HearRoute is { } route ? await route.Run(Ask, cancel) : await Ask(ling);
         return ParseHeard(reply, target, hint, seconds);
     }
+
+    /// Fork (spec 006): the services that hear, the one in use first and its reserve after it.
+    /// Null: only the one in use (tests).
+    public AIRoute? HearRoute { get; set; }
 
     /// Ming answers in ~2 s; the other services' hear models in 3–4 s, but now and then over 12 s
     /// (Qwen on ZenMux, 2026-11), and a stretch given up on is words lost.

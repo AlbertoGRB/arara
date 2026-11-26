@@ -69,7 +69,8 @@ static partial class Tests
     public static async Task GoogleIsNeverAskedWithOpenAI()
     {
         Check(new AppSettings { AiProvider = "openai" }.GoogleOff, "GoogleOff with OpenAI");
-        Check(!new AppSettings { AiProvider = "zenmux" }.GoogleOff, "unchanged for the author's services");
+        Check(new AppSettings { AiProvider = "zenmux" }.GoogleOff, "nor with the author's services");
+        Check(new AppSettings { AiProvider = "ling" }.GoogleOff, "nor with Ling, in use for the user's own voice");
         var google = new Service((_, _) => Status(200, "[[[\"oi\",\"hi\"]]]"));
         var (ling, s) = Using(new Service((_, _) => Status(500)), "openai");
         var t = new Translator(ling, google) { GoogleOff = s.GoogleOff };
