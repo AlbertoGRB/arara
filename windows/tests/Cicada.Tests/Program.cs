@@ -2948,7 +2948,10 @@ static partial class Tests
         Equal("ming:US_Emma,ming:UK_George,ming:UK_Charlotte,system,clone", string.Join(",", VoiceCatalog.Options("en", ling, clone: true).Select(v => v.Id)), "offered last, once recorded");
         Check(!VoiceCatalog.Options("en", ling).Any(v => v.Id == "clone"), "not before");
         Equal("clone", VoiceCatalog.Chosen(s, "en", ling, true, clone: true), "used when recorded on Ling");
-        Equal("clone", VoiceCatalog.Chosen(new AppSettings(), "de", ling, true, clone: true), "and in every language not set otherwise (the room always hears the user's voice)");
+        // Fork (2026-11-26): the service's voice first, it starts seconds sooner; the user's own when
+        // it is the voice's principal.
+        Equal(VoiceCatalog.DefaultId("de", ling, true), VoiceCatalog.Chosen(new AppSettings(), "de", ling, true, clone: true), "not by itself in a language not set");
+        Equal("clone", VoiceCatalog.Chosen(new AppSettings { VoiceMain = "clone" }, "de", ling, true, clone: true), "in every language as the principal");
         Equal("system", VoiceCatalog.Chosen(new AppSettings { SpeakVoices = { ["en"] = "system" } }, "en", ling, true, clone: true), "a voice picked for a language still wins");
         Equal("ming:US_Emma", VoiceCatalog.Chosen(s, "en", ling, true, clone: false), "the default without the recording");
         Equal("cloud:Kore", VoiceCatalog.Chosen(s, "en", zen, true, clone: false), "and on another service");

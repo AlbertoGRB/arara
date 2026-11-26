@@ -522,11 +522,14 @@ sealed partial class SettingsWindow : Window
         var suggest = Card(null, "Sugestões", RouteLine(services.Suggest), Pair(
             Ui.Choice(Names(AIServices.Writers), s.SuggestMain, v => Pick("suggestMain", v), 120),
             Ui.Choice([("", "Nenhuma"), .. Names(AIServices.Writers.Where(id => id != s.SuggestMain))], s.SuggestBackup == s.SuggestMain ? "" : s.SuggestBackup, v => Pick("suggestBackup", v), 120)));
-        // The reserve voices are OpenAI's: the row says so once, the menu names the voice.
-        var voice = Card(null, "Voz", VoiceLine(), Ui.Row(8,
-            Ui.Text("sua voz (Ling)", 13, Palette.Body, wrap: false),
-            Ui.Text("reserva OpenAI", 12, Palette.Secondary, wrap: false),
-            Ui.Choice([("", "Windows"), .. AIProvider.OpenAI.Voices.Select(v => ("openai:" + v.Id, $"{v.Id} · {L(v.Gender)}"))], s.VoiceBackup, v => Pick("voiceBackup", v), 170)));
+        // The principal is one of the service in use's voices (or the user's own), for every
+        // language; the reserve the user's own or one of OpenAI's, then Windows'.
+        var target = app.Speak.Target;
+        var mains = VoiceCatalog.Options(target, app.Ling.Config, app.WindowsVoice.Has(target), app.Speak.CloneReady)
+            .Select(v => (v.Id, v.Id == VoiceCatalog.CloneId ? "sua voz (Ling)" : v.Id == VoiceCatalog.SystemId ? "Windows" : v.Id.StartsWith(VoiceCatalog.CloudPrefix) ? $"{v.Name} · {L(v.Tags)}" : v.Name));
+        var voice = Card(null, "Voz", VoiceLine(), Pair(
+            Ui.Choice(mains, app.Speak.ChosenVoice(target), v => Pick("voiceMain", v), 150),
+            Ui.Choice([("", "Windows"), (VoiceCatalog.CloneId, "sua voz (Ling)"), .. AIProvider.OpenAI.Voices.Select(v => ("openai:" + v.Id, $"OpenAI {v.Id} · {L(v.Gender)}"))], s.VoiceBackup, v => Pick("voiceBackup", v), 170)));
         yield return Group(hear, suggest, voice);
         var keys = app.FunctionServiceIds().Select(ServiceKeyRows).ToArray();
         if (keys.Length > 0) yield return Group(keys);
@@ -659,6 +662,8 @@ sealed partial class SettingsWindow : Window
         var hear = !on ? (off, "off", later)
             : ling.Hears == false ? (L("暂不可用"), "off", LF("%@ 听不了声音。", ling.HearName))
             : c.IsLing ? (uses, "ok", L("Ming 一次识别并翻译"))
+            // Fork: measured 2026-11-26, OpenAI's gpt-audio heard a stretch in 0.8–2.0 s, Ling's Ming in 2.4–5.8 s.
+            : c.Provider.Id == "openai" ? (uses, "ok", c.HearModel + " · ouve e traduz de uma vez, em 1–2 s")
             : (uses, "ok", c.HearModel + " · " + L("比 Ling 晚 1–2 秒出字"));
         yield return Row(L("听对方"), hear.Item1, hear.Item2, hear.Item3);
         yield return notesOn && check.IsBusy ? Row(L("实时纪要"), L("很忙"), "warn", L("会自动重试，纪要可能晚一点"))

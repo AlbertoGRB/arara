@@ -37,12 +37,17 @@ public sealed class AppSettings
     [JsonIgnore] public bool GoogleOff => true;
     /// Fork (spec 006): the services by function, each with a reserve that takes over when the
     /// first one fails. Hearing (and translating) is AiProvider, its reserve HearBackup. The
-    /// suggestions' SuggestMain and SuggestBackup. The voice is the user's own (Ling), else
-    /// VoiceBackup, "openai:<voice>", else Windows'. "" is no reserve.
+    /// suggestions' SuggestMain and SuggestBackup. "" is no reserve.
     [JsonPropertyName("hearBackup")] public string HearBackup { get; set; } = "openai";
     [JsonPropertyName("suggestMain")] public string SuggestMain { get; set; } = "openai";
     [JsonPropertyName("suggestBackup")] public string SuggestBackup { get; set; } = "ling";
-    [JsonPropertyName("voiceBackup")] public string VoiceBackup { get; set; } = "openai:marin";
+    /// The voice, for languages not set one by one (SpeakVoices): VoiceMain is one of the service
+    /// in use's ("cloud:marin", "ming:…", "system" or "clone", the user's own); "" its first. Its
+    /// reserve VoiceBackup is "clone", "openai:<voice>" or "" (Windows'). The fast service voice
+    /// comes first: the user's own, cloned on Ling, took 3.4–7.7 s to start where OpenAI's took
+    /// 0.5–0.65 s (measured 2026-11-26; Alberto's choice: "OpenAI ouve e fala").
+    [JsonPropertyName("voiceMain")] public string VoiceMain { get; set; } = "";
+    [JsonPropertyName("voiceBackup")] public string VoiceBackup { get; set; } = "clone";
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;

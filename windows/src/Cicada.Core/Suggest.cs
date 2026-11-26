@@ -139,6 +139,9 @@ public sealed class SuggestEngine
 
     /// Seconds a suggestion may take before it counts as failed (spec 002).
     public const double Timeout = 5;
+    /// Fork (speed): seconds before the reserve is asked the same too. OpenAI wrote them in
+    /// 1.1–2.3 s, once in 5 (2026-11-26); Ling's text answers in about 2 s, inside Timeout.
+    public const double Hedge = 2.5;
     /// The real profile: %APPDATA%\Cicada\profile.md, never in the repository.
     public static string ProfileFile => Path.Combine(Paths.Root, "profile.md");
 

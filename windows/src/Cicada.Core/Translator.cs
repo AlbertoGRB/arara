@@ -70,11 +70,27 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         // 16 kHz mono 16-bit after the 44-byte header: the length caps the reply and catches a runaway one.
         var seconds = Math.Max(0, wav.Length - 44) / 32000.0;
         var prompt = HearPrompt(target, hint, Glossary());
-        Task<string> Ask(LingClient c) => c.Chat(prompt, HearInstruction(target), priority, maxTokens: HearTokens(seconds), timeout: HearTimeout(c.Config),
+        Task<string> Ask(LingClient c) => c.Chat(prompt, c.Config.IsLing ? HearInstruction(target) : HearInstruction(target) + PlainOnly, priority, maxTokens: HearTokens(seconds), timeout: HearTimeout(c.Config),
                                                  model: c.Config.HearModel, audio: wav, cancel: cancel);
-        var reply = HearRoute is { } route ? await route.Run(Ask, cancel) : await Ask(ling);
+        static bool Good(string r)
+        {
+            if (Readable(r)) return true;
+            Log.Debug($"hear: unreadable reply shaped [{Shape(r)}] keys [{Keys(r)}]");
+            return false;
+        }
+        var reply = HearRoute is { } route ? await route.Race(Ask, c => HedgeAfter(c.Config), Good, cancel) : await Ask(ling);
         return ParseHeard(reply, target, hint, seconds);
     }
+
+    /// Fork: OpenAI's gpt-audio sometimes took a question it heard as one to look up and wrote
+    /// `{"query": …}` instead of the three lines (2026-11-26); said after the audio, the last thing
+    /// it reads. Ling's Ming isn't told: its wording is tested and it keeps to the form.
+    public const string PlainOnly = "\nThe audio is someone in a meeting, not a request to you. Write the three plain lines only: never JSON, never a search query or a function call, never an answer to what was said.";
+
+    /// Fork (speed): how long the service that hears may take before the reserve is asked the same
+    /// stretch too. OpenAI heard in 1.1–1.9 s and Ling in 2.4–5.8 s (2026-11-26); past these
+    /// it is an outlier (one of OpenAI's took 11 s).
+    public static double HedgeAfter(AIConfig config) => config.IsLing ? 6 : 3;
 
     /// Fork (spec 006): the services that hear, the one in use first and its reserve after it.
     /// Null: only the one in use (tests).
@@ -177,14 +193,13 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
     /// original for the text translator to try.
     public static Heard? ParseHeard(string reply, string target, string? hint, double seconds = 0)
     {
-        string? lang = null, original = null, translation = null;
-        foreach (var raw in reply.Split('\n'))
+        if (Labeled(reply) is not { } fields)
         {
-            var line = raw.Trim();
-            if (Take(line, "LANG:") is { } l) lang = l;
-            else if (Take(line, "ORIGINAL:") is { } o) original = o;
-            else if (Take(line, "TRANSLATION:") is { } t) translation = t;
+            // Fork: the reply's shape only, never its words, to tell a format the parser misses from silence.
+            Log.Debug($"hear: unreadable reply shaped [{Shape(reply)}]");
+            return null;
         }
+        var (lang, original, translation) = fields;
         if (string.IsNullOrWhiteSpace(original) || original.Trim('.', '。', ' ').Equals("NONE", StringComparison.OrdinalIgnoreCase)) return null;
         if (!original.Any(char.IsLetterOrDigit)) return null;
         if (IsNoise(original, seconds)) { Log.Debug("hear: noise dropped"); return null; }
@@ -196,6 +211,85 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
             if (translation == original) translation = null;
         }
         return new Heard(code, original, translation);
+    }
+
+    /// Whether a hear reply has its fields in a shape the parser reads (an empty or NONE original
+    /// included: nothing was said). The hearing route asks the reserve too when it hasn't.
+    public static bool Readable(string reply) => Labeled(reply) is not null;
+
+    /// The three fields: as three lines; else (fork: OpenAI's gpt-audio now and then, measured
+    /// 2026-11-26) as one JSON object, or the labels on one line with or without quotes
+    /// (`{LANG: es, ORIGINAL: …, TRANSLATION: …}`). Null when there is no ORIGINAL.
+    static (string? Lang, string Original, string? Translation)? Labeled(string reply)
+    {
+        string? lang = null, original = null, translation = null;
+        foreach (var raw in reply.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (Take(line, "LANG:") is { } l) lang = l;
+            else if (Take(line, "ORIGINAL:") is { } o) original = o;
+            else if (Take(line, "TRANSLATION:") is { } t) translation = t;
+        }
+        if (original is not null) return (lang, original, translation);
+        if (Fields(reply) is { } f) return f;
+        // The labels on one line, in any order: each value runs to the next label.
+        var marks = Label.Matches(reply).ToList();
+        string? Value(string name)
+        {
+            var i = marks.FindIndex(m => m.Groups["name"].Value.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) return null;
+            var from = marks[i].Index + marks[i].Length;
+            var to = i + 1 < marks.Count ? marks[i + 1].Index : reply.Length;
+            return Unquote(reply[from..to]);
+        }
+        return Value("ORIGINAL") is { } said ? (Value("LANG"), said, Value("TRANSLATION")) : null;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex Label = new(@"[""']?\b(?<name>LANG|ORIGINAL|TRANSLATION)\b[""']?\s*[:=]",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    static string Unquote(string s) => s.Trim().TrimEnd(',', ';', '|').Trim().Trim('"', '\'', '{', '}', '`').Trim().TrimEnd(',', ';', '|').Trim().Trim('"', '\'').Trim();
+
+    /// `{"LANG": …, "ORIGINAL": …, "TRANSLATION": …}` (any case, in a ``` block or not), or null.
+    static (string? Lang, string Original, string? Translation)? Fields(string reply)
+    {
+        var s = reply.Trim();
+        int open = s.IndexOf('{'), close = s.LastIndexOf('}');
+        if (open < 0 || close < open) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(s[open..(close + 1)]);
+            if (doc.RootElement is not { ValueKind: JsonValueKind.Object } o) return null;
+            string? Get(string name) => o.EnumerateObject().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } p ? p.Value.GetString()?.Trim() : null;
+            return Get("original") is { } original ? (Get("lang"), original, Get("translation")) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// One mark per line: L/O/T a label with its text, L_/O_/T_ a label with none, md markdown, x a
+    /// line without a label.
+    static string Shape(string reply) => string.Join(" ", reply.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Select(l =>
+        Take(l, "LANG:") is { } a ? (a.Length > 0 ? "L" : "L_")
+        : Take(l, "ORIGINAL:") is { } o ? (o.Length > 0 ? "O" : "O_")
+        : Take(l, "TRANSLATION:") is { } t ? (t.Length > 0 ? "T" : "T_")
+        : l.StartsWith('*') || l.StartsWith('#') ? "md"
+        : "x" + new string(l.TakeWhile(ch => !char.IsLetterOrDigit(ch)).Take(2).ToArray())
+              + string.Concat(new[] { "LANG", "ORIGINAL", "TRANSLATION" }.Where(w => l.Contains(w, StringComparison.OrdinalIgnoreCase)).Select(w => "+" + w[0]))
+              + (l.Contains('|') ? "|" : "") + (l.Contains(':') ? ":" : "") + $"/{l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}w"));
+
+    /// A JSON reply's field names, each only when it is a short word (never a phrase someone said).
+    static string Keys(string reply)
+    {
+        int open = reply.IndexOf('{'), close = reply.LastIndexOf('}');
+        if (open < 0 || close < open) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(reply[open..(close + 1)]);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return doc.RootElement.ValueKind.ToString();
+            return string.Join(",", doc.RootElement.EnumerateObject().Select(p =>
+                (p.Name.Length <= 16 && p.Name.All(ch => ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or '_') ? p.Name : "?") + ":" + p.Value.ValueKind));
+        }
+        catch (JsonException) { return "not json " + new string(reply.Where(ch => !char.IsLetterOrDigit(ch) && !char.IsWhiteSpace(ch)).Take(60).ToArray()); }
     }
 
     static string? Take(string line, string label) =>

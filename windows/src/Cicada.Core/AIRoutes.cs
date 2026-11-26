@@ -73,6 +73,67 @@ public sealed class AIRoute
         }
     }
 
+    /// Fork (speed): the principal first; when it hasn't answered in `after(principal)` seconds, or
+    /// its answer isn't `good`, the next one is asked the same and the first good answer is taken
+    /// (a readable one that isn't good is kept for when neither is). Measured 2026-11-26: OpenAI
+    /// heard a stretch in 1.1–1.9 s, but one in 11 s, and two short ones came back in a shape the
+    /// parser couldn't read. The slower call isn't cancelled: its answer is just not used.
+    public async Task<T> Race<T>(Func<LingClient, Task<T>> call, Func<LingClient, double> after, Func<T, bool> good, CancellationToken cancel = default)
+    {
+        var order = Order();
+        if (order.Count < 2) return await Run(call, cancel);
+        var (first, second) = (order[0], order[1]);
+        var a = Attempt(first, call);
+        await Task.WhenAny(a, Task.Delay(TimeSpan.FromSeconds(after(first)), cancel));
+        T? kept = default; bool hasKept = false;
+        LingException? error = null;
+        void Note(Outcome<T> o) { if (o.Error is { } e) error ??= e; else if (!hasKept) { kept = o.Value; hasKept = true; } }
+        var pending = new List<Task<Outcome<T>>>();
+        if (a.IsCompleted)
+        {
+            var o = await a;
+            if (o.Error is null && good(o.Value)) return o.Value;
+            if (o.Error is { } e && !Switches(e)) throw e;
+            Note(o);
+        }
+        else pending.Add(a);
+        cancel.ThrowIfCancellationRequested();
+        var unreadable = a.IsCompleted && error is null;
+        var why = !a.IsCompleted ? $"not back in {after(first):0.#} s" : unreadable ? "unreadable, asked again" : "failed";
+        Log.Debug($"ai route {Function}: {first.Provider.Id} {why}, asking {second.Provider.Id} too");
+        pending.Add(Attempt(second, call));
+        // An answer in the wrong shape is the answer's, not the service's: asked once more, it
+        // usually comes right, and sooner than the reserve (OpenAI 1.1–1.9 s, Ling 2.4–5.8 s).
+        if (unreadable) pending.Add(Attempt(first, call));
+        while (pending.Count > 0)
+        {
+            var done = await Task.WhenAny(pending);
+            pending.Remove(done);
+            var o = await done;
+            if (o.Error is null && good(o.Value)) return o.Value;
+            Note(o);
+        }
+        if (hasKept) return kept!;
+        throw error!;
+    }
+
+    readonly record struct Outcome<T>(T Value, LingException? Error);
+
+    async Task<Outcome<T>> Attempt<T>(LingClient c, Func<LingClient, Task<T>> call)
+    {
+        try
+        {
+            var value = await call(c);
+            Succeeded(c.Provider.Id);
+            return new(value, null);
+        }
+        catch (LingException e)
+        {
+            if (Switches(e)) Failed(c.Provider.Id);
+            return new(default!, e);
+        }
+    }
+
     void Succeeded(string id)
     {
         bool changed;

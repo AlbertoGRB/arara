@@ -256,7 +256,7 @@ static partial class Tests
             var openai = new Service((_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 0, 2, 0]) });
             var reserve = Serving(openai, "openai");
             var windows = new NoVoice();
-            var engine = Speaker(ling, windows);
+            var engine = Speaker(ling, windows, new AppSettings { VoiceBackup = "openai:cedar" });
             engine.VoiceReserve = () => (reserve, "cedar");
             var sink = new Sink();
             Check(await engine.Voice("Hello there.", "en", sink), "something was said");
@@ -269,7 +269,7 @@ static partial class Tests
             Check(await engine.Voice("Hello there.", "en", new Sink()), "still said");
             Equal("system", engine.LastVoice, "both out: Windows' voice, as before");
 
-            var chosen = Speaker(ling, windows, new AppSettings { SpeakVoices = { ["en"] = VoiceCatalog.SystemId } });
+            var chosen = Speaker(ling, windows, new AppSettings { SpeakVoices = { ["en"] = VoiceCatalog.SystemId }, VoiceBackup = "openai:cedar" });
             chosen.VoiceReserve = () => (Serving(openai, "openai"), "cedar");
             var sent = openai.Sent.Count;
             await chosen.Voice("Hello.", "en", new Sink());
@@ -308,7 +308,8 @@ static partial class Tests
     public static void OldSettingsGetTheFunctionsDefaults()
     {
         var s = Json.Read<AppSettings>("{\"aiProvider\":\"ling\"}")!;
-        Equal(("openai", "openai", "ling", "openai:marin"), (s.HearBackup, s.SuggestMain, s.SuggestBackup, s.VoiceBackup), "OpenAI behind Ling for hearing, first for suggestions, its voice behind the user's own");
+        Equal(("openai", "openai", "ling"), (s.HearBackup, s.SuggestMain, s.SuggestBackup), "OpenAI behind Ling for hearing, first for suggestions");
+        Equal(("", "clone"), (s.VoiceMain, s.VoiceBackup), "the service's voice first, the user's own behind it");
         var back = Json.Read<AppSettings>(Json.Write(new AppSettings { SuggestMain = "deepseek", SuggestBackup = "" }))!;
         Equal(("deepseek", ""), (back.SuggestMain, back.SuggestBackup), "saved and read back");
     }

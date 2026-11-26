@@ -61,6 +61,8 @@ sealed class SuggestionWindow : Window
         var route = app.Services.Suggest;
         if (AIProvider.Find(route.InUse) is { } service)
             state.Text += $" · {service.Name}{(route.OnReserve ? " (reserva)" : "")}";
+        // Language switch: the language my voice goes out in now.
+        if (app.Settings.Speak) state.Text += $" · sua voz: {Ui.SpokenName(app.Speak.Target)}";
         question.Text = c?.QuestionPt ?? "";
         question.Visibility = question.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         points.Children.Clear();

@@ -146,7 +146,9 @@ sealed class Controller
         Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff, HearRoute = Services.Hear };
         Translator.Changed += Changed;
         Listen = new ListenEngine(Ling, Translator, Store, Notes, Settings);
-        Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Spoken,
+        // Fork: my voice answers in the other side's last real line's language (ReplyLanguage).
+        Listen.Mine = () => Speak.MyLanguage;
+        Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Reply ?? Listen.Spoken,
             () => Listen.Listening && Listen.SessionId is { } id && Store.Get(id) is { } s ? (id, s.StartedAt) : null, WindowsVoice);
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
         Speak.Reference = OwnVoice;
@@ -174,9 +176,11 @@ sealed class Controller
         // (the PC's and the room's engines write to the same store). Text goes to the suggestions'
         // service (spec 006), its reserve when it fails. The request gives up half a second before
         // the engine does, so a principal that is too slow counts as failed and the next
-        // suggestion goes straight to the reserve.
+        // suggestion goes straight to the reserve. Fork (speed): one not back in SuggestEngine.Hedge
+        // seconds is asked of the reserve too, and the first good one wins.
         Suggest = new SuggestEngine(
-            (prefix, conversation, cancel) => Services.Suggest.Run(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), cancel),
+            (prefix, conversation, cancel) => Services.Suggest.Race(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel),
+                _ => SuggestEngine.Hedge, json => SuggestPrompt.Parse(json, 0) is not null, cancel),
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null);
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
@@ -1377,9 +1381,9 @@ sealed class Controller
             if (Services.For(id) is { HasKey: true } c && c.Health.At is null && !c.Health.IsRunning) _ = c.Check();
     }
 
-    /// Settings › AI 服务 › Por função: `slot` is hearMain, hearBackup, suggestMain, suggestBackup or
-    /// voiceBackup. A principal never is its own reserve: picking the reserve's service as the
-    /// principal swaps them.
+    /// Settings › AI 服务 › Por função: `slot` is hearMain, hearBackup, suggestMain, suggestBackup,
+    /// voiceMain or voiceBackup. A principal never is its own reserve: picking the reserve's service
+    /// as the principal swaps them.
     public void SetFunction(string slot, string value)
     {
         var s = Settings;
@@ -1397,6 +1401,11 @@ sealed class Controller
                 s.SuggestMain = value;
                 break;
             case "suggestBackup": s.SuggestBackup = value == s.SuggestMain ? "" : value; break;
+            // The voice's principal is for every language: the ones set one by one follow it again.
+            case "voiceMain":
+                if (value == VoiceCatalog.CloneId && s.VoiceBackup == VoiceCatalog.CloneId) s.VoiceBackup = "openai:" + AIProvider.OpenAI.Voices[0].Id;
+                s.VoiceMain = value; s.SpeakVoices.Clear();
+                break;
             case "voiceBackup": s.VoiceBackup = value; break;
             default: return;
         }
@@ -1453,7 +1462,12 @@ sealed class Controller
         return new JsonObject
         {
             ["hear"] = Route(Services.Hear), ["suggest"] = Route(Services.Suggest),
-            ["voice"] = new JsonObject { ["clone"] = Speak.CloneReady, ["reserve"] = v is { } r ? $"{r.Client.Provider.Id}:{r.Voice}" : null, ["reserveSpeaks"] = v?.Client.Speaks, ["last"] = Speak.LastVoice },
+            ["voice"] = new JsonObject
+            {
+                ["main"] = Speak.ChosenVoice(Speak.Target), ["clone"] = Speak.CloneReady,
+                ["reserve"] = Settings.VoiceBackup == VoiceCatalog.CloneId ? "clone" : v is { } r ? $"{r.Client.Provider.Id}:{r.Voice}" : null,
+                ["reserveSpeaks"] = Settings.VoiceBackup == VoiceCatalog.CloneId ? Speak.CloneReady : v?.Client.Speaks, ["last"] = Speak.LastVoice,
+            },
         };
     }
 
@@ -1822,6 +1836,31 @@ static class DebugServer
             // "-" for none); "ai-fail <id> <Network|Timeout|InvalidKey|off>" makes that service's
             // requests fail at once, to watch its reserve take over.
             case "functions": return app.FunctionState();
+            // Fork: "langs" says the language the other side is taken to speak and the one my voice
+            // goes out in; "tts <service>|<voice>|<lang>|<out.wav>|<text>" writes a test line in one
+            // of a service's voices to a file (a clip in a language Windows has no voice for).
+            case "langs": return new JsonObject { ["spoken"] = app.Listen.Spoken, ["reply"] = app.Listen.Reply, ["speakTarget"] = app.Speak.Target, ["mine"] = app.Speak.MyLanguage };
+            case "tts":
+            {
+                var q = arg.Split('|', 5);
+                if (q.Length < 5 || AIProvider.Find(q[0].Trim()) is null) return new JsonObject { ["error"] = "tts <service>|<voice>|<lang>|<out.wav>|<text>" };
+                var client = app.Services.For(q[0].Trim());
+                var (voice, lang, outFile, say) = (q[1].Trim(), q[2].Trim(), q[3].Trim(), q[4].Trim());
+                _ = Task.Run(async () =>
+                {
+                    var got = new List<byte>();
+                    try
+                    {
+                        await foreach (var chunk in client.Speech(say, voice, client.Config.IsLing ? VoiceCatalog.MingLanguage(lang) : null)) got.AddRange(chunk);
+                    }
+                    catch (LingException e) { Log.Debug($"tts: {client.Provider.Id} failed {e.Message}"); return; }
+                    var samples = new short[got.Count / 2];
+                    Buffer.BlockCopy(got.ToArray(), 0, samples, 0, samples.Length * 2);
+                    File.WriteAllBytes(outFile, Wav.Bytes(samples, 24000));
+                    Log.Debug($"tts: {client.Provider.Id} {lang} {samples.Length / 24000.0:F1} s written");
+                });
+                break;
+            }
             case "function":
             {
                 var kv = arg.Split(' ', 2);

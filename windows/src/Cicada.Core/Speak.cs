@@ -72,9 +72,13 @@ public static class VoiceCatalog
     /// back with them (AppModel.voiceID). Fork: once recorded, the user's own voice is also what every
     /// language not set otherwise uses (Alberto: the room always hears his voice, also after the
     /// conversation moves to another language).
-    public static string Chosen(AppSettings settings, string language, AIConfig config, bool speaks, bool windowsHasIt = true, bool clone = false) =>
-        settings.SpeakVoices.TryGetValue(Key(language), out var id) && Options(language, config, windowsHasIt, clone).Any(v => v.Id == id) ? id
-        : clone ? CloneId : DefaultId(language, config, speaks, windowsHasIt);
+    public static string Chosen(AppSettings settings, string language, AIConfig config, bool speaks, bool windowsHasIt = true, bool clone = false)
+    {
+        bool Offered(string id) => Options(language, config, windowsHasIt, clone).Any(v => v.Id == id);
+        if (settings.SpeakVoices.TryGetValue(Key(language), out var id) && Offered(id)) return id;
+        // Fork: then the voice function's principal (Settings › Por função), the same in every language.
+        return settings.VoiceMain.Length > 0 && Offered(settings.VoiceMain) ? settings.VoiceMain : DefaultId(language, config, speaks, windowsHasIt);
+    }
 
     /// A short line to try a voice with, in the language it will speak.
     public static string Sample(string language) => Key(language) switch
@@ -282,22 +286,35 @@ public sealed class SpeakEngine
         var config = ling.Config;
         var id = ChosenVoice(language);
         var prefix = config.IsLing ? VoiceCatalog.MingPrefix : VoiceCatalog.CloudPrefix;
-        var reference = id == VoiceCatalog.CloneId ? Reference?.Reference() : null;
+        async Task<bool> Own() => Reference?.Reference() is { } reference && CloneClient is { Clones: true } cloner
+                                  && await Through(cloner, text, null, VoiceCatalog.MingLanguage(language), reference, sink);
         LingClient? tried = null;
-        if (reference is not null && CloneClient is { Clones: true } cloner)
+        if (id == VoiceCatalog.CloneId)
         {
-            if (await Through(cloner, text, null, VoiceCatalog.MingLanguage(language), reference, sink)) { LastVoice = "clone"; return true; }
+            if (await Own()) { LastVoice = "clone"; return true; }
         }
         else if (id.StartsWith(prefix) && ling.Speaks)
         {
             tried = ling;
             if (await Through(ling, text, id[prefix.Length..], config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) { LastVoice = config.IsLing ? "ming" : "cloud"; return true; }
         }
-        // The same service's voice that just failed isn't asked twice.
-        if (id != VoiceCatalog.SystemId && VoiceReserve?.Invoke() is { } r && r.Client.Speaks && r.Client != tried)
+        // The reserve: the user's own voice (when it wasn't the one that failed) or another service's;
+        // the same service's voice that just failed isn't asked twice.
+        if (id != VoiceCatalog.SystemId)
         {
-            Log.Debug($"speak: the chosen voice didn't speak, reserve {r.Client.Provider.Id} {r.Voice}");
-            if (await Through(r.Client, text, r.Voice, r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) { LastVoice = "reserve"; return true; }
+            if (settings.VoiceBackup == VoiceCatalog.CloneId)
+            {
+                if (id != VoiceCatalog.CloneId && CloneReady)
+                {
+                    Log.Debug("speak: the chosen voice didn't speak, reserve: own voice");
+                    if (await Own()) { LastVoice = "reserve"; return true; }
+                }
+            }
+            else if (VoiceReserve?.Invoke() is { } r && r.Client.Speaks && r.Client != tried)
+            {
+                Log.Debug($"speak: the chosen voice didn't speak, reserve {r.Client.Provider.Id} {r.Voice}");
+                if (await Through(r.Client, text, r.Voice, r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) { LastVoice = "reserve"; return true; }
+            }
         }
         var own = await systemVoice.Speak(text, language);
         if (own is not { } v || v.pcm.Length == 0) { LastVoice = null; return false; }
