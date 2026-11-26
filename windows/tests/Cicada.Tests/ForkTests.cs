@@ -75,4 +75,11 @@ static partial class Tests
         Equal(null, await t.Translate("hi there", "en", "pt", Translator.Kind.Draft), "a draft isn't sent anywhere");
         Equal(0, google.Sent.Count, "nothing to translate.googleapis.com");
     }
+
+    public static void RecordingIsOffUntilAsked()
+    {
+        Check(!new AppSettings().RecordAudio, "a new install doesn't keep meeting audio");
+        Check(Json.Read<AppSettings>("{\"recordAudio\":true}")!.RecordAudio, "an old choice to record is kept");
+        Check(!Json.Read<AppSettings>("{}")!.RecordAudio, "settings without the field: off");
+    }
 }

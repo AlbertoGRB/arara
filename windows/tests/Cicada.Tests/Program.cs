@@ -453,7 +453,7 @@ static partial class Tests
         var ling = Client(new Fake(_ => Reply("{}")));
         var audio = new FakeAudio();
         var store = new SessionStore { Audio = audio };
-        var settings = new AppSettings { Target = "zh-CN", SpeakerVoices = false };
+        var settings = new AppSettings { Target = "zh-CN", SpeakerVoices = false, RecordAudio = true };
         var main = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), settings);
         var room = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), settings, roomSide: true);
         var pc = new GappySource((0.5, true), (2.5, false));
@@ -484,7 +484,7 @@ static partial class Tests
         var ling = Client(fake);
         var store = new SessionStore { Audio = new FakeAudio() };
         var audio = (FakeAudio)store.Audio;
-        var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "zh-CN", SpeakerVoices = false });
+        var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "zh-CN", SpeakerVoices = false, RecordAudio = true });
         var source = new GappySource((0.5, true), (2.5, false), (0.5, true));
         var ended = new TaskCompletionSource();
         source.Ended += _ => ended.TrySetResult();

@@ -55,7 +55,7 @@ public sealed class AppSettings
     /// 字幕文字大小, in px.
     [JsonPropertyName("subtitleSize")] public int SubtitleSize { get; set; } = 24;
     /// 保存会议录音 (the Mac's key): keep what was heard as system.m4a in the meeting's folder.
-    [JsonPropertyName("recordAudio")] public bool RecordAudio { get; set; } = true;
+    [JsonPropertyName("recordAudio")] public bool RecordAudio { get; set; } = false;
     /// 存到文件夹 (the Mac's keys): settled meetings are also written as Markdown into exportFolder
     /// (a path; empty until one is chosen). FolderExport.cs.
     [JsonPropertyName("exportOn")] public bool ExportOn { get; set; }
