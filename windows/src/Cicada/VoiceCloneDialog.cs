@@ -8,7 +8,7 @@ using static Cicada.Strings;
 namespace Cicada.App;
 
 /// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a passage for
-/// 10–15 s (it stops by itself at 15) → Ming hears what was said → listen to the recording and to the
+/// 20–30 s (it stops by itself at 30) → Ming hears what was said → listen to the recording and to the
 /// clone speaking the room's language → 用这个声音 keeps it. Nothing is kept until then.
 sealed class VoiceCloneDialog
 {

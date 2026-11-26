@@ -8,9 +8,11 @@ namespace Cicada;
 /// PC only inside a speech request to Ling.
 public sealed class VoiceReference(IKeyProtector protector, string? folder = null)
 {
-    /// Shorter than the Mac's 8–30 s (#32): every cloned sentence sends the whole clip again, so a
-    /// long one makes each sentence later. At 15 s the recording stops by itself.
-    public const double MinSeconds = 10, MaxSeconds = 15;
+    /// A middle ground chosen for this fork (Configurações › Falar, Alberto picked ~30 s): every cloned
+    /// sentence sends the whole clip again, so a longer clip is a closer voice but slightly later
+    /// sentences. 20–30 s captures the way someone speaks without blowing the ~2 s target; the Mac used
+    /// 8–30 s (#32), the old fork 10–15 s. At 30 s the recording stops by itself.
+    public const double MinSeconds = 20, MaxSeconds = 30;
 
     public string Folder => folder ?? Path.Combine(Paths.Root, "voice");
     public string AudioFile => Path.Combine(Folder, "reference.wav");
@@ -231,8 +233,9 @@ public static class VoiceCloneCheck
     /// The passage to read, in the user's own language (Voices.swift › VoiceReference.passage).
     public static string Passage(string language) => VoiceCatalog.Key(language) switch
     {
-        "zh" => "大家好，我是这次会议的主持人。今天我们主要讨论新产品的上线计划，包括时间安排、测试范围和市场推广。请大家先看一下屏幕上的议程。",
-        "ja" => "皆さん、こんにちは。今日の会議では、新製品の発売計画について話し合います。スケジュール、テストの範囲、そしてマーケティングについて順番に確認しましょう。",
-        _ => "Hello everyone, thanks for joining. Today we'll walk through the launch plan for the new product: the schedule, what we still need to test, and how we'll tell people about it. Let's start with the agenda on the screen.",
+        "pt" => "Oi, pessoal, obrigado por entrarem. Hoje a gente vai passar pelo plano de lançamento do novo produto: o cronograma, o que ainda falta testar e como vamos avisar os clientes. Antes de começar, queria ouvir rápido como cada time está e se tem algum risco que eu precise saber agora. Depois eu mostro os números da última semana e a gente decide junto as próximas prioridades. Pode me interromper se algo não ficar claro. Então, vamos começar pela agenda que está na tela.",
+        "zh" => "大家好，我是这次会议的主持人。今天我们主要讨论新产品的上线计划，包括时间安排、测试范围和市场推广。在开始之前，我想先听听每个小组有没有需要现在知道的风险。之后我会分享上周的数据，我们一起确定接下来的优先事项。如果有不清楚的地方，随时打断我。那我们就从屏幕上的议程开始吧。",
+        "ja" => "皆さん、こんにちは。今日の会議では、新製品の発売計画について話し合います。スケジュール、テストの範囲、そしてマーケティングについて順番に確認しましょう。始める前に、各チームから今知っておくべきリスクがないか、簡単に聞かせてください。そのあとで先週の数字を共有し、次の優先事項を一緒に決めましょう。分かりにくいところがあれば、いつでも止めてください。それでは、画面のアジェンダから始めます。",
+        _ => "Hello everyone, thanks for joining. Today we'll walk through the launch plan for the new product: the schedule, what we still need to test, and how we'll tell people about it. Before we dive in, I'd like a quick read from each team on anything that might be a risk I should know now. After that, I'll share last week's numbers and we'll decide the next priorities together. Feel free to stop me if something isn't clear. Let's start with the agenda on the screen.",
     };
 }

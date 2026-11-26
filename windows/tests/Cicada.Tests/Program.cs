@@ -3012,16 +3012,18 @@ static partial class Tests
             for (var i = 8000; i < pcm.Length - 8000; i++) pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
             return Wav.Bytes(pcm);
         }
-        var passage = VoiceCloneCheck.Passage("zh-CN")[..40];
-        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(9), _ => Task.FromResult<string?>(passage))).outcome, "under 10 s");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(12), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
-        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(14), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in 13 s");
-        var (ok, text, kept) = await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>(" " + passage + " "));
+        Check(VoiceCloneCheck.Passage("pt-BR").StartsWith("Oi, pessoal"), "a Portuguese speaker reads a Portuguese passage, not the English one");
+        Check(VoiceCloneCheck.Passage("en").StartsWith("Hello everyone"), "other languages fall to the English passage");
+        var passage = VoiceCloneCheck.Passage("zh-CN")[..70];
+        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(9), _ => Task.FromResult<string?>(passage))).outcome, "under the 20 s minimum");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(22), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(22), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
+        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(24), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in about 23 s");
+        var (ok, text, kept) = await VoiceCloneCheck.Check(Spoken(24), _ => Task.FromResult<string?>(" " + passage + " "));
         Equal((VoiceCloneCheck.Outcome.Ready, passage), (ok, text), "an ordinary reading is kept with its words");
-        Equal(11.4, Math.Round((kept.Length - 44) / 32000.0, 2), "and without its quiet ends (11 s read, 0.2 s kept each side)");
-        // 9.5 s read and a 3 s pause before 读完了: 12.5 s recorded, but under 10 s of reading.
-        var paused = Spoken(10.5).Concat(new byte[16000 * 3 * 2]).ToArray();
+        Equal(23.4, Math.Round((kept.Length - 44) / 32000.0, 2), "and without its quiet ends (23 s read, 0.2 s kept each side)");
+        // 18.5 s read and a 3 s pause before 读完了: 21.5 s recorded, but under 20 s of reading.
+        var paused = Spoken(18.5).Concat(new byte[16000 * 3 * 2]).ToArray();
         BitConverter.GetBytes(paused.Length - 44).CopyTo(paused, 40);
         Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(paused, _ => Task.FromResult<string?>(passage))).outcome, "the minimum is of the reading");
     }
