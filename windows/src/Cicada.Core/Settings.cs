@@ -109,6 +109,8 @@ public sealed class AppSettings
     /// 结束会议 (MeetingEnd.cs), the Mac's keys: end when the meeting app hangs up; when nobody
     /// speaks, "prompt" (count down, then end), "end" or "off", after silenceMinutes.
     [JsonPropertyName("endWithApp")] public bool EndWithApp { get; set; } = true;
+    /// Fork (011): say so when a meeting app starts a call and nothing is listening.
+    [JsonPropertyName("callNotice")] public bool CallNotice { get; set; } = true;
     [JsonPropertyName("silenceEnd")] public string SilenceEnd { get; set; } = "prompt";
     [JsonPropertyName("silenceMinutes")] public double SilenceMinutes { get; set; } = 10;
     /// When GitHub Releases last answered an update check (UpdateChecker).

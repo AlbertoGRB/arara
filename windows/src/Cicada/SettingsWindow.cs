@@ -257,6 +257,9 @@ sealed partial class SettingsWindow : Window
         var cards = new List<FrameworkElement>
         {
             Card(Icons.Stop, L("会议应用挂断后结束"), L("Zoom、腾讯会议、飞书、Teams 等"), Ui.Switch(s.EndWithApp, v => { s.EndWithApp = v; Save(); }, L("会议应用挂断后结束"))),
+            // Fork (011), Portuguese only.
+            Card(null, "Avisar quando uma chamada começar", "Um app de reunião abriu o microfone e o app ainda não está ouvindo; clicar no aviso começa a ouvir",
+                Ui.Switch(s.CallNotice, v => { s.CallNotice = v; Save(); }, "Avisar quando uma chamada começar")),
             Card(null, L("没人说话时"), L("按识别出的话算，背景音乐不算"),
                 Ui.Segmented([("prompt", L("提醒后结束")), ("end", L("直接结束")), ("off", L("一直记录"))], s.SilenceEnd, v => { s.SilenceEnd = v; Save(); Render(); })),
         };

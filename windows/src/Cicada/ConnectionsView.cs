@@ -27,12 +27,12 @@ sealed partial class SettingsWindow
 
     static FrameworkElement Dot(Connections.State s)
     {
-        var dot = new Ellipse
-        {
-            Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center,
-            Fill = s switch { Connections.State.Ok => Palette.Success, Connections.State.Warn => Amber, _ => Palette.Danger },
-        };
-        System.Windows.Automation.AutomationProperties.SetName(dot, s switch { Connections.State.Ok => "pronto", Connections.State.Warn => "atenção", _ => "falta" });
+        var dot = new Ellipse { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center, Fill = StateColor(s) };
+        System.Windows.Automation.AutomationProperties.SetName(dot, StateSaid(s));
         return dot;
     }
+
+    /// Also the suggestion window's line (011).
+    public static Brush StateColor(Connections.State s) => s switch { Connections.State.Ok => Palette.Success, Connections.State.Warn => Amber, _ => Palette.Danger };
+    public static string StateSaid(Connections.State s) => s switch { Connections.State.Ok => "pronto", Connections.State.Warn => "atenção", _ => "falta" };
 }

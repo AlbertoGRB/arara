@@ -144,6 +144,15 @@ public static class MicUse
     /// A meeting app, not only a browser: what may start the next meeting.
     public static bool AnyApp(IReadOnlyDictionary<string, string> calls) => calls.Keys.Any(k => !IsBrowser(k));
 
+    /// Fork (011): a meeting app that opened the mic since the last reading (its name), to say so
+    /// once. Browsers never: a browser holding a mic isn't necessarily a call.
+    public static string? Started(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> now) =>
+        now.Where(p => !IsBrowser(p.Key) && !before.ContainsKey(p.Key)).Select(p => p.Value).Order(StringComparer.Ordinal).FirstOrDefault();
+
+    /// The calls as the windows say them: by name, a browser marked as one.
+    public static List<string> Said(IReadOnlyDictionary<string, string> calls) =>
+        [.. calls.OrderBy(p => p.Value, StringComparer.Ordinal).Select(p => IsBrowser(p.Key) ? $"{p.Value} (navegador)" : p.Value)];
+
     /// `entries`: each key's name (a path like "C:#Program Files#Zoom#bin#Zoom.exe" or a package family)
     /// and its LastUsedTimeStop. → {program: name} for the meeting apps using a mic now, and the
     /// browsers too when asked.

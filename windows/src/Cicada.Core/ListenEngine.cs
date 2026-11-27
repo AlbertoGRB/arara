@@ -101,6 +101,11 @@ public sealed class ListenEngine
         Changed?.Invoke();
     }
     public double Level { get; private set; }
+
+    /// Fork (011): when the PC last played something as loud as speech (Environment.TickCount64),
+    /// from the start of listening, for the suggestion window's "sem som da chamada".
+    long lastSound;
+    public double SilentFor => Listening ? (Environment.TickCount64 - Interlocked.Read(ref lastSound)) / 1000.0 : 0;
     public event Action? Changed;
 
     public ListenEngine(LingClient ling, Translator translator, SessionStore store, NotesEngine notes, AppSettings settings)
@@ -214,6 +219,7 @@ public sealed class ListenEngine
         audio = Channel.CreateUnbounded<(short[], double)>(new UnboundedChannelOptions { SingleReader = true });
         var reader = audio.Reader;
         began = since ?? System.Diagnostics.Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref lastSound, Environment.TickCount64);
         long fed = 0;
         // One reader thread owns the segmenter (and the recording): audio callbacks only queue buffers.
         worker = Task.Run(async () =>
@@ -235,6 +241,7 @@ public sealed class ListenEngine
                 // The computer is playing speech: the room mic would hear it from the speakers.
                 if (!RoomSide && Echo is { } echo && Level >= Segmenter.Threshold) echo.Gate.Hold();
                 if (!RoomSide) Loudness?.Add(Level >= Segmenter.Threshold);
+                if (!RoomSide && Level >= Segmenter.Threshold) Interlocked.Exchange(ref lastSound, Environment.TickCount64);
                 segmenter.Feed(buf);
             }
             segmenter.Flush();

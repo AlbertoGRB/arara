@@ -17,6 +17,10 @@ sealed class SuggestionWindow : Window
     readonly TextBlock answer = Ui.Text("", 15, Palette.Ink);
     readonly TextBlock note = Ui.Helper("");
     readonly Button now, retry;
+    /// Fork (011): which call is heard, its sound, its time; green, yellow or red.
+    readonly System.Windows.Shapes.Ellipse dot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock line = Ui.Text("", 12, Palette.Body, wrap: false);
+    readonly Button keep;
 
     public SuggestionWindow(Controller app)
     {
@@ -26,8 +30,11 @@ sealed class SuggestionWindow : Window
         SourceInitialized += (_, _) => Native.MakeNonActivating(this);
         now = Ui.Button("Sugerir agora (F9)", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
         retry = Ui.Button("Tentar de novo", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
+        keep = Ui.Button("Continuar gravando", app.KeepRecording, height: 32);
+        keep.Visibility = Visibility.Collapsed;
+        line.TextTrimming = TextTrimming.CharacterEllipsis;
         answer.LineHeight = 22;
-        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, answer, note, Ui.Row(8, now, retry));
+        var body = Ui.Stack(8, Ui.Row(8, dot, line), Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, answer, note, Ui.Row(8, now, retry, keep));
         Content = Ui.Floating(new Border { Padding = new Thickness(14), Child = body }, Palette.Surface, 14);
         // Not focusable, but it can be moved off whatever it covers.
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
@@ -45,6 +52,15 @@ sealed class SuggestionWindow : Window
     {
         if (listening && !IsVisible) Show();
         else if (!listening && IsVisible && app.Suggest.Status != SuggestEngine.State.Thinking) Hide();
+    }
+
+    /// Fork (011): the call line, each tick while listening; "Continuar gravando" while it ends.
+    public void ShowLine(LiveStatus.Line l, bool ending)
+    {
+        dot.Fill = SettingsWindow.StateColor(l.State);
+        System.Windows.Automation.AutomationProperties.SetName(dot, SettingsWindow.StateSaid(l.State));
+        if (line.Text != l.Text) line.Text = l.Text;
+        keep.Visibility = ending ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void Refresh()

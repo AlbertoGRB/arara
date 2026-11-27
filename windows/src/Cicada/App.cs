@@ -231,7 +231,12 @@ sealed class Controller
         if (Settings.TalkKey != "f9") suggestKey = new Hotkey(() => Dispatch.BeginInvoke(Suggest.SuggestNow), id: 0xC1CB, modifiers: 0, vk: Hotkey.F9, label: "F9");
         suggestionWindow = new SuggestionWindow(this);
         suggestTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        suggestTick.Tick += (_, _) => { Suggest.Tick(); suggestionWindow.Follow(Listen.Listening); };
+        suggestTick.Tick += (_, _) =>
+        {
+            Suggest.Tick();
+            suggestionWindow.Follow(Listen.Listening);
+            if (Listen.Listening) suggestionWindow.ShowLine(LiveLine(), Ending is not null);
+        };
         suggestTick.Start();
         PushToTalk.Current = TalkKey.Named(Settings.TalkKey);
         talk = new PushToTalk(() => Settings.Speak);
@@ -767,15 +772,18 @@ sealed class Controller
         SetEnding(endWatch.Waiting);
     }
 
-    /// Every 2 s: while listening, whether the meeting is over; after one ended by itself, whether a
-    /// meeting app started the next call. The registry is read off the UI thread.
+    /// Every 2 s: which calls are on (the suggestion window's line, fork 011); while listening,
+    /// whether the meeting is over; after one ended by itself, whether a meeting app started the next
+    /// call; otherwise whether one started a call, to say so once. The registry is read off the UI thread.
     async Task WatchEnd()
     {
-        bool live = Listen.Listening && endWatch is not null, after = !Listen.Listening && AutoEnded;
-        if (readingCalls || !(live || after) || (!live && !Settings.EndWithApp)) return;
+        if (readingCalls) return;
         readingCalls = true;
-        Dictionary<string, string> found = Settings.EndWithApp ? FakeCalls ?? await Task.Run(MicReaders.Calls) : new();
+        var found = FakeCalls ?? await Task.Run(MicReaders.Calls);
         readingCalls = false;
+        var before = CallsNow;
+        CallsNow = found;
+        speakersOnCable = Listen.Listening && Endpoints.SpeakerIsCable();
         var calls = Settings.EndWithApp ? found : new();
         var now = DateTimeOffset.Now;
         if (Listen.Listening && endWatch is { } w)
@@ -791,6 +799,25 @@ sealed class Controller
             Log.Debug("meeting end: a meeting app started a call, starting a new meeting");
             StartListening(NewSource());
         }
+        else if (!Listen.Listening && Settings.CallNotice && MicUse.Started(before, found) is { } name)
+        {
+            Log.Debug($"call notice: {name}");
+            Toast($"{name} está numa chamada", $"Clique para começar a ouvir ({Hotkey.Label})", () => { if (!Listen.Listening) _ = ToggleListening(); });
+        }
+    }
+
+    /// Fork (011): the meeting apps and browsers reading a mic at the last reading (every 2 s).
+    public IReadOnlyDictionary<string, string> CallsNow { get; private set; } = new Dictionary<string, string>();
+    bool speakersOnCable;
+
+    /// Fork (011): the suggestion window's line while listening.
+    public LiveStatus.Line LiveLine()
+    {
+        var now = DateTimeOffset.Now;
+        var words = endWatch is { } w ? (now - w.LastSpeech).TotalSeconds : double.MaxValue;
+        var elapsed = Listen.SessionId is { } id && Store.Get(id) is { } s ? (now - s.StartedAt).TotalSeconds : 0;
+        var ending = Ending is { } p ? $"{EndingTitle(p)} · termina em {EndingLeft(p)} s" : null;
+        return LiveStatus.Of(MicUse.Said(CallsNow), Math.Min(Listen.SilentFor, words), elapsed, speakersOnCable, ending);
     }
 
     void SetEnding(MeetingEndWatch.Pending? p)
@@ -1255,8 +1282,7 @@ sealed class Controller
                 FolderExporter.Kind.Failed => "não deu para gravar agora",
                 _ => null,
             },
-            InCall = [.. (FakeCalls ?? MicReaders.Calls()).OrderBy(p => p.Value, StringComparer.Ordinal)
-                .Select(p => MicUse.IsBrowser(p.Key) ? $"{p.Value} (navegador)" : p.Value)],
+            InCall = MicUse.Said(FakeCalls ?? MicReaders.Calls()),
         };
     }
 
@@ -1732,6 +1758,7 @@ sealed class Controller
         ["update"] = Updates.Available?.Version,
         ["updateChecked"] = Updates.LastChecked?.ToString("o"),
         ["inCall"] = endWatch is { } w ? string.Join(",", w.InCall.Values) : null,
+        ["callLine"] = Listen.Listening ? LiveLine().ToString() : null,
         ["listenSource"] = Settings.Listens,
         ["mic"] = MicOn,
         ["roomEcho"] = Listen.Echo?.Gate.Echo,
