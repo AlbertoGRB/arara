@@ -58,16 +58,16 @@ public static class MeetingPeople
     }
 
     /// The participant someone hands the word to by name: "Maria, what do you think?", "Over to
-    /// you, João", "Any questions, Ana?" Only names on the list count, by their first name. "Thanks,
-    /// Maria" doesn't: it comes after Maria spoke, not before.
+    /// you, João", "Any questions, Ana?" Only names on the list count, by their first name, with or
+    /// without accents. "Thanks, Maria" and "Maria, thanks" don't: they come after Maria spoke.
     public static string? Addressed(string text, IReadOnlyList<string> people)
     {
-        var t = text.Trim();
+        var t = Key(text);
         foreach (var p in people)
         {
-            var first = Regex.Escape(p.Split(' ')[0]);
-            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|olá|então|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?]"
-                + @"|\b(?:to you|with you|over to|com você|para você|contigo|à vous)[,\s]+" + first + @"\s*[.?!]*$"
+            var first = Regex.Escape(Key(p).Split(' ')[0]);
+            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?](?!\s*(?:thanks|thank|obrigad|valeu|gracias|merci|danke))"
+                + @"|\b(?:to you|with you|over to|com voce|para voce|contigo|a vous)[,\s]+" + first + @"\s*[.?!]*$"
                 + @"|,\s*" + first + @"\s*\?$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (at.IsMatch(t)) return p;
@@ -78,7 +78,9 @@ public static class MeetingPeople
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
     /// it is on the list, or, without a list, when it is shaped like one (capitalised words with
-    /// no ending mark).
+    /// no ending mark). With a list, a line shaped like a name that isn't on it (someone who came
+    /// in later), or the user's own label ("Você"), ends the turn before it: what follows isn't
+    /// the last named person's.
     public static List<(string Name, string Text)> Pairs(IReadOnlyList<string> texts, IReadOnlyList<string> people)
     {
         var outp = new List<(string, string)>();
@@ -88,24 +90,33 @@ public static class MeetingPeople
             var t = Regex.Replace(raw, @"\s+", " ").Trim();
             if (t.Length == 0) continue;
             var colon = Regex.Match(t, @"^([^:]{2,60}):\s+(.+)$");
+            if (colon.Success && Me(colon.Groups[1].Value)) { who = null; continue; }
             if (colon.Success && Named(colon.Groups[1].Value, people) is { } said)
             {
                 who = said;
                 outp.Add((said, colon.Groups[2].Value));
                 continue;
             }
+            if (colon.Success && Shaped(colon.Groups[1].Value) is not null) { who = null; continue; }
+            if (Me(t)) { who = null; continue; }
             if (Named(t, people) is { } name) { who = name; continue; }
+            if (people.Count > 0 && Shaped(t) is not null) { who = null; continue; }
             if (who is not null && Words(t).Count >= 2) outp.Add((who, t));
         }
         return outp;
     }
 
-    static string? Named(string text, IReadOnlyList<string> people)
-    {
-        if (people.Count > 0) return Clean(text) is { } c ? Match(c, people) : null;
-        if (Clean(text) is not { } n || Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$")) return null;
-        return n.Split(' ').Length <= 4 ? n : null;
-    }
+    static string? Named(string text, IReadOnlyList<string> people) =>
+        people.Count > 0 ? Clean(text) is { } c ? Match(c, people) : null : Shaped(text);
+
+    /// A line shaped like a name: capitalised words, at most four, with no ending mark.
+    static string? Shaped(string text) =>
+        Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ').Length <= 4 ? n : null;
+
+    // The label a meeting app gives the user's own captions.
+    static readonly HashSet<string> MeLabels = new(StringComparer.OrdinalIgnoreCase) { "you", "você", "voce", "eu", "me", "yo", "tú", "vous", "moi", "ich", "du" };
+
+    static bool Me(string text) => MeLabels.Contains(text.Trim()) || (text.Length <= 60 && MeTag.IsMatch(text) && Clean(text) is not null);
 
     static bool Same(string a, string b) => Key(a) == Key(b);
 
@@ -121,6 +132,27 @@ public static class MeetingPeople
     /// The words of a sentence, the same way for a caption and a line: lower case, no accents.
     public static HashSet<string> Words(string text) =>
         Regex.Matches(Key(text), @"\p{L}[\p{L}'’]*|\d+").Select(m => m.Value).ToHashSet();
+}
+
+/// Fork (spec 013): how the reader knows the meeting window's panels, and what its dev shape file
+/// (uiadump, for calibrating the reader) may say of a name.
+public static class MeetingShape
+{
+    // What the captions' panel and the participants' list are called, in the apps' languages.
+    public static readonly string[] CaptionWords = ["legenda", "caption", "subtítulo", "subtitulo", "subtitle", "transcri"];
+    public static readonly string[] PeopleWords = ["participante", "participant", "pessoas", "people", "in this call", "nesta chamada", "in the meeting", "na reunião"];
+
+    public static bool Has(string name, string[] words) => words.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    /// A node's name in the shape file: written out only for a container (not a leaf) with a short
+    /// name holding the apps' words ("Participants (3)"); otherwise how many words it has. A caption
+    /// line is a leaf, so nothing said in the meeting reaches the file.
+    public static string Label(string name, bool container, bool leaf)
+    {
+        if (name.Length == 0) return "";
+        var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        return container && !leaf && words <= 4 && (Has(name, CaptionWords) || Has(name, PeopleWords)) ? $" \"{name}\"" : $" «{words} palavras»";
+    }
 }
 
 /// Fork (spec 013): which voice is whose name, from the meeting app's captions. Each line of the

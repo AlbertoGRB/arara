@@ -11,11 +11,12 @@ namespace Cicada;
 public static class SpeakerNames
 {
     /// Voice id → name: the user's, else the AI's guess. A name the user cleared hides the guess.
-    public static Dictionary<int, string> Of(Session s)
+    /// For what goes to an AI (`ai`), a name read from the meeting's window is left out (spec 013).
+    public static Dictionary<int, string> Of(Session s, bool ai = false)
     {
         var outp = new Dictionary<int, string>();
         foreach (var (key, g) in s.VoiceGuesses ?? [])
-            if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && g.Name.Length > 0) outp[v] = g.Name;
+            if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && (ai ? g.ForAi : g.Name) is { Length: > 0 } n) outp[v] = n;
         foreach (var (key, mine) in s.VoiceNames ?? [])
             if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)) { if (mine.Length > 0) outp[v] = mine; else outp.Remove(v); }
         return outp;

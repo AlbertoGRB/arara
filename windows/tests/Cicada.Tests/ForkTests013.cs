@@ -79,14 +79,26 @@ static partial class Tests
             named = c.Heard(Them013($"b{i}", 5, "Sure, let me share my screen first"), i * 20 + 3, People013);
         }
         Equal("João Souza", named, "four half votes for the voice that answered");
+
+        // Four rounds of the same voice going on would be two votes, were they counted.
+        var self = new CaptionVotes();
+        for (int i = 0; i < 4; i++)
+        {
+            self.Heard(Them013($"a{i}", 1, "João, could you walk us through the plan?"), i * 20, People013);
+            Equal(null, self.Heard(Them013($"b{i}", 1, "Whenever you are ready, take your time."), i * 20 + 2, People013), "the same voice going on gives no vote");
+        }
+
+        // One answer too late, then three in time: one and a half votes, two had the late one counted.
         var late = new CaptionVotes();
         late.Heard(Them013("a", 1, "João, could you walk us through the plan?"), 0, People013);
-        late.Heard(Them013("b", 1, "Whenever you are ready."), 2, People013);
         late.Heard(Them013("c", 6, "Sure, let me share my screen"), 30, People013);
-        late.Heard(Them013("d", 1, "João, could you walk us through the plan?"), 31, People013);
-        late.Heard(Them013("e", 6, "Sure, let me share my screen"), 33, People013);
-        late.Heard(Them013("f", 1, "João, could you walk us through the plan?"), 34, People013);
-        Equal(null, late.Heard(Them013("g", 6, "Sure, let me share my screen"), 36, People013), "the same voice going on, or an answer too late, doesn't count");
+        for (int i = 0; i < 3; i++)
+        {
+            late.Heard(Them013($"d{i}", 1, "João, could you walk us through the plan?"), 31 + i * 3, People013);
+            Equal(null, late.Heard(Them013($"e{i}", 6, "Sure, let me share my screen"), 33 + i * 3, People013), "an answer too late doesn't count");
+        }
+        late.Heard(Them013("f", 1, "João, could you walk us through the plan?"), 40, People013);
+        Equal("João Souza", late.Heard(Them013("g", 6, "Sure, let me share my screen"), 42, People013), "the fourth in time does");
     }
 
     public static void TheMeetingKeepsItsParticipants()

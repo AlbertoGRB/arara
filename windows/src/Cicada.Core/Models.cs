@@ -74,7 +74,16 @@ public sealed class SuggestionRecord
 public sealed class VoiceGuess
 {
     [JsonPropertyName("evidence")] public string Evidence { get; set; } = "";
+    /// Spec 013: the name came from the meeting app's window (its captions or its list), which
+    /// stays on the PC: no AI gets it.
+    [JsonPropertyName("meeting")] public bool Meeting { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
+    /// Spec 012: the name as the person said it, when the meeting's list wrote it longer ("Maria" →
+    /// "Maria Silva"); what the AI already heard.
+    [JsonPropertyName("said")] public string? Said { get; set; }
+
+    /// The name an AI may get: what the person said, never what was read from the window.
+    [JsonIgnore] public string? ForAi => Meeting ? null : Said ?? Name;
 }
 
 /// Fork (spec 015): which preparation a meeting had, kept by name too, so the list still says it

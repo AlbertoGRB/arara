@@ -215,9 +215,9 @@ sealed class Controller
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
         // Spec 012: the suggestion sees who said each line by name, and a line where someone says
         // their name ("I'm Maria") names their voice for the call. Only those lines go out again,
-        // to the suggestions' service.
+        // to the suggestions' service. Spec 013: a name read from the meeting's window doesn't.
         Suggest.Who = () => Listen.SessionId is { } sid
-            ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
+            ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s, ai: true), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
             : new Dictionary<string, string>();
         // Spec 014: the interview prepared for, as it was left.
         UsePrep(PrepStore.Load(Settings.PrepActive), save: false);
@@ -227,7 +227,7 @@ sealed class Controller
         Namer = new SpeakerNamer(
             (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel),
                 _ => SpeakerNamer.Timeout / 2, json => json.Contains('{'), cancel),
-            (call, voice, name, line) => Store.GuessVoice(call, voice, MeetingPeople.Match(name, Store.Read(call, s => s.Participants?.ToList()) ?? []) ?? name, line));
+            (call, voice, name, line) => Store.GuessVoice(call, voice, MeetingPeople.Match(name, Store.Read(call, s => s.Participants?.ToList()) ?? []) ?? name, line, said: name));
         Store.Words += id =>
         {
             if (!Settings.SpeakerVoices) return;
@@ -243,8 +243,7 @@ sealed class Controller
             // the AI's guess, never over the user's own name.
             if (id == Listen.SessionId && captionVotes.Heard(heard.Line, Clock(), heard.People) is { } fromCaptions && !heard.ByUser && heard.Line.Voice is { } voice)
             {
-                Store.GuessVoice(id, voice, fromCaptions, heard.Line.Id);
-                Store.SetParticipants(id, [fromCaptions]);
+                Store.GuessVoice(id, voice, fromCaptions, heard.Line.Id, meeting: true);
                 Log.Debug($"names: voice {voice} named by the meeting app");
                 return;
             }
@@ -853,7 +852,7 @@ sealed class Controller
             SetEnding(w.Waiting);
             if (reason is not null) await AutoEnd(reason, w);
         }
-        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && MicUse.AnyApp(calls))
+        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && MicUse.Starts(calls))
         {
             Log.Debug("meeting end: a meeting app started a call, starting a new meeting");
             StartListening(NewSource());

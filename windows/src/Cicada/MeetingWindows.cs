@@ -14,9 +14,7 @@ static class MeetingWindows
     public static readonly Reading Nothing = new(null, [], []);
 
     static readonly string[] Browsers = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi"];
-    // What the captions' panel and the participants' list are called, in the apps' languages.
-    static readonly string[] CaptionWords = ["legenda", "caption", "subtítulo", "subtitulo", "subtitle", "transcri"];
-    static readonly string[] PeopleWords = ["participante", "participant", "pessoas", "people", "in this call", "nesta chamada", "in the meeting", "na reunião"];
+    static readonly string[] CaptionWords = MeetingShape.CaptionWords, PeopleWords = MeetingShape.PeopleWords;
     // Containers only: "Ativar legendas" is a button, not the captions.
     static readonly ControlType[] Containers = [ControlType.Group, ControlType.Pane, ControlType.Custom, ControlType.List, ControlType.Tree, ControlType.Document, ControlType.Window, ControlType.DataGrid, ControlType.Table];
     const int Most = 6000, LastCaptions = 40;
@@ -62,7 +60,9 @@ static class MeetingWindows
     }
 
     /// The windows' shape for calibrating the reader (dev): types, classes and ids, each name as
-    /// how many words it has, except the apps' own words for captions and participants.
+    /// how many words it has. Only a container's short name with the apps' own words for captions
+    /// and participants is written out ("Participants (3)"); a caption line ("How do you work with
+    /// people?") is a leaf and never is, so the file holds nothing said in the meeting.
     public static string Shape()
     {
         var b = new StringBuilder();
@@ -75,11 +75,16 @@ static class MeetingWindows
 
         static void Write(StringBuilder b, Node n, int depth)
         {
-            var label = n.Name.Length == 0 ? "" : Has(n.Name, CaptionWords) || Has(n.Name, PeopleWords) ? $" \"{n.Name}\"" : $" «{n.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length} palavras»";
-            b.Append(' ', depth * 2).Append(n.Type.ProgrammaticName.Replace("ControlType.", "")).Append(n.Class.Length > 0 ? $" .{n.Class}" : "").Append(n.Id.Length > 0 ? $" #{n.Id}" : "").AppendLine(label);
+            b.Append(' ', depth * 2).Append(n.Type.ProgrammaticName.Replace("ControlType.", ""))
+             .Append(n.Class.Length > 0 ? $" .{Token(n.Class)}" : "").Append(n.Id.Length > 0 ? $" #{Token(n.Id)}" : "").AppendLine(ShapeLabel(n));
             foreach (var c in n.Children) Write(b, c, depth + 1);
         }
+
+        // A class or an id as it is when it looks like one (no spaces, short), else only its length.
+        static string Token(string s) => s.Length <= 40 && !s.Any(char.IsWhiteSpace) ? s : $"«{s.Length} caracteres»";
     }
+
+    static string ShapeLabel(Node n) => MeetingShape.Label(n.Name, Container(n), n.Children.Count == 0);
 
     sealed record Node(string Name, ControlType Type, string Class, string Id, List<Node> Children);
 
@@ -124,7 +129,7 @@ static class MeetingWindows
 
     static List<Node> Descendants(Node n) => Flatten(n).Skip(1).ToList();
     static bool Container(Node n) => Containers.Contains(n.Type);
-    static bool Has(string name, string[] words) => words.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+    static bool Has(string name, string[] words) => MeetingShape.Has(name, words);
 
     // MARK: Windows
 

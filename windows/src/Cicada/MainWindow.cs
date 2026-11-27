@@ -659,7 +659,7 @@ sealed partial class MainWindow : Window
         // Opened at a line while the recording plays: stay there (回到正在播放 goes back).
         if (nearest is not null && playing) following = false;
         // Spec 012: who by name, and a name given or corrected here after the call goes to its file too.
-        var names = app.Settings.SpeakerVoices ? SpeakerNames.Of(s) : [];
+        var names = app.Settings.SpeakerVoices ? app.Store.Read(s.Id, x => SpeakerNames.Of(x)) ?? [] : [];
         foreach (var (l, who, ink, place, voice) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices, names))
         {
             var editor = editingLine == l.Id ? new FixViews.Editor(l, s.Id, app.Fixes, editingStart, EditDone) : null;

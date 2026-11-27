@@ -72,7 +72,8 @@ public sealed class MeetingEndWatch
     public Reason? Tick(DateTimeOffset now, IReadOnlyDictionary<string, string> calls, bool said)
     {
         var c = Settings;
-        bool inACall = c.FollowApps && calls.Count > 0;
+        // A browser holding a mic isn't necessarily a call (fork, 010): it doesn't hold off silence.
+        bool inACall = c.FollowApps && MicUse.AnyApp(calls);
         double silent = (now - LastSpeech).TotalSeconds;
         if (!said)
         {
@@ -84,12 +85,15 @@ public sealed class MeetingEndWatch
         if (c.FollowApps)
         {
             foreach (var (id, name) in calls) InCall[id] = name;
-            bool hungUp = InCall.Count > 0 && InCall.Keys.All(k => !calls.ContainsKey(k));
+            // With a meeting app in the call, it alone says when it is over: a browser that keeps a
+            // mic open (a tab, a dictation) doesn't hold the meeting on after Zoom hangs up.
+            var watched = InCall.Where(p => !MicUse.IsBrowser(p.Key)).ToList() is { Count: > 0 } apps ? apps : [.. InCall];
+            bool hungUp = watched.Count > 0 && watched.All(p => !calls.ContainsKey(p.Key));
             if (appWaiting && !hungUp) Waiting = null; // rejoined
             if (hungUp && (Waiting is null || Waiting.Reason.Kind == "silence"))
             {
-                var name = InCall.OrderBy(p => p.Key, StringComparer.Ordinal).First().Value;
-                var why = InCall.Keys.All(MicUse.IsBrowser) ? Reason.BrowserLeft(name) : Reason.AppLeft(name);
+                var name = watched.OrderBy(p => p.Key, StringComparer.Ordinal).First().Value;
+                var why = watched.All(p => MicUse.IsBrowser(p.Key)) ? Reason.BrowserLeft(name) : Reason.AppLeft(name);
                 Waiting = new Pending(why, now.AddSeconds(c.AppGrace));
             }
         }
@@ -141,13 +145,22 @@ public static class MicUse
 
     public static bool IsBrowser(string program) => Browsers.Any(b => b.Key == program);
 
-    /// A meeting app, not only a browser: what may start the next meeting.
+    // Apps whose mic also records voice messages and clips (WhatsApp, Slack): in a call they keep
+    // the meeting on and end it, but they never start one nor say a call began.
+    static readonly string[] Messengers = ["5319275a.whatsappdesktop", "whatsapp.exe", "slack.exe", "91750d7e.slack"];
+
+    public static bool IsMessenger(string program) => Messengers.Contains(program);
+
+    /// A meeting app, not only a browser: in a call now.
     public static bool AnyApp(IReadOnlyDictionary<string, string> calls) => calls.Keys.Any(k => !IsBrowser(k));
 
+    /// A meeting app that may start the next meeting: neither a browser nor a messenger.
+    public static bool Starts(IReadOnlyDictionary<string, string> calls) => calls.Keys.Any(k => !IsBrowser(k) && !IsMessenger(k));
+
     /// Fork (011): a meeting app that opened the mic since the last reading (its name), to say so
-    /// once. Browsers never: a browser holding a mic isn't necessarily a call.
+    /// once. Browsers and messengers never: a mic held there isn't necessarily a call.
     public static string? Started(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> now) =>
-        now.Where(p => !IsBrowser(p.Key) && !before.ContainsKey(p.Key)).Select(p => p.Value).Order(StringComparer.Ordinal).FirstOrDefault();
+        now.Where(p => !IsBrowser(p.Key) && !IsMessenger(p.Key) && !before.ContainsKey(p.Key)).Select(p => p.Value).Order(StringComparer.Ordinal).FirstOrDefault();
 
     /// The calls as the windows say them: by name, a browser marked as one.
     public static List<string> Said(IReadOnlyDictionary<string, string> calls) =>

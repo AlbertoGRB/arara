@@ -128,12 +128,14 @@ public sealed class SessionStore
     public void NameVoice(string id, int voice, string name) => Mutate(id, s => (s.VoiceNames ??= [])[VoiceKey(voice)] = name);
 
     /// Fork (spec 012): the name a person gave introducing themselves in `line`; never over the
-    /// user's own.
-    public void GuessVoice(string id, int voice, string name, string line) => Mutate(id, s =>
+    /// user's own. Spec 013: `meeting` when the meeting app's captions named the voice, which an
+    /// introduction then doesn't override; `said`, the name as the person said it.
+    public void GuessVoice(string id, int voice, string name, string line, bool meeting = false, string? said = null) => Mutate(id, s =>
     {
         var key = VoiceKey(voice);
         if (s.VoiceNames?.ContainsKey(key) == true) return;
-        (s.VoiceGuesses ??= [])[key] = new VoiceGuess { Name = name, Evidence = line };
+        if (!meeting && s.VoiceGuesses?.TryGetValue(key, out var had) == true && had.Meeting) return;
+        (s.VoiceGuesses ??= [])[key] = new VoiceGuess { Name = name, Evidence = line, Meeting = meeting, Said = said is not null && said != name ? said : null };
     });
 
     static string VoiceKey(int voice) => voice.ToString(CultureInfo.InvariantCulture);

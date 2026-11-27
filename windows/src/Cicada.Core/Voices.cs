@@ -162,8 +162,9 @@ public static class SpeakerLabels
     public static bool Voices { get; set; } = true;
 
     /// Speaker number → the name the user gave it, else Ling's guess (SpeakerLabels.names); an
-    /// empty name the user set clears the guess.
-    public static Dictionary<int, string> Names(Session s)
+    /// empty name the user set clears the guess. For an AI (`ai`), no name read from the meeting's
+    /// window (spec 013).
+    public static Dictionary<int, string> Names(Session s, bool ai = false)
     {
         var outp = new Dictionary<int, string>();
         if (s.VoiceNames is null && s.VoiceGuesses is null) return outp;
@@ -171,7 +172,7 @@ public static class SpeakerLabels
         {
             var key = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (s.VoiceNames?.TryGetValue(key, out var mine) == true) { if (mine.Length > 0) outp[n] = mine; }
-            else if (s.VoiceGuesses?.TryGetValue(key, out var g) == true) outp[n] = g.Name;
+            else if (s.VoiceGuesses?.TryGetValue(key, out var g) == true && (ai ? g.ForAi : g.Name) is { Length: > 0 } guess) outp[n] = guess;
         }
         return outp;
     }

@@ -105,4 +105,107 @@ static partial class Tests
         Check(note is not null && !note.Contains("Maria") && !note.Contains("morning"), $"no words of the sentence: {note}");
         Check(note!.Contains("bad_request"), $"the code stays: {note}");
     }
+
+    // MARK: Chamada e pessoas
+
+    public static void TheShapeFileKeepsNoCaptionLine()
+    {
+        Equal(" «9 palavras»", MeetingShape.Label("How do you work with people in your team", container: false, leaf: true), "a caption line: only how many words");
+        Equal(" «2 palavras»", MeetingShape.Label("Legendas ativadas", container: true, leaf: true), "a leaf, even a container's");
+        Equal(" «2 palavras»", MeetingShape.Label("Maria Silva", container: true, leaf: false), "a tile named after a person");
+        Equal(" «6 palavras»", MeetingShape.Label("Captions: Maria said she uses Kotlin", container: true, leaf: false), "a long name");
+        Equal(" \"Participants (3)\"", MeetingShape.Label("Participants (3)", container: true, leaf: false), "the panel the reader looks for");
+        Equal("", MeetingShape.Label("", container: true, leaf: false), "no name");
+    }
+
+    static Session Named015(params (int Voice, VoiceGuess Guess)[] guesses) => new()
+    {
+        Id = "c",
+        // Two lines a voice, so each gets its number (SpeakerLabels.ShownAfter).
+        Lines = [.. guesses.SelectMany(g => new[] { 1, 2 }.Select(k => new TranscriptLine { Id = $"h{g.Voice}-{k}", Speaker = "them", Src = "Hello there everyone.", Voice = g.Voice, SrcLang = "en" }))],
+        VoiceGuesses = guesses.ToDictionary(g => g.Voice.ToString(System.Globalization.CultureInfo.InvariantCulture), g => g.Guess),
+    };
+
+    public static void ANameReadFromTheMeetingStaysOffTheAI()
+    {
+        var s = Named015(
+            (2, new VoiceGuess { Name = "Maria Silva", Meeting = true }),
+            (3, new VoiceGuess { Name = "João Souza", Said = "João" }),
+            (4, new VoiceGuess { Name = "Ana" }));
+        Equal("2=Maria Silva,3=João Souza,4=Ana", string.Join(",", SpeakerNames.Of(s).OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}")), "the screens show every name");
+        Equal("3=João,4=Ana", string.Join(",", SpeakerNames.Of(s, ai: true).OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}")), "the AI gets only what the people said");
+        Equal("João,Ana", string.Join(",", SpeakerLabels.Names(s, ai: true).OrderBy(p => p.Key).Select(p => p.Value)), "the notes' names too");
+        var back = Json.Read<Session>(Json.Write(s))!.VoiceGuesses!;
+        Check(back["2"].Meeting && back["3"].Said == "João" && !back["4"].Meeting, "where it came from is kept with the call");
+        Check(!Json.Write(s).Contains("forAi", StringComparison.OrdinalIgnoreCase), "and what the AI may get isn't written");
+    }
+
+    public static void AnIntroductionDoesntOverrideTheMeetingsName()
+    {
+        var store = new SessionStore();
+        var s = store.Begin();
+        try
+        {
+            store.GuessVoice(s.Id, 2, "Maria Silva", "h1", meeting: true);
+            store.GuessVoice(s.Id, 2, "Mary", "h2");
+            Equal("Maria Silva", store.Get(s.Id)!.VoiceGuesses!["2"].Name, "the captions' name stays");
+            store.GuessVoice(s.Id, 3, "Ana", "h3");
+            store.GuessVoice(s.Id, 3, "Ana Lima", "h4", meeting: true);
+            Equal("Ana Lima", store.Get(s.Id)!.VoiceGuesses!["3"].Name, "and goes over the AI's guess");
+            store.GuessVoice(s.Id, 5, "João Souza", "h5", said: "João");
+            store.GuessVoice(s.Id, 6, "Priya", "h6", said: "Priya");
+            Check(store.Get(s.Id)!.VoiceGuesses!["5"].Said == "João" && store.Get(s.Id)!.VoiceGuesses!["6"].Said is null, "what was said, when the list wrote it longer");
+            Equal(null, store.Get(s.Id)!.Participants, "a name from the captions isn't added to the meeting's list");
+        }
+        finally { store.Delete(s.Id); }
+    }
+
+    public static void ACaptionNameOffTheListEndsTheTurn()
+    {
+        string Said(List<(string Name, string Text)> pairs) => string.Join(";", pairs.Select(p => $"{p.Name}|{p.Text}"));
+        Equal("Maria Silva|So what is your main stack today",
+            Said(MeetingPeople.Pairs(["Maria Silva", "So what is your main stack today", "Priya Nair", "We use Kotlin mostly here", "Você", "I work with dotnet mostly"], People013)),
+            "someone who came in later, and the user, aren't Maria");
+        Equal("Maria Silva|What is your stack?",
+            Said(MeetingPeople.Pairs(["Maria Silva: What is your stack?", "Priya Nair: We use Kotlin", "You: I work with dotnet", "and test it with xunit"], People013)),
+            "on Zoom's lines too");
+        Equal("Priya Nair|We use Kotlin mostly.",
+            Said(MeetingPeople.Pairs(["Priya Nair", "We use Kotlin mostly.", "Alberto Gabriel (Você)", "I work with dotnet mostly."], [])),
+            "without a list, the user's own tile");
+    }
+
+    public static void TheWordHandedByNameSkipsThanks()
+    {
+        Equal(null, MeetingPeople.Addressed("Maria, thanks for that.", People013), "thanking her after she spoke");
+        Equal("João Souza", MeetingPeople.Addressed("joao, can you share your screen?", People013), "without the accent nor a capital");
+        Equal("João Souza", MeetingPeople.Addressed("Over to you, Joao.", People013), "handing over without the accent");
+    }
+
+    public static void ABrowserOnTheMicDoesntHoldZoomOn()
+    {
+        var both = new Dictionary<string, string> { ["chrome.exe"] = "Chrome", ["zoom.exe"] = "Zoom" };
+        var w = Watch();
+        Equal(null, w.Tick(At(10), both, true), "in a Zoom call, a tab with the mic open");
+        Equal(null, w.Tick(At(20), Chrome, true), "Zoom hangs up");
+        Equal(new MeetingEndWatch.Pending(MeetingEndWatch.Reason.AppLeft("Zoom"), At(50)), w.Waiting, "Zoom's hang-up, named after Zoom");
+        Equal(MeetingEndWatch.Reason.AppLeft("Zoom"), w.Tick(At(50), Chrome, true), "it ends though the browser still holds the mic");
+
+        var quiet = Watch();
+        quiet.Tick(At(10), Chrome, true);
+        quiet.Tick(At(700), Chrome, true);
+        Equal("silence", quiet.Waiting?.Reason.Kind, "a browser holding the mic doesn't hold off silence");
+    }
+
+    public static void AVoiceMessageStartsNothing()
+    {
+        var whatsapp = new Dictionary<string, string> { ["5319275a.whatsappdesktop"] = "WhatsApp" };
+        var slack = new Dictionary<string, string> { ["slack.exe"] = "Slack" };
+        Equal(null, MicUse.Started(NoCalls, whatsapp), "recording a voice message isn't a call");
+        Equal(null, MicUse.Started(NoCalls, slack), "nor a clip");
+        Check(!MicUse.Starts(whatsapp) && !MicUse.Starts(slack) && MicUse.Starts(new Dictionary<string, string> { ["zoom.exe"] = "Zoom" }), "only a meeting app starts the next meeting");
+        var w = Watch();
+        w.Tick(At(10), whatsapp, true);
+        w.Tick(At(20), NoCalls, true);
+        Equal("WhatsApp", w.Waiting?.Reason.Name, "a WhatsApp call on still ends when it hangs up");
+    }
 }

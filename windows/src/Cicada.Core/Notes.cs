@@ -150,7 +150,7 @@ public sealed class NotesEngine
             bool fresh = !final && writtenIn is not null && writtenIn != lang;
             if (fresh) { baseNotes = new MeetingNotes(); Log.Debug($"notes: language now {lang}, rewriting"); }
             int from = final ? 0 : Math.Min(baseNotes.Covered, lines.Count);
-            var names = SpeakerLabels.Voices ? SpeakerLabels.Names(session) : null;
+            var names = SpeakerLabels.Voices ? SpeakerLabels.Names(session, ai: true) : null;
             var startedAt = lines.FirstOrDefault()?.T ?? 0;
             // A live update returns only the last topics: when it rewrote them all, its reply grew with
             // the meeting until, about an hour in, it was cut off at max_tokens or fell into a loop and

@@ -325,6 +325,10 @@ sealed class NotesWindow : Window
         return row;
     }
 
+    /// The voices' names, read under the store's lock: the namer and the captions add them from
+    /// other threads.
+    Dictionary<int, string> Names(Session s) => app.Store.Read(s.Id, x => SpeakerNames.Of(x)) ?? [];
+
     /// Abrir / Fechar o microfone (MicButton on the Mac), only here since the tray panel became a
     /// shortcut (015, parte C): a pale button beside Encerrar, tinted while on.
     static Button MicButton(Controller app)
@@ -433,7 +437,7 @@ sealed class NotesWindow : Window
         else
         {
             var voices = app.Settings.SpeakerVoices;
-            var names = voices ? SpeakerNames.Of(session!) : [];
+            var names = voices ? Names(session!) : [];
             var turn = Turns.Current(lines, names)!;
             var line = turn.Lines[^1];
             var label = turn.Mine || !voices ? null : SpeakerNames.Label(turn.Voice, SpeakerLabels.VoiceNumbers(lines), names);
@@ -656,7 +660,7 @@ sealed class NotesWindow : Window
         var last = session?.Lines.OrderBy(l => l.T).LastOrDefault();
         if (last is null) return app.Listen.Listening ? L("等有人说话") : "Sem falas ainda.";
         var who = last.Speaker == "me" ? L("你")
-            : app.Settings.SpeakerVoices ? SpeakerNames.Lines(session!.Lines, SpeakerNames.Of(session)).GetValueOrDefault(last.Id) : null;
+            : app.Settings.SpeakerVoices ? app.Store.Read(session!.Id, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s)).GetValueOrDefault(last.Id)) : null;
         var said = last.Dst ?? last.Shown;
         return who is null ? $"{Languages.Clock(last.T)}: {said}" : $"{who}, {Languages.Clock(last.T)}: {said}";
     }
@@ -833,7 +837,7 @@ sealed class NotesWindow : Window
         // sits between the other side's, which come back from Ming a little later.
         var sid = app.Listen.SessionId;
         var latest = lines.Count > 0 ? lines[^1].Id : null;
-        var names = session is not null && app.Settings.SpeakerVoices ? SpeakerNames.Of(session) : [];
+        var names = session is not null && app.Settings.SpeakerVoices ? Names(session) : [];
         foreach (var (l, who, ink, place, voice) in Speakers(lines, app.Settings.SpeakerVoices, names))
             body.Children.Add(TranscriptRow(l, who, ink, place, revert: sid is null ? null : f => app.Fixes.Revert(f, l.Id, sid), open: l.Id == latest && app.Listen.Listening,
                 rename: sid is not null && voice is { } v ? () => app.RenameVoice(this, sid, v) : null));
@@ -1025,7 +1029,7 @@ sealed class NotesWindow : Window
         {
             // Spec 012: by name where the voice has one.
             var who = line.Speaker == "me" ? L("你 · 同传")
-                : app.Settings.SpeakerVoices ? SpeakerNames.Lines(session!.Lines, SpeakerNames.Of(session)).GetValueOrDefault(line.Id) : null;
+                : app.Settings.SpeakerVoices ? app.Store.Read(session!.Id, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s)).GetValueOrDefault(line.Id)) : null;
             var top = new TextBlock { FontFamily = Palette.Font, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.NightText };
             if (who is not null) top.Inlines.Add(new System.Windows.Documents.Run(who + "  ") { Foreground = NightAccent });
             if (line.Dst is not null && line.Dst != line.Src) top.Inlines.Add(new System.Windows.Documents.Run(line.Shown));
