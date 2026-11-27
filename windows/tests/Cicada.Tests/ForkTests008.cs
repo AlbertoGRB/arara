@@ -97,6 +97,7 @@ static partial class Tests
             Equal(0, vault.Find("What's your favourite colour?\nQual é a sua cor favorita?").Count, "a question no note talks about brings nothing");
             var notes = vault.Notes("Como é o banco?");
             Equal(1, notes?.Count, "one piece");
+            Equal("agenda", string.Join(",", notes!.Value.Notes), "from one note");
             Check(notes!.Value.Text.StartsWith("### agenda › Banco\nO banco é Postgres"), $"written with its note and heading: {notes.Value.Text}");
             Equal(null, new VaultBase(() => null).Notes("Como é o banco?"), "no vault, no base");
 
@@ -131,7 +132,7 @@ static partial class Tests
     {
         string? asked = null, sent = null;
         var e = new SuggestEngine((_, conversation, _) => { sent = conversation; return Task.FromResult(Answer); }, () => "perfil",
-            notes: q => { asked = q; return ("### agenda › Banco\nPostgres no Supabase.", 1); });
+            notes: q => { asked = q; return ("### agenda › Banco\nPostgres no Supabase.", 1, ["agenda"]); });
         var line = new TranscriptLine { Id = "h1-0", Speaker = "them", Src = "How is your database built?", SrcLang = "en", Dst = "Como o seu banco de dados é feito?" };
         Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(line)), "ready");
         Check(asked!.Contains("How is your database built?") && asked.Contains("banco de dados"), "the question as heard and in Portuguese");
@@ -147,7 +148,7 @@ static partial class Tests
         var e = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => "perfil", notes: _ => throw new IOException("locked"));
         Equal(SuggestEngine.State.Ready, await Settled(e, () => e.Heard(Them("h1-0", "What is your stack?"))), "the profile alone still answers");
         Equal(0, e.NotesUsed, "no pieces");
-        var vaultOnly = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => null, notes: _ => ("### a\nUso Supabase.", 1));
+        var vaultOnly = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => null, notes: _ => ("### a\nUso Supabase.", 1, ["a"]));
         Equal(SuggestEngine.State.Ready, await Settled(vaultOnly, () => vaultOnly.Heard(Them("h1-0", "What is your stack?"))), "the vault alone, without profile.md");
         var none = new SuggestEngine((_, _, _) => { asks++; return Task.FromResult(Answer); }, () => null, notes: _ => null);
         Equal(SuggestEngine.State.Failed, await Settled(none, () => none.Heard(Them("h1-0", "What is your stack?"))), "no profile and no vault");

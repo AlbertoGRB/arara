@@ -124,6 +124,37 @@ public static class FolderExportFormat
     /// Local time with its offset ("+08:00", "+00:00" for UTC, never "Z"), whole seconds.
     static string Time(DateTimeOffset at, TimeZoneInfo? zone) => Local(at, zone).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
 
+    // MARK: Fork (spec 009): the questions the base didn't cover, in one note beside the meetings
+
+    public const string GapsFile = "Perguntas sem base.md";
+
+    public const string GapsHeader =
+        "---\ntags: [\"cicada\", \"lacunas\"]\n---\n# Perguntas sem base\n\n" +
+        "Perguntas das chamadas que o perfil e as notas não cobriram. Escreva a resposta verdadeira numa das notas que a base lê " +
+        "(Configurações › Serviço de IA › Base das respostas): a próxima resposta já sai dela. Marque [x] quando estiver coberta. " +
+        "O app só acrescenta linhas no fim, nunca muda as que já estão aqui.\n\n";
+
+    /// The call's answers that were outside the profile, once per question (asked again, or
+    /// "Sugerir agora" on it, is the same line): a key the index keeps, its first answer's, so a
+    /// rewritten meeting adds nothing twice; and "date · question".
+    public static List<(string Key, string Text)> Gaps(Session s, TimeZoneInfo? zone = null)
+    {
+        var date = Local(s.StartedAt, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return (s.Suggestions ?? [])
+            .Where(a => a.Outside && a.Answer is { Length: > 0 })
+            .Select(a => (Key: $"{s.Id}@{a.T.ToString("0.###", CultureInfo.InvariantCulture)}", Text: $"{date} · {OneLine(a.Question.Length > 0 ? a.Question : a.Heard)}"))
+            .DistinctBy(g => g.Text, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// An unchecked line that links the meeting's file.
+    public static string GapLine(string text, string file) => $"- [ ] {text} · {Link(Path.GetFileNameWithoutExtension(file))}\n";
+
+    /// [[name]], or the name alone when it has a character a link can't hold.
+    public static string Link(string name) => name.IndexOfAny(['[', ']', '|', '#', '^']) < 0 ? $"[[{name}]]" : name;
+
+    public static string OneLine(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     // MARK: Paths (split on both separators: the tests run on the Mac, the app on Windows)
 
     static readonly char[] Separators = ['\\', '/'];
@@ -239,6 +270,8 @@ public sealed class FolderExporter
         [JsonPropertyName("pending")] public List<string> Pending { get; set; } = [];
         [JsonPropertyName("lastFile")] public string? LastFile { get; set; }
         [JsonPropertyName("lastAt")] public DateTimeOffset? LastAt { get; set; }
+        /// Fork (spec 009): the questions already added to GapsFile (FolderExportFormat.Gaps keys).
+        [JsonPropertyName("gaps")] public List<string> Gaps { get; set; } = [];
     }
 
     readonly SessionStore store;
@@ -405,12 +438,13 @@ public sealed class FolderExporter
         }
     }
 
-    sealed record Job(string Id, string Stem, string? Old, string Text);
+    sealed record Job(string Id, string Stem, string? Old, string Text, List<(string Key, string Text)> Gaps);
 
+    /// `Gaps`: the keys of the questions added to GapsFile with it.
     abstract record Outcome
     {
-        public sealed record Wrote(string Id, string Name) : Outcome;
-        public sealed record Unchanged(string Id) : Outcome;
+        public sealed record Wrote(string Id, string Name, List<string> Gaps) : Outcome;
+        public sealed record Unchanged(string Id, List<string> Gaps) : Outcome;
         public sealed record Stopped(Problem Problem) : Outcome;
     }
 
@@ -425,7 +459,8 @@ public sealed class FolderExporter
         {
             if (store.Get(id) is not { } s) { State.Pending.Remove(id); continue; }
             if (!Ready(s) || Settling(id)) continue;
-            jobs.Add(new Job(id, FolderExportFormat.Stem(s), State.Files.GetValueOrDefault(id), FolderExportFormat.Document(s)));
+            var gaps = FolderExportFormat.Gaps(s).Where(g => !State.Gaps.Contains(g.Key)).ToList();
+            jobs.Add(new Job(id, FolderExportFormat.Stem(s), State.Files.GetValueOrDefault(id), FolderExportFormat.Document(s), gaps));
         }
         SaveIndex();
         if (jobs.Count == 0) return;
@@ -453,8 +488,9 @@ public sealed class FolderExporter
                         State.Pending.Remove(w.Id);
                         State.LastFile = w.Name;
                         State.LastAt = DateTimeOffset.Now;
+                        State.Gaps.AddRange(w.Gaps);
                         break;
-                    case Outcome.Unchanged u: State.Pending.Remove(u.Id); break;
+                    case Outcome.Unchanged u: State.Pending.Remove(u.Id); State.Gaps.AddRange(u.Gaps); break;
                     case Outcome.Stopped p: stopped = p.Problem; break;
                 }
             }
@@ -487,6 +523,18 @@ public sealed class FolderExporter
     {
         if (Ensure(folder) is { } p) return [new Outcome.Stopped(p)];
         var output = new List<Outcome>();
+        // After its meeting's file, so the line can link it. A gaps note that can't be written now
+        // leaves the keys out: the next write of the meeting tries again.
+        List<string> Gapped(Job job, string name)
+        {
+            if (job.Gaps.Count == 0) return [];
+            try
+            {
+                AppendGaps(folder, job.Gaps.Select(g => FolderExportFormat.GapLine(g.Text, name)));
+                return job.Gaps.Select(g => g.Key).ToList();
+            }
+            catch (Exception e) { Log.Debug($"folder export: gaps not written ({e.GetType().Name})"); return []; }
+        }
         foreach (var job in jobs)
         {
             // Windows names ignore case: "周会.md" and "周会.MD" are one file.
@@ -500,7 +548,7 @@ public sealed class FolderExporter
             var path = Path.Combine(folder, name);
             if (Same(name, job.Old))
             {
-                try { if (File.Exists(path) && File.ReadAllText(path) == job.Text) { output.Add(new Outcome.Unchanged(job.Id)); continue; } }
+                try { if (File.Exists(path) && File.ReadAllText(path) == job.Text) { output.Add(new Outcome.Unchanged(job.Id, Gapped(job, name))); continue; } }
                 catch (Exception) { } // unreadable: written again below, which says what is wrong
             }
             try { WriteAtomically(path, job.Text); }
@@ -512,9 +560,19 @@ public sealed class FolderExporter
             // Renamed: the old file goes, only if it is the one Cicada wrote.
             if (job.Old is { } old && !Same(old, name)) try { File.Delete(Path.Combine(folder, old)); } catch (Exception) { }
             ours[job.Id] = name;
-            output.Add(new Outcome.Wrote(job.Id, name));
+            output.Add(new Outcome.Wrote(job.Id, name, Gapped(job, name)));
         }
         return output;
+    }
+
+    /// Lines added at the end of the gaps note, the header first when it is new. What the user
+    /// wrote or checked there stays as it is.
+    static void AppendGaps(string folder, IEnumerable<string> lines)
+    {
+        var path = Path.Combine(folder, FolderExportFormat.GapsFile);
+        var text = File.Exists(path) ? File.ReadAllText(path) : FolderExportFormat.GapsHeader;
+        if (text.Length > 0 && !text.EndsWith('\n')) text += "\n";
+        WriteAtomically(path, text + string.Concat(lines));
     }
 
     /// A hidden temporary file in the same folder, then moved over the old one: a vault or a sync

@@ -190,6 +190,9 @@ sealed class Controller
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
             notes: Vault.Notes);
         _ = Task.Run(() => { try { Vault.Size(); } catch (Exception e) { Log.Debug($"vault: not read {e.GetType().Name}"); } });
+        // Spec 009: each answer stays with the meeting it was asked in, so its file in the vault has it.
+        Suggest.CallId = () => Listen.Listening ? Listen.SessionId : null;
+        Suggest.Recorded += Store.AddSuggestion;
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
@@ -1862,7 +1865,9 @@ static class DebugServer
             {
                 var q = arg.Split('|', 3);
                 if (q.Length < 3) return new JsonObject { ["error"] = "ask <lang>|<as heard>|<in Portuguese>" };
-                app.Suggest.Heard(new TranscriptLine { Id = "dev-" + Environment.TickCount64, Speaker = "them", SrcLang = q[0].Trim(), Src = q[1].Trim(), Dst = q[2].Trim(), DstLang = "pt" });
+                // While listening, at the meeting's clock: the answer is kept with it (spec 009).
+                var at = app.Listen.Listening && app.Store.Get(app.Listen.SessionId ?? "") is { } live ? (DateTimeOffset.Now - live.StartedAt).TotalSeconds : 0;
+                app.Suggest.Heard(new TranscriptLine { Id = "dev-" + Environment.TickCount64, Speaker = "them", SrcLang = q[0].Trim(), Src = q[1].Trim(), Dst = q[2].Trim(), DstLang = "pt", T = at });
                 return new JsonObject { ["status"] = app.Suggest.Status.ToString() };
             }
             case "suggestion":

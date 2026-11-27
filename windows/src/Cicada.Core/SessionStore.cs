@@ -120,6 +120,9 @@ public sealed class SessionStore
 
     public void SetNotes(string id, MeetingNotes notes) => Mutate(id, s => s.Notes = notes);
 
+    /// Fork (spec 009): an answer the call got (or one that failed), kept with the meeting.
+    public void AddSuggestion(string id, SuggestionRecord r) => Mutate(id, s => (s.Suggestions ??= []).Add(r));
+
     /// Heard through a microphone in the room for some or all of it (SessionStore.swift › markLiveInRoom).
     public void MarkRoom(string id)
     {
@@ -261,6 +264,7 @@ public sealed class SessionStore
         b.AppendLine($"# {DisplayTitle(s)}").AppendLine();
         b.AppendLine(s.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).AppendLine();
         if (s.Notes is { IsEmpty: false } n) b.AppendLine($"## {Strings.L("纪要")}").AppendLine().Append(NotesBody(n));
+        if (s.Suggestions is { Count: > 0 } answers) b.Append(Answers(answers));
         b.AppendLine($"## {Strings.L("文字记录")}").AppendLine();
         var numbers = SpeakerLabels.Voices ? SpeakerLabels.Numbers(s.Lines) : [];
         var names = SpeakerLabels.Names(s);
@@ -271,6 +275,27 @@ public sealed class SessionStore
             b.AppendLine($"**{Languages.Clock(l.T)}**{(who is null ? "" : $" {who}：")} {l.Shown}  ");
             if (!string.IsNullOrEmpty(l.Dst) && l.Dst != l.Src && l.Dst != l.Shown) b.AppendLine($"{l.Dst}");
             b.AppendLine();
+        }
+        return b.ToString();
+    }
+
+    /// Fork (spec 009): the call's answers in the order the questions came, in Portuguese as the
+    /// suggestions are. A note's name is a link, so the vault shows which notes each answer used.
+    static string Answers(IEnumerable<SuggestionRecord> answers)
+    {
+        var pt = CultureInfo.GetCultureInfo("pt-BR");
+        var b = new StringBuilder();
+        b.AppendLine("## Perguntas e respostas").AppendLine();
+        foreach (var a in answers.OrderBy(x => x.T))
+        {
+            b.AppendLine($"### {Languages.Clock(a.T)} {FolderExportFormat.OneLine(a.Question.Length > 0 ? a.Question : a.Heard)}").AppendLine();
+            if (a.Answer is not { Length: > 0 } answer) { b.AppendLine($"Sem resposta: {a.Problem}").AppendLine(); continue; }
+            b.AppendLine(answer).AppendLine();
+            var facts = new List<string>();
+            if (a.Outside) facts.Add("**Fora do perfil**");
+            facts.Add(a.Seconds.ToString("0.0", pt) + " s");
+            facts.Add(a.Notes is { Count: > 0 } notes ? "base: " + string.Join(", ", notes.Select(FolderExportFormat.Link)) : "base: só o perfil");
+            b.AppendLine(string.Join(" · ", facts)).AppendLine();
         }
         return b.ToString();
     }

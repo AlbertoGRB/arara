@@ -51,14 +51,16 @@ public sealed class VaultBase
     }
 
     /// The pieces for a question, written for the prompt; null when there is no vault at all.
-    public (string Text, int Count)? Notes(string question)
+    /// The pieces as the prompt takes them, how many, and the notes they are from (spec 009: the
+    /// meeting's file links them).
+    public (string Text, int Count, IReadOnlyList<string> Notes)? Notes(string question)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         if (Current() is not { } i) return null;
         var found = i.Find(question);
         var text = Format(found);
         Log.Debug($"vault: {found.Count} pieces, {text.Length} chars in {watch.ElapsedMilliseconds} ms");
-        return (text, found.Count);
+        return (text, found.Count, found.Select(p => p.Note).Distinct().ToList());
     }
 
     /// The pieces for a question (the dev pipe's "vault find").

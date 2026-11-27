@@ -166,10 +166,16 @@ public sealed class SuggestEngine
     /// Pieces of the notes the current answer was given (spec 008).
     public int NotesUsed { get; private set; }
     public event Action? Changed;
+    /// Spec 009: the call a question belongs to, read when it is sent (App: the meeting being
+    /// listened to); null keeps nothing.
+    public Func<string?> CallId { get; set; } = () => null;
+    /// Spec 009: every answer, or why there was none, with the call it belongs to; on the thread
+    /// that finished it.
+    public event Action<string, SuggestionRecord>? Recorded;
 
     readonly Func<string, string, CancellationToken, Task<string>> ask;
     readonly Func<string?> profile;
-    readonly Func<string, (string Text, int Count)?>? notes;
+    readonly Func<string, (string Text, int Count, IReadOnlyList<string> Notes)?>? notes;
     readonly Func<double> now;
     readonly double pause, timeout;
     readonly object gate = new();
@@ -177,16 +183,18 @@ public sealed class SuggestEngine
     string question = "";
     string questionPt = "";
     string? questionLang;
+    double questionT;
     double heardAt;
     bool waiting;
     int generation;
 
     /// `ask(prefix, conversation, cancel)` sends the prompt and returns the model's JSON. `profile` reads profile.md, null
     /// when there is none. `notes(question)` gives the vault's pieces for the question, as heard
-    /// and in Portuguese (spec 008), null when there is no vault. `now` is seconds on any clock;
-    /// `pause` the silence a question waits (0 in the app: the line already comes after the pause).
+    /// and in Portuguese (spec 008), how many and the notes they are from; null when there is no
+    /// vault. `now` is seconds on any clock; `pause` the silence a question waits (0 in the app:
+    /// the line already comes after the pause).
     public SuggestEngine(Func<string, string, CancellationToken, Task<string>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout,
-        Func<string, (string Text, int Count)?>? notes = null)
+        Func<string, (string Text, int Count, IReadOnlyList<string> Notes)?>? notes = null)
     {
         this.ask = ask; this.profile = profile; this.pause = pause; this.timeout = timeout; this.notes = notes;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -205,7 +213,7 @@ public sealed class SuggestEngine
             if (i >= 0) lines[i] = line.Copy(); else lines.Add(line.Copy());
             if (lines.Count > 200) lines.RemoveRange(0, lines.Count - 200);
             if (line.Speaker == "me") return;
-            question = line.Src; questionPt = line.Dst ?? ""; questionLang = line.SrcLang; heardAt = now();
+            question = line.Src; questionPt = line.Dst ?? ""; questionLang = line.SrcLang; questionT = line.T; heardAt = now();
             waiting = TurnEnd.LooksLikeQuestion(line.Src);
         }
         Tick();
@@ -250,12 +258,15 @@ public sealed class SuggestEngine
         int mine;
         IReadOnlyList<TranscriptLine> window;
         string? lang;
-        string query;
+        string query, heard, pt;
+        double t;
         lock (gate)
         {
             mine = ++generation; window = ConversationWindow.Take(lines.ToList()); lang = questionLang;
             query = (question + "\n" + questionPt).Trim();
+            heard = question; pt = questionPt; t = questionT;
         }
+        var call = CallId();
         string? text;
         try { text = profile(); }
         catch (Exception e)
@@ -266,8 +277,8 @@ public sealed class SuggestEngine
         }
         if (window.Count == 0) { Finish(mine, State.Failed, null, "Ainda não há fala para responder."); return; }
         // F9 before the other side said anything: the newest line is the question.
-        if (query.Length == 0) query = window[^1].Src;
-        (string Text, int Count)? found = null;
+        if (query.Length == 0) { query = heard = window[^1].Src; t = window[^1].T; }
+        (string Text, int Count, IReadOnlyList<string> Notes)? found = null;
         // A vault that can't be read now leaves only the profile, it doesn't stop the answer.
         try { found = notes?.Invoke(query); }
         catch (Exception e) { Log.Debug($"suggest: notes not read {e.GetType().Name}"); }
@@ -275,24 +286,49 @@ public sealed class SuggestEngine
         if (!Finish(mine, State.Thinking, null, null)) return;
         var (prefix, conversation) = SuggestPrompt.Build(text ?? "", window, found?.Text ?? "");
         var started = now();
+        // Spec 009: what the call keeps of this question, whether it was answered or not.
+        SuggestionRecord Kept(double seconds) => new() { T = t, Heard = heard, Question = pt, Seconds = Math.Round(seconds, 2) };
+        bool Failed(string problem)
+        {
+            if (!Finish(mine, State.Failed, null, problem)) return false;
+            var r = Kept(now() - started);
+            r.Problem = problem;
+            Record(call, r);
+            return true;
+        }
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
         try
         {
             var json = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
-            if (SuggestPrompt.Parse(json, seconds) is not { } s) { Finish(mine, State.Failed, null, "A resposta veio num formato errado."); return; }
-            if (Finish(mine, State.Ready, s, null, found?.Count ?? 0)) { LatencyLog.Write("suggest", seconds * 1000, lang); GroundTruth.Write("sugestao"); }
+            if (SuggestPrompt.Parse(json, seconds) is not { } s) { Failed("A resposta veio num formato errado."); return; }
+            if (Finish(mine, State.Ready, s, null, found?.Count ?? 0))
+            {
+                LatencyLog.Write("suggest", seconds * 1000, lang);
+                GroundTruth.Write("sugestao");
+                var r = Kept(seconds);
+                if (s.QuestionPt.Length > 0) r.Question = s.QuestionPt;
+                r.Answer = s.Answer;
+                r.Outside = s.OutsideProfile;
+                r.Notes = found?.Notes is { Count: > 0 } n ? [.. n] : null;
+                Record(call, r);
+            }
         }
         catch (Exception e) when (e is TimeoutException or OperationCanceledException)
         {
             // A timeout counts too, or the p95 would only see the answers that came in time.
-            if (Finish(mine, State.Failed, null, $"Demorou mais de {timeout:0.#} s.")) LatencyLog.Write("suggest", (now() - started) * 1000, lang);
+            if (Failed($"Demorou mais de {timeout:0.#} s.")) LatencyLog.Write("suggest", (now() - started) * 1000, lang);
         }
         catch (Exception e)
         {
             Log.Debug($"suggest: failed {e.GetType().Name}");
-            Finish(mine, State.Failed, null, "Não deu para sugerir agora.");
+            Failed("Não deu para sugerir agora.");
         }
+    }
+
+    void Record(string? call, SuggestionRecord r)
+    {
+        if (call is not null) Recorded?.Invoke(call, r);
     }
 
     /// Only the newest request speaks: an older one that answers late is dropped. While thinking,

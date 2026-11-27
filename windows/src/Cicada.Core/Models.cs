@@ -54,6 +54,20 @@ public sealed record LineFix
     [JsonIgnore] public bool Applied => Ask != true && Off != true;
 }
 
+/// Fork (spec 009): one answer of the call, or why there was none. `T` is when the question was
+/// said (seconds from the start, as a line's), `Notes` the vault notes its pieces came from.
+public sealed class SuggestionRecord
+{
+    [JsonPropertyName("answer")] public string? Answer { get; set; }
+    [JsonPropertyName("heard")] public string Heard { get; set; } = "";
+    [JsonPropertyName("notes")] public List<string>? Notes { get; set; }
+    [JsonPropertyName("outside")] public bool Outside { get; set; }
+    [JsonPropertyName("problem")] public string? Problem { get; set; }
+    [JsonPropertyName("question")] public string Question { get; set; } = "";
+    [JsonPropertyName("seconds")] public double Seconds { get; set; }
+    [JsonPropertyName("t")] public double T { get; set; }
+}
+
 public sealed class VoiceGuess
 {
     [JsonPropertyName("evidence")] public string Evidence { get; set; } = "";
@@ -76,6 +90,8 @@ public sealed class Session
     [JsonPropertyName("sourceFile")] public string? SourceFile { get; set; }
     [JsonPropertyName("sourcePath")] public string? SourcePath { get; set; }
     [JsonPropertyName("startedAt")] public DateTimeOffset StartedAt { get; set; }
+    /// Fork (spec 009): every answer the call got, so its file in the vault keeps them too.
+    [JsonPropertyName("suggestions")] public List<SuggestionRecord>? Suggestions { get; set; }
     [JsonPropertyName("title")] public string Title { get; set; } = "";
     [JsonPropertyName("voiceGuesses")] public Dictionary<string, VoiceGuess>? VoiceGuesses { get; set; }
     [JsonPropertyName("voiceNames")] public Dictionary<string, string>? VoiceNames { get; set; }
