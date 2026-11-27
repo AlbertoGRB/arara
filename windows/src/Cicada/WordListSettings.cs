@@ -10,7 +10,7 @@ namespace Cicada.App;
 /// 设置 › 词表 (the Mac's WordListSettings.swift): the switches for 改正听错的词, and the word list
 /// itself: each word, what it has been heard as, where it came from and how often it fixed a line.
 /// Everything is edited in place; changes count from the next sentence on.
-sealed partial class SettingsWindow
+sealed partial class SettingsView
 {
     string wordQuery = "";
     /// A deleted word, shown in its place with 撤销 for a few seconds.
@@ -228,7 +228,7 @@ sealed partial class SettingsWindow
     {
         var dialog = new Window
         {
-            Owner = this, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize,
+            Owner = Host, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false, SizeToContent = SizeToContent.Height, Width = 456 + 32, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             FontFamily = Palette.Font, Title = L("粘贴导入"),
         };

@@ -120,7 +120,6 @@ sealed class Controller
     /// Fork (spec 015): the call window, and the subtitle bar shown along with it when chosen.
     NotesWindow? notesWindow, subtitleBar;
     MainWindow? mainWindow;
-    SettingsWindow? settingsWindow;
     Dispatcher Dispatch => application.Dispatcher;
     // 结束会议 (MeetingEnd.cs): `Ending` while a meeting is about to end by itself, `AutoEnded` after
     // one did (the tray says so, and the next call starts a new meeting).
@@ -145,7 +144,6 @@ sealed class Controller
     /// it (read on the suggestion's thread).
     public InterviewPrep? ActivePrep { get; private set; }
     volatile string activeJob = "";
-    PrepWindow? prepWindow;
     /// Dev: the last preparation the pipe asked for: what it is doing, why it failed, which it made.
     string? devPrepStep, devPrepProblem, devPrepLast;
 
@@ -261,7 +259,7 @@ sealed class Controller
             Settling = Notes.Settling,
             NotifyDenied = NotifyFolderDenied,
         };
-        FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => settingsWindow?.ExportChanged()); };
+        FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => OpenSettings?.ExportChanged()); };
         Store.Saved += id => Dispatch.BeginInvoke(() => FolderExport.Saved(id));
         Notes.FinalDone += id => Dispatch.BeginInvoke(() => FolderExport.Settled(id));
         Updates = new UpdateChecker(Settings.UpdateLastChecked, at => Dispatch.BeginInvoke(() => { Settings.UpdateLastChecked = at; Settings.Save(); })) { Current = Version };
@@ -370,7 +368,7 @@ sealed class Controller
     });
 
     /// Only update news re-renders settings: Changed fires on every line heard.
-    void UpdatesChanged() => Dispatch.BeginInvoke(() => { Changed(); settingsWindow?.UpdatesChanged(); NotifyUpdate(); });
+    void UpdatesChanged() => Dispatch.BeginInvoke(() => { Changed(); OpenSettings?.UpdatesChanged(); NotifyUpdate(); });
 
     /// One Windows notification per version, for people who never open the tray panel; a click
     /// installs. Held while listening or speaking: StopListening tells.
@@ -749,7 +747,7 @@ sealed class Controller
     static readonly TimeSpan QuickLook = TimeSpan.FromSeconds(2);
 
     /// A window of ours to put a dialog over; null (the screen's centre) from the tray.
-    Window? VisibleWindow() => new Window?[] { settingsWindow, mainWindow, onboarding }.FirstOrDefault(w => w?.IsVisible == true && w.WindowState != WindowState.Minimized);
+    Window? VisibleWindow() => new Window?[] { mainWindow, onboarding }.FirstOrDefault(w => w?.IsVisible == true && w.WindowState != WindowState.Minimized);
 
     /// The user's 结束 (buttons, menu, hotkey): a meeting with lines ends only after asking, in the
     /// notes window or subtitle bar, which never take focus, so no modal dialog fights them for it.
@@ -969,15 +967,10 @@ sealed class Controller
         if (p is not null && Listen.Listening && Listen.SessionId is { } sid) Store.SetPrep(sid, p);
         notesWindow?.Refresh();
         mainWindow?.Refresh();
-        prepWindow?.Render();
     }
 
-    public void ShowPrep()
-    {
-        if (prepWindow is null) { prepWindow = new PrepWindow(this); prepWindow.Closed += (_, _) => { prepWindow = null; WindowClosed(); }; }
-        prepWindow.Show();
-        prepWindow.Activate();
-    }
+    /// Fork (spec 015): Preparar entrevista is a page of the main window.
+    public void ShowPrep() => ShowMain("preparar");
 
     /// Dev: a preparation as the window makes it, followed through `state`.
     public void DevPrepare(string company, string job)
@@ -1523,20 +1516,20 @@ sealed class Controller
 
     /// Debug pipe: the meetings' filter, as clicked.
     public void MainFilter(string value) => mainWindow?.SetFilter(value);
+    /// Debug pipe: a tab of the chosen preparation, or the form ("nova").
+    public void MainPrepTab(string tab) => mainWindow?.PrepTab(tab);
 
-    public void ShowSettings()
-    {
-        if (settingsWindow is null) { settingsWindow = new SettingsWindow(this); settingsWindow.Closed += (_, _) => { settingsWindow = null; WindowClosed(); }; }
-        settingsWindow.Show();
-        settingsWindow.Activate();
-    }
+    /// Fork (spec 015): the settings are a page of the main window.
+    public void ShowSettings() => ShowMain("configuracoes");
 
-    public void SettingsPage(string id) => settingsWindow?.Show(id);
-    /// The open settings window, for the debug pipe's preview and talkkey.
-    public SettingsWindow? OpenSettings => settingsWindow;
+    public void SettingsPage(string id) => mainWindow?.SettingsAt(id);
+    /// The settings page once it was opened, for the debug pipe's preview and talkkey.
+    public SettingsView? OpenSettings => mainWindow?.OpenSettings;
+    /// The window the settings' dialogs belong to.
+    public Window? MainOwner => mainWindow;
     /// Debug: 改这句… on a record's line; 词表 › 粘贴导入 with `text` pasted in.
     public void DebugEditLine(string id, string line) { ShowRecords(id); mainWindow?.DebugEdit(id, line); }
-    public void DebugPaste(string text) { ShowSettings(); SettingsPage("words"); settingsWindow?.DebugImport(text); }
+    public void DebugPaste(string text) { ShowSettings(); SettingsPage("words"); OpenSettings?.DebugImport(text); }
 
     // MARK: AI 服务
 
@@ -1987,7 +1980,7 @@ sealed class Controller
 
 /// Debug commands over a named pipe (\\.\pipe\cicada-dev), dev builds only: the Windows
 /// counterpart of the Mac's `tools/lsctl`. One command per connection, one JSON line back.
-///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off | page inicio|preparar|reunioes|configuracoes | filter todas|preparadas
+///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off | page inicio|preparar|reunioes|configuracoes | filter todas|preparadas | preptab mapa|perguntas|lacunas|empresa|nova
 ///   listensource system|room|both | fakeroom <wav>|off (a WAV the room mic hears; the VM has no mic)
 ///   show notes|records|settings [page]|flyout|menu | quit
 ///   updatefeed <url or file> | checkupdate
@@ -2067,6 +2060,7 @@ static class DebugServer
             // and the meetings' filter: filter todas|preparadas.
             case "page": app.ShowMain(arg.Length == 0 ? "inicio" : arg); break;
             case "filter": app.ShowMain("reunioes"); app.MainFilter(arg); break;
+            case "preptab": app.ShowMain("preparar"); app.MainPrepTab(arg); break;
             case "show":
                 if (arg == "records") app.ShowRecords();
                 else if (arg.StartsWith("settings")) { app.ShowSettings(); if (arg.Length > 9) app.SettingsPage(arg[9..]); }
@@ -2321,7 +2315,7 @@ static class DebugServer
                     case "folder" when p.Length > 1: app.FolderExport.Choose(p[1].Trim().Trim('"')); break;
                     case "choose": // modal: shown after the reply, or the pipe would wait for it
                         app.ShowFolderSettings();
-                        app.Dispatcher().BeginInvoke(() => { if (FolderExportUi.Choose(app.OpenSettings, app.FolderExport.Folder) is { } picked) app.FolderExport.Choose(picked); });
+                        app.Dispatcher().BeginInvoke(() => { if (FolderExportUi.Choose(app.MainOwner, app.FolderExport.Folder) is { } picked) app.FolderExport.Choose(picked); });
                         break;
                     case "all": app.FolderExport.WriteAll(); break;
                     case "retry": app.FolderExport.Retry(); break;

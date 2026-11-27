@@ -12,7 +12,7 @@ namespace Cicada.App;
 /// button that opens the list with a search box on top. A name the service doesn't list can be
 /// typed (an alias, a model it hides): 用 X（列表里没有）. Return takes the only match, else what
 /// was typed. `sameLabel` is a first choice that clears the value (和翻译模型一样). Without a list
-/// the settings show a plain field instead (SettingsWindow.ModelField).
+/// the settings show a plain field instead (SettingsView.ModelField).
 static class ModelPicker
 {
     public static FrameworkElement Make(string value, string? sameLabel, IReadOnlyList<string> catalog, string host,

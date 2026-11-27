@@ -27,7 +27,7 @@ static partial class Tests
         Equal("OpenAI · chave conferida · reserva: Ling", rows[0].Detail, "the service and its reserve");
         Equal("Cofre «Alberto» · 39 notas e o profile.md", Get005(Ready005(), "base").Detail, "the base");
         Check(Get005(Ready005(), "out").Detail.Contains("CABLE Output"), "what to pick in the call");
-        Check(rows.All(r => r.Page is "ai" or "speak" or "privacy" or "onboarding:1"), "each row says where it is fixed");
+        Check(rows.All(r => r.Page is "ai" or "base" or "speak" or "privacy" or "onboarding:1"), "each row says where it is fixed");
     }
 
     public static void AKeyThatFailsIsRedUnlessTheReserveCovers()

@@ -8,12 +8,18 @@ namespace Cicada.App;
 
 /// 设置, as the Mac's settings window with no title bar: the categories as plain words on the left,
 /// the chosen one on a white pill, and its page on the right under a big title, the settings in
-/// white cards on the grey ground with each control at the right.
-sealed partial class SettingsWindow : Window
+/// white cards on the grey ground with each control at the right. Fork (spec 015): a page of the
+/// main window, its categories a second menu beside the main one.
+sealed partial class SettingsView : Border
 {
     readonly Controller app;
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(40, 44, 40, 40) };
-    readonly StackPanel nav = new() { Margin = new Thickness(12, 52, 12, 12) };
+    readonly StackPanel nav = new() { Margin = new Thickness(12, 44, 12, 12) };
+    Window? host;
+    bool attached;
+
+    /// The main window it is shown in: the owner of its dialogs.
+    Window Host => Window.GetWindow(this) ?? Application.Current.MainWindow;
     readonly Dictionary<string, FrameworkElement> sections = [];
     readonly PasswordBox keyBox = new();
     bool editingKey;
@@ -32,33 +38,55 @@ sealed partial class SettingsWindow : Window
     /// A pasted key that belongs elsewhere: what it is, and (another service's key) where it fits.
     (string Text, string? Service, string Key)? keyHint;
 
-    public SettingsWindow(Controller app)
+    public SettingsView(Controller app)
     {
         this.app = app;
-        Title = L("设置") + " · " + L("知了");
-        Width = 1000; Height = Math.Min(780, SystemParameters.WorkArea.Height - 24); MinWidth = 760; MinHeight = 480;
-        Background = Palette.Page; FontFamily = Palette.Font; Icon = AppIcon.Image;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Palette.Page;
         System.Windows.Automation.AutomationProperties.SetName(keyBox, L("API key"));
         keyBox.PasswordChanged += (_, _) => KeyPlaceholder();
         System.Windows.Automation.AutomationProperties.SetName(notesKeyBox, L("纪要") + " key");
         notesKeyBox.PasswordChanged += (_, _) => { if (notesKeyPlaceholder is { } h) h.Visibility = notesKeyBox.Password.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(scroll, 1);
-        grid.Children.Add(nav); grid.Children.Add(scroll);
-        Content = Ui.Frameless(this, grid);
+        // The second menu on the page's ground, a hairline between it and the section.
+        grid.Children.Add(new Border { BorderBrush = Palette.Stroke, BorderThickness = new Thickness(0, 0, 1, 0), Child = nav });
+        grid.Children.Add(scroll);
+        Child = grid;
         scroll.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0 && scroll.Content is FrameworkElement p) p.Width = PageWidth(); };
+        // Shown, it follows the services and the voice; another page of the menu, it stops.
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
+        Render();
+    }
+
+    void Attach()
+    {
+        if (attached) return;
+        attached = true;
         app.Ling.Changed += OnLingChanged;
         app.OwnVoice.Changed += OnLingChanged;
         app.Services.Changed += OnServicesChanged;
-        Closed += (_, _) => { app.Ling.Changed -= OnLingChanged; app.OwnVoice.Changed -= OnLingChanged; app.Services.Changed -= OnServicesChanged; };
         // While a talk key is being chosen no key reaches any app: leaving the window ends it.
-        Deactivated += (_, _) => StopChoosingKey();
-        Closed += (_, _) => { if (choosingKey) app.StopChoosingTalkKey(); };
+        host = Window.GetWindow(this);
+        if (host is not null) host.Deactivated += OnDeactivated;
         Render();
     }
+
+    void Detach()
+    {
+        if (!attached) return;
+        attached = false;
+        app.Ling.Changed -= OnLingChanged;
+        app.OwnVoice.Changed -= OnLingChanged;
+        app.Services.Changed -= OnServicesChanged;
+        if (host is not null) host.Deactivated -= OnDeactivated;
+        host = null;
+        StopChoosingKey();
+    }
+
+    void OnDeactivated(object? sender, EventArgs e) => StopChoosingKey();
 
     void OnLingChanged() => Dispatcher.BeginInvoke(Render);
 
@@ -72,6 +100,7 @@ sealed partial class SettingsWindow : Window
         var page = new StackPanel { Width = PageWidth(), HorizontalAlignment = HorizontalAlignment.Left };
         if (current == "start") Section(page, "start", "Conexões", ConnectionCards());
         Section(page, "ai", L("AI 服务"), AICards().ToArray());
+        if (current == "base") Section(page, "base", "Base das respostas", BaseCards());
         Section(page, "lang", L("语言"), Group(
             Card(Icons.Globe, L("翻译成"), null, Ui.Choice(Ui.TargetOptions(), app.Settings.Target, app.SetTarget)),
             Card(null, L("纪要语言"), null, Ui.Choice([("system", L("和字幕一样")), .. Languages.Targets.Select(t => (t.Code, t.Name))], app.Settings.NotesLanguage, v => { app.Settings.NotesLanguage = v; Save(); })),
@@ -164,7 +193,7 @@ sealed partial class SettingsWindow : Window
         nav.Children.Clear();
         (string id, string icon, string label)[] items =
         [
-            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
+            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("base", Icons.Folder, "Base das respostas"), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
             ("speak", Icons.Mic, L("同声传译")), ("end", Icons.Stop, L("结束会议")), ("privacy", Icons.Shield, L("隐私与启动")), ("about", Icons.Info, L("关于")),
         ];
         foreach (var (id, icon, label) in items)
@@ -174,7 +203,7 @@ sealed partial class SettingsWindow : Window
 
             _ = icon;
             content.Children.Add(Ui.Text(label, 14, Palette.Ink, on ? FontWeights.Bold : FontWeights.Normal, wrap: false));
-            var b = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Content = content, Height = 38, Padding = new Thickness(12, 0, 12, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Background = on ? Palette.Surface : Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
+            var b = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Content = content, Height = 40, Padding = new Thickness(12, 0, 12, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Background = on ? Palette.Surface : Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
             b.Template = NavTemplate();
             b.Click += (_, _) => { current = id; Render(); };
             System.Windows.Automation.AutomationProperties.SetName(b, label);
@@ -321,7 +350,7 @@ sealed partial class SettingsWindow : Window
         var mic = Card(null, L("译文送进会议"), cable ? L("在会议软件里把麦克风选成 CABLE Output") : L("需要装免费的 VB-Cable；装的时候 Windows 会请你确认"), cableControl);
         if (cable && Endpoints.SpeakerIsCable())
         {
-            var strip = CableInstaller.SpeakerStrip(this, Render);
+            var strip = CableInstaller.SpeakerStrip(Host, Render);
             strip.Margin = new Thickness(0, 4, 0, 12);
             yield return Group(micPick, outPick, mic, strip);
         }
@@ -459,7 +488,7 @@ sealed partial class SettingsWindow : Window
         cableProgress = null;
         Render();
         if (result != CableInstaller.Result.Installed)
-            Dialogs.Tell(this, L("虚拟麦克风没装上"), result switch
+            Dialogs.Tell(Host, L("虚拟麦克风没装上"), result switch
             {
                 CableInstaller.Result.DownloadFailed => L("下载失败，检查网络后再试。"),
                 CableInstaller.Result.BadPackage => L("下载到的安装包和预期的不一样，为了安全没有安装。"),
@@ -542,12 +571,14 @@ sealed partial class SettingsWindow : Window
         note.TextWrapping = TextWrapping.Wrap;
         note.Margin = new Thickness(6, -4, 0, 8);
         yield return note;
-        yield return Label("Base das respostas");
-        yield return Group(VaultCard());
-        var vaultNote = Ui.Helper($"Entram só as notas das pastas {string.Join(", ", s.VaultFolders)}, sem as subpastas e sem as reuniões exportadas. A cada pergunta, só os trechos que falam do assunto saem do PC, sem e-mails, telefones, CPF, CNPJ nem chaves.");
+    }
+
+    /// Spec 015: "Base das respostas", its own section now (it was inside Serviço de IA).
+    FrameworkElement[] BaseCards()
+    {
+        var vaultNote = Ui.Helper($"Entram só as notas das pastas {string.Join(", ", app.Settings.VaultFolders)}, sem as subpastas e sem as reuniões exportadas. A cada pergunta, só os trechos que falam do assunto saem do PC, sem e-mails, telefones, CPF, CNPJ nem chaves.");
         vaultNote.TextWrapping = TextWrapping.Wrap;
-        vaultNote.Margin = new Thickness(6, -4, 0, 8);
-        yield return vaultNote;
+        return [Group(VaultCard()), vaultNote];
     }
 
     /// Spec 008: the Obsidian vault the answers come from, how much of it is in, and a way to
@@ -573,7 +604,7 @@ sealed partial class SettingsWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "O cofre do Obsidian de onde saem as respostas" };
         if (VaultBase.Root(app.Settings.VaultFolder, app.Settings.ExportFolder) is { } now) dialog.InitialDirectory = now;
-        if (dialog.ShowDialog(this) == true)
+        if (dialog.ShowDialog(Host) == true)
         {
             app.Settings.VaultFolder = dialog.FolderName;
             app.Settings.VaultOn = true;

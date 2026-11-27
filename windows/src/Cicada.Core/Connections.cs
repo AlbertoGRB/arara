@@ -9,7 +9,7 @@ public static class Connections
     /// Fail: the call misses it.
     public enum State { Ok, Warn, Fail }
 
-    /// One row. `Page` is where it is fixed: a settings page ("ai", "speak", "privacy") or
+    /// One row. `Page` is where it is fixed: a settings page ("ai", "base", "speak", "privacy") or
     /// "onboarding:<step>" for the first steps' test.
     public sealed record Row(string Id, string Title, State State, string Detail, string Page);
 
@@ -109,12 +109,12 @@ public static class Connections
         var profile = f.Profile ? " e o profile.md" : "";
         if (f.VaultOn && f.Vault is { } v)
             return f.VaultNotes > 0
-                ? new("base", title, State.Ok, $"Cofre «{v}» · {f.VaultNotes} {(f.VaultNotes == 1 ? "nota" : "notas")}{profile}", "ai")
-                : new("base", title, f.Profile ? State.Warn : State.Fail, $"Cofre «{v}» sem notas nas pastas escolhidas{(f.Profile ? "; só o profile.md" : "")}", "ai");
+                ? new("base", title, State.Ok, $"Cofre «{v}» · {f.VaultNotes} {(f.VaultNotes == 1 ? "nota" : "notas")}{profile}", "base")
+                : new("base", title, f.Profile ? State.Warn : State.Fail, $"Cofre «{v}» sem notas nas pastas escolhidas{(f.Profile ? "; só o profile.md" : "")}", "base");
         var why = f.VaultOn ? "Nenhum cofre do Obsidian encontrado" : "Cofre desligado";
         return f.Profile
-            ? new("base", title, State.Warn, $"{why}; só o profile.md", "ai")
-            : new("base", title, State.Fail, $"{why} e sem profile.md: as sugestões não têm de onde sair", "ai");
+            ? new("base", title, State.Warn, $"{why}; só o profile.md", "base")
+            : new("base", title, State.Fail, $"{why} e sem profile.md: as sugestões não têm de onde sair", "base");
     }
 
     static Row Call(Facts f)
@@ -162,6 +162,23 @@ public static class Connections
         if (!f.ExportOn) return new("export", title, State.Warn, "Desligado: as chamadas não vão para o cofre", "privacy");
         if (f.ExportProblem is { } p) return new("export", title, State.Fail, $"{f.ExportFolder}: {p}", "privacy");
         return new("export", title, State.Ok, $"{f.ExportFolder} · chamadas, respostas e perguntas sem base", "privacy");
+    }
+
+    static readonly (string Title, string[] Ids)[] GroupIds =
+    [
+        ("Para ouvir", ["hear", "call"]),
+        ("Para responder", ["suggest", "base"]),
+        ("Para falar no outro idioma", ["mic", "voice", "out"]),
+        ("Para guardar", ["export"]),
+    ];
+
+    /// Spec 015: the page's four groups, each row in the call's order; a row no group names
+    /// still shows, under "Outras" at the end.
+    public static List<(string Title, List<Row> Rows)> Groups(IReadOnlyList<Row> rows)
+    {
+        var groups = GroupIds.Select(g => (g.Title, rows.Where(r => g.Ids.Contains(r.Id)).ToList())).ToList();
+        groups.Add(("Outras", rows.Where(r => !GroupIds.Any(g => g.Ids.Contains(r.Id))).ToList()));
+        return groups.Where(g => g.Item2.Count > 0).ToList();
     }
 
     /// The line over the list.

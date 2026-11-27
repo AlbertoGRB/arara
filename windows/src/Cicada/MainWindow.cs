@@ -44,8 +44,8 @@ sealed partial class MainWindow : Window
     public MainWindow(Controller app, string page = "inicio", string? select = null)
     {
         this.app = app;
-        selected = select;
-        this.page = page == "reunioes" ? page : "inicio";
+        this.page = PageOf(page);
+        selected = this.page == "reunioes" ? select : null;
         Title = L("知了");
         Width = 1260; Height = Math.Min(800, SystemParameters.WorkArea.Height - 24); MinWidth = 1020; MinHeight = 560;
         Background = Palette.Page; FontFamily = Palette.Font; Icon = AppIcon.Image;
@@ -141,6 +141,8 @@ sealed partial class MainWindow : Window
     {
         Nav();
         if (page == "inicio") { ShowHome(); return; }
+        if (page == "preparar") { ShowPrepPage(); return; }
+        if (page == "configuracoes") { ShowSettingsPage(); return; }
         if (pageHost.Content != meetings) { pageHost.Content = meetings; shownKey = null; }
         var all = app.Store.All();
         // No meetings yet: one line across the page. An empty list and search box are noise.
@@ -844,7 +846,7 @@ sealed partial class MainWindow : Window
             if (File.Exists(Recording.Partial(Recording.SystemAudio(s.Id)))) return null;
             if (s.HasAudio || s.SourcePath is not null) return Note(Ui.Text(L("找不到录音，没法播放"), 12, Palette.Secondary));
             if (s.Lines.Count == 0) return null;
-            var link = Ui.LinkText(L("保存会议录音"), () => { app.ShowSettings(); app.SettingsPage("privacy"); }, 12);
+            var link = Ui.LinkText(L("保存会议录音"), () => SettingsAt("privacy"), 12);
             return Note(Ui.Row(4, Ui.Text(L("这场会议没存录音 ·"), 12, Palette.Secondary, wrap: false), link));
         }
         if (playerPath != path)

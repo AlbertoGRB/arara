@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Cicada;
 
@@ -106,11 +107,28 @@ public static class MeetingList
 public static class PrepText
 {
     /// "8 requisitos, 6 com base · 9 perguntas · 3 lacunas" (014's numbers, on the Início's card).
-    public static string Numbers(InterviewPrep p)
+    public static string Numbers(InterviewPrep p) => string.Join(" · ", Tags(p));
+
+    /// The same numbers as the Preparar page's three tags.
+    public static string[] Tags(InterviewPrep p)
     {
         static string N(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
         var based = p.Requirements.Count(r => r.Fit != "nenhuma");
-        return $"{N(p.Requirements.Count, "requisito", "requisitos")}, {based} com base · {N(p.Questions.Count, "pergunta", "perguntas")} · {N(p.Gaps.Count, "lacuna", "lacunas")}";
+        return [$"{N(p.Requirements.Count, "requisito", "requisitos")}, {based} com base", N(p.Questions.Count, "pergunta", "perguntas"), N(p.Gaps.Count, "lacuna", "lacunas")];
+    }
+
+    /// A requirement's base in the job's map: "Forte", "Parcial" or "Sem base".
+    public static string Fit(string fit) => fit switch { "forte" => "Forte", "parcial" => "Parcial", _ => "Sem base" };
+
+    /// The company's summary (Markdown from the web search) as plain text for the page: links as
+    /// their text, no bold or heading marks, bullets as dots. The vault's note keeps the Markdown.
+    public static string Plain(string markdown)
+    {
+        var t = Regex.Replace(markdown.Replace("\r", ""), @"\[([^\]]+)\]\((https?://[^)\s]+)\)", "$1");
+        t = t.Replace("**", "").Replace("__", "");
+        t = Regex.Replace(t, @"(?m)^[ \t]*[-*][ \t]+", "• ");
+        t = Regex.Replace(t, @"(?m)^[ \t]*#{1,6}[ \t]+", "");
+        return t.Trim();
     }
 }
 

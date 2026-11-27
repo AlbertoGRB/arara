@@ -121,7 +121,7 @@ sealed class NotesWindow : Window
     public void ShowLine(LiveStatus.Line l)
     {
         if (bar) return;
-        var color = SettingsWindow.StateColor(l.State);
+        var color = SettingsView.StateColor(l.State);
         if (callBar.Background != color) callBar.Background = color;
         var text = CallWindowText.CallLabel(l.Text);
         if (callText.Text == text) return;
@@ -129,7 +129,7 @@ sealed class NotesWindow : Window
         callText.Visibility = Visibility.Visible;
         callText.ToolTip = l.Text;
         callText.Foreground = l.State switch { Connections.State.Ok => Palette.Success, Connections.State.Warn => Palette.WarnIcon, _ => Palette.Danger };
-        System.Windows.Automation.AutomationProperties.SetName(callText, $"{SettingsWindow.StateSaid(l.State)}: {l.Text}");
+        System.Windows.Automation.AutomationProperties.SetName(callText, $"{SettingsView.StateSaid(l.State)}: {l.Text}");
     }
 
     void Collapse()

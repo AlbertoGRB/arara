@@ -13,7 +13,7 @@ namespace Cicada.App;
 // with the interview in use and the last meetings. Texts are the fork's Portuguese, not L() keys.
 sealed partial class MainWindow
 {
-    /// "inicio" or "reunioes"; Preparar and Configurações open their own windows for now.
+    /// "inicio", "preparar", "reunioes" or "configuracoes".
     string page;
     string filter = MeetingList.All;
     readonly ContentControl pageHost = new();
@@ -24,6 +24,9 @@ sealed partial class MainWindow
     // Rebuilt only when what they say changes: a rebuild between press and release loses the click.
     string? navKey, footKey, homeKey;
     TextBlock? footClock, homeClock;
+    FrameworkElement? homeView;
+    // Made the first time Configurações opens; it keeps its section and what is being typed.
+    SettingsView? settingsView;
     // The Conexões read devices, keys and the vault: at most once every few seconds.
     List<Connections.Row>? links;
     DateTime rowsAt;
@@ -34,14 +37,31 @@ sealed partial class MainWindow
     /// The page the menu shows, for the debug pipe.
     public string Page => page;
 
-    /// A page of the menu, with a meeting chosen on Reuniões.
+    static string PageOf(string to) => Pages.Any(p => p.Id == to) ? to : "inicio";
+
+    /// A page of the menu, with a meeting chosen on Reuniões or a preparation on Preparar.
     public void ShowPage(string to, string? id = null)
     {
-        if (to == "preparar") { app.ShowPrep(); return; }
-        if (to == "configuracoes") { app.ShowSettings(); return; }
-        if (id is not null) Choose(id);
-        page = to == "reunioes" ? to : "inicio";
+        page = PageOf(to);
+        if (id is not null && page == "reunioes") Choose(id);
+        if (id is not null && page == "preparar") ChoosePrep(id);
         Fill();
+    }
+
+    /// Configurações at one of its sections (Conexões is "start").
+    public void SettingsAt(string id)
+    {
+        ShowPage("configuracoes");
+        settingsView?.Show(id);
+    }
+
+    /// The settings page once it was opened (the debug pipe's preview and talkkey).
+    public SettingsView? OpenSettings => settingsView;
+
+    void ShowSettingsPage()
+    {
+        settingsView ??= new SettingsView(app);
+        if (pageHost.Content != settingsView) pageHost.Content = settingsView;
     }
 
     List<Connections.Row> Rows(bool fresh = false)
@@ -122,7 +142,7 @@ sealed partial class MainWindow
         else if (page != "inicio") stack.Children.Add(Wide(StartButton(44, 15, keys: false)));
         var status = new Button
         {
-            Content = Ui.Row(8, Ui.Dot(SettingsWindow.StateColor(HomeState.Worst(r)), 8), Ui.Text(HomeState.Status(r), 13, Palette.Body, wrap: false)),
+            Content = Ui.Row(8, Ui.Dot(SettingsView.StateColor(HomeState.Worst(r)), 8), Ui.Text(HomeState.Status(r), 13, Palette.Body, wrap: false)),
             Height = 40, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 6, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
             Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
@@ -175,15 +195,14 @@ sealed partial class MainWindow
         Padding = new Thickness(7, 1, 7, 2), Child = Ui.Text(keys, 12, Palette.NightText, wrap: false), VerticalAlignment = VerticalAlignment.Center,
     };
 
-    /// Conexões, in the settings for now.
-    void OpenConnections() { app.ShowSettings(); app.SettingsPage("start"); }
+    /// Conexões, the first section of Configurações.
+    void OpenConnections() => SettingsAt("start");
 
-    /// "Resolver": the first steps' test, or the settings page that fixes it.
+    /// "Resolver": the first steps' test, or the section of Configurações that fixes it.
     void Resolve(Connections.Row r)
     {
         if (r.Page.StartsWith("onboarding:") && int.TryParse(r.Page["onboarding:".Length..], out var step)) { app.ShowOnboarding(step); return; }
-        app.ShowSettings();
-        app.SettingsPage(r.Page);
+        SettingsAt(r.Page);
     }
 
     // MARK: Início
@@ -199,7 +218,7 @@ sealed partial class MainWindow
         var key = string.Join("|", listening, app.SetupLeft, prep?.Id, app.Settings.Target, app.MicOn,
             string.Join(",", r.Select(x => $"{x.Id}:{x.State}:{x.Detail}")),
             string.Join(",", recent.Select(s => $"{s.Id}:{SessionStore.DisplayTitle(s)}:{MeetingList.Company(s)}:{MeetingList.Line(s, now, IsLive(s), voices, day: true)}")));
-        if (key == homeKey && pageHost.Content is ScrollViewer) return;
+        if (key == homeKey && homeView is not null && pageHost.Content == homeView) return;
         homeKey = key;
         homeClock = null;
         var body = new StackPanel { MaxWidth = 960, Margin = new Thickness(48, 44, 48, 48) };
@@ -218,7 +237,7 @@ sealed partial class MainWindow
         pair.Children.Add(PrepCard(prep)); pair.Children.Add(attention);
         body.Children.Add(pair);
         body.Children.Add(Spaced(RecentCard(recent, now, voices), 24, top: true));
-        pageHost.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
+        pageHost.Content = homeView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
         Tick();
     }
 
@@ -244,7 +263,7 @@ sealed partial class MainWindow
             var end = Ui.Button("Encerrar", app.RequestStop, Ui.Kind.Pale, Icons.Stop, 44);
             end.Margin = new Thickness(12, 0, 0, 0); end.VerticalAlignment = VerticalAlignment.Center;
             var said = app.LiveLine();
-            var call = Ui.Row(8, Ui.Dot(SettingsWindow.StateColor(said.State), 8), Ui.Text(CallWindowText.CallLabel(said.Text), 14, Palette.Body));
+            var call = Ui.Row(8, Ui.Dot(SettingsView.StateColor(said.State), 8), Ui.Text(CallWindowText.CallLabel(said.Text), 14, Palette.Body));
             var hint = Ui.Text("A janela da chamada mostra o que a outra pessoa diz e a sugestão de resposta.", 13, Palette.Tertiary);
             var words = Ui.Stack(4, call, hint);
             words.Margin = new Thickness(20, 0, 0, 0); words.VerticalAlignment = VerticalAlignment.Center;
@@ -289,13 +308,14 @@ sealed partial class MainWindow
             stack.Children.Add(Spaced(Ui.Text(PrepText.Numbers(p), 13, Palette.Secondary), 10, top: true));
             Button? swap = null;
             swap = Ui.Button("Trocar", () => SwapMenu(swap!, all), height: 40);
-            stack.Children.Add(Spaced(Ui.Row(8, Ui.Button("Ver preparação", () => ShowPage("preparar"), height: 40), swap), 16, top: true));
+            var id = p.Id;
+            stack.Children.Add(Spaced(Ui.Row(8, Ui.Button("Ver preparação", () => ShowPage("preparar", id), height: 40), swap), 16, top: true));
         }
         else
         {
             stack.Children.Add(Spaced(Ui.Text("Nenhuma entrevista preparada", 17, Palette.Ink, FontWeights.Bold), 12, top: true));
             stack.Children.Add(Spaced(Ui.Text("Prepare a empresa e a vaga antes da chamada: a sugestão passa a conhecer a vaga.", 14, Palette.Body), 4, top: true));
-            var buttons = Ui.Row(8, Ui.Button("Preparar entrevista", () => ShowPage("preparar"), Ui.Kind.Primary, height: 40));
+            var buttons = Ui.Row(8, Ui.Button("Preparar entrevista", NewPrep, Ui.Kind.Primary, height: 40));
             if (all.Count > 0)
             {
                 Button? pickOld = null;
@@ -326,7 +346,7 @@ sealed partial class MainWindow
         }
         menu.Items.Add(new Separator());
         var fresh = new MenuItem { Header = "Nova preparação…" };
-        fresh.Click += (_, _) => ShowPage("preparar");
+        fresh.Click += (_, _) => NewPrep();
         menu.Items.Add(fresh);
         menu.IsOpen = true;
     }
@@ -341,9 +361,9 @@ sealed partial class MainWindow
             stack.Children.Add(Spaced(Ui.Row(10, Ui.Dot(Palette.Success, 8), Ui.Text("Nada pede atenção agora.", 15, Palette.Ink)), 14, top: true));
         foreach (var row in off)
         {
-            var dot = Ui.Dot(SettingsWindow.StateColor(row.State), 8);
+            var dot = Ui.Dot(SettingsView.StateColor(row.State), 8);
             dot.VerticalAlignment = VerticalAlignment.Top; dot.Margin = new Thickness(0, 7, 12, 0);
-            AutomationProperties.SetName(dot, SettingsWindow.StateSaid(row.State));
+            AutomationProperties.SetName(dot, SettingsView.StateSaid(row.State));
             var detail = new TextBlock { FontSize = 13, Foreground = Palette.Body, TextWrapping = TextWrapping.Wrap, FontFamily = Palette.Font, Margin = new Thickness(0, 2, 0, 0) };
             detail.Inlines.Add(new Run(row.Detail + " "));
             var fix = row;
@@ -410,7 +430,8 @@ sealed partial class MainWindow
         if (company is not null)
         {
             t.Inlines.Add(new Run(people is null ? "Preparação " : " · preparação "));
-            t.Inlines.Add(Link(company, () => ShowPage("preparar")));
+            var prep = s.Prep?.Id;
+            t.Inlines.Add(Link(company, () => ShowPage("preparar", prep)));
         }
         return t;
     }

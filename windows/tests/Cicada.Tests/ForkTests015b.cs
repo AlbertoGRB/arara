@@ -148,5 +148,29 @@ static partial class Tests
             Questions = [new()], Gaps = [new(), new()],
         };
         Equal("3 requisitos, 2 com base · 1 pergunta · 2 lacunas", PrepText.Numbers(prep), "the preparation's card");
+        Equal("3 requisitos, 2 com base|1 pergunta|2 lacunas", string.Join("|", PrepText.Tags(prep)), "the page's three tags");
+        Equal("Forte|Parcial|Sem base|Sem base", string.Join("|", new[] { "forte", "parcial", "nenhuma", "outra" }.Select(PrepText.Fit)), "each requirement's base");
+
+        // The company's summary comes as Markdown from the web search; the page shows it as text.
+        Equal("• Empresa: Nubank, banco digital (nu.com)\n\n• Fundação: 2013 por David Vélez\nResumo",
+            PrepText.Plain("- **Empresa:** Nubank, banco digital ([nu.com](https://nu.com/en/about?utm_source=openai))\n\n* **Fundação:** 2013 por __David Vélez__\n### Resumo"),
+            "no bold marks, links as their text, bullets as dots, no heading marks");
+        Equal("a [b] c", PrepText.Plain("a [b] c"), "brackets that are not a link stay");
+    }
+
+    public static void TheConnectionsComeInFourGroups()
+    {
+        var rows = Connections.Build(Ready005());
+        var groups = Connections.Groups(rows);
+        Equal("Para ouvir|Para responder|Para falar no outro idioma|Para guardar", string.Join("|", groups.Select(g => g.Title)), "the four groups, in the call's order");
+        Equal("hear,call|suggest,base|mic,voice,out|export", string.Join("|", groups.Select(g => string.Join(",", g.Rows.Select(r => r.Id)))), "each row in its group");
+        Equal(8, groups.Sum(g => g.Rows.Count), "none of the 8 lost");
+        Equal(rows.Count, groups.SelectMany(g => g.Rows).Distinct().Count(), "none twice");
+
+        var extra = rows.Append(new Connections.Row("new", "Algo novo", Connections.State.Warn, "x", "ai")).ToList();
+        Equal("new", Connections.Groups(extra)[^1].Rows.Single().Id, "a row no group names still shows, at the end");
+        Equal("Outras", Connections.Groups(extra)[^1].Title, "under Outras");
+
+        Equal("base", rows.Single(r => r.Id == "base").Page, "the base is fixed on its own section now");
     }
 }

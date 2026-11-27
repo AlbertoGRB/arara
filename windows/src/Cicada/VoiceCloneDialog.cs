@@ -60,7 +60,7 @@ sealed class VoiceCloneDialog
     /// debug pipe's `ownvoice dialog <wav>`, for a machine without a microphone).
     public static bool Open(Controller app, string target, byte[]? recorded)
     {
-        var d = new VoiceCloneDialog(app, target, app.OpenSettings);
+        var d = new VoiceCloneDialog(app, target, app.MainOwner);
         d.Render();
         if (recorded is not null) d.window.Loaded += (_, _) => _ = d.Check(recorded);
         d.window.ShowDialog();

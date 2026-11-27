@@ -33,7 +33,7 @@ static class FolderExportUi
     /// "文档 › Cicada".
     public static string ShortPath(string folder) => FolderExportFormat.ShortPath(folder, ShellName);
 
-    /// Not SettingsWindow.OpenFolder: that makes the folder, and on a drive that's gone it would throw.
+    /// Not SettingsView.OpenFolder: that makes the folder, and on a drive that's gone it would throw.
     public static void Open(string folder)
     {
         if (!Directory.Exists(folder)) return;
@@ -97,7 +97,7 @@ static class FolderExportUi
 
 /// 设置 › 隐私与启动 › 会后存一份 (the Mac has it in 通用, under the records' location, which on
 /// Windows is this page).
-sealed partial class SettingsWindow
+sealed partial class SettingsView
 {
     IEnumerable<FrameworkElement> ExportCards()
     {
@@ -187,7 +187,7 @@ sealed partial class SettingsWindow
 
     void ChooseExportFolder()
     {
-        if (FolderExportUi.Choose(this, app.FolderExport.Folder) is { } folder) app.FolderExport.Choose(folder);
+        if (FolderExportUi.Choose(Host, app.FolderExport.Folder) is { } folder) app.FolderExport.Choose(folder);
         Render();
     }
 

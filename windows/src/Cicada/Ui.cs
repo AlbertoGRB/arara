@@ -89,6 +89,7 @@ static class Icons
     public const string Wave = "M3,10 H4 M6,7 V13 M9,4.5 V15.5 M12,7 V13 M15,8.5 V11.5 M17,10 H17.5";
     public const string Shield = "M10,2.5 L16,5 V9.5 C16,13.5 13.3,16.2 10,17.5 C6.7,16.2 4,13.5 4,9.5 V5 Z";
     public const string Folder = "M2.5,5.5 H7.5 L9,7.5 H17.5 V16 H2.5 Z";
+    public const string Plus = "M10,4.5 V15.5 M4.5,10 H15.5";
     public const string Keyboard = "M4,5.5 H16 A1.5,1.5 0 0 1 17.5,7 V13 A1.5,1.5 0 0 1 16,14.5 H4 A1.5,1.5 0 0 1 2.5,13 V7 A1.5,1.5 0 0 1 4,5.5 Z M5.5,8.5 H6.5 M8.5,8.5 H9.5 M11.5,8.5 H12.5 M6.5,11.5 H13.5";
     public const string Chevron = "M6,8 L10,12 L14,8";
     public const string Check = "M4.5,10.5 L8,14 L15.5,6";

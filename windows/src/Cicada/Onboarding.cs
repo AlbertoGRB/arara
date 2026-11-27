@@ -359,7 +359,7 @@ sealed class Onboarding : Window
         // 继续 is always allowed once a key is in: a failed check stays in 还差几步 and the settings.
         if (text.Length == 0 && app.Ling.HasKey) { Go(1); return; }
         if (!text.StartsWith("sk-")) { Status(false, L("要粘贴 sk- 开头的那串")); return; }
-        // The prefix says whose key it is (SettingsWindow.SaveKey does the same).
+        // The prefix says whose key it is (SettingsView.SaveKey does the same).
         if (AICheck.Owner(text) is { } whose)
         {
             var (owner, management) = whose;

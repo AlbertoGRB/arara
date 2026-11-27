@@ -6,7 +6,7 @@ namespace Cicada.App;
 
 /// Fork (005, Primeiros Passos / Conexões): everything a call needs on one page, each row with
 /// its state and the button that fixes it; the first steps can be gone through again from here.
-sealed partial class SettingsWindow
+sealed partial class SettingsView
 {
     static readonly SolidColorBrush Amber = new(Color.FromRgb(0xB2, 0x6B, 0x00));
 
@@ -17,7 +17,14 @@ sealed partial class SettingsWindow
             Ui.Button("Conferir de novo", () => { app.CheckConnections(); Render(); }, height: 32),
             Ui.Button("Primeiros passos", () => app.ShowOnboarding(0), height: 32));
         var head = Card(null, Connections.Summary(rows), "Verde está pronto. Amarelo funciona, mas pede atenção. Vermelho falta para a chamada.", actions);
-        return [Group(head), Group([.. rows.Select(r => Card(null, r.Title, r.Detail, Fix(r), Dot(r.State)))])];
+        // Spec 015: in four groups (Para ouvir, Para responder, Para falar no outro idioma, Para guardar).
+        var cards = new List<FrameworkElement> { Group(head) };
+        foreach (var (title, group) in Connections.Groups(rows))
+        {
+            cards.Add(Label(title));
+            cards.Add(Group([.. group.Select(r => Card(null, r.Title, r.Detail, Fix(r), Dot(r.State)))]));
+        }
+        return [.. cards];
     }
 
     /// "Testar" opens the first steps on their test; "Abrir", the settings page that fixes it.
