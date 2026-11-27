@@ -138,6 +138,18 @@ public sealed class SessionStore
 
     static string VoiceKey(int voice) => voice.ToString(CultureInfo.InvariantCulture);
 
+    /// Fork (spec 013): the people the meeting app lists now, added to those it listed before.
+    /// Nothing is written when nobody is new.
+    public void SetParticipants(string id, IReadOnlyList<string> people)
+    {
+        if (Read(id, s => people.Any(p => s.Participants?.Contains(p) != true)) != true) return;
+        Mutate(id, s =>
+        {
+            s.Participants ??= [];
+            foreach (var p in people) if (!s.Participants.Contains(p)) s.Participants.Add(p);
+        });
+    }
+
     /// Fork (spec 012): `read` over a record under the store's lock, so the listening thread
     /// can't add a line meanwhile. Default when there is no such record.
     public T? Read<T>(string id, Func<Session, T> read)
@@ -285,6 +297,7 @@ public sealed class SessionStore
         var b = new StringBuilder();
         b.AppendLine($"# {DisplayTitle(s)}").AppendLine();
         b.AppendLine(s.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).AppendLine();
+        if (s.Participants is { Count: > 0 } people) b.AppendLine($"Participantes: {string.Join(", ", people)}").AppendLine();
         if (s.Notes is { IsEmpty: false } n) b.AppendLine($"## {Strings.L("纪要")}").AppendLine().Append(NotesBody(n));
         // Spec 012: by name wherever the voice has one, even in a call with one other person.
         var said = SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices);

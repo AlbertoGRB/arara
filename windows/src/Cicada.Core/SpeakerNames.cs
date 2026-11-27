@@ -28,6 +28,9 @@ public static class SpeakerNames
         return s.VoiceNames?.ContainsKey(key) == true || s.VoiceGuesses?.ContainsKey(key) == true;
     }
 
+    /// Spec 013: the user named the voice (or took its name away): the captions don't override that.
+    public static bool ByUser(Session s, int voice) => s.VoiceNames?.ContainsKey(voice.ToString(CultureInfo.InvariantCulture)) == true;
+
     /// Line id → who said it, for the other side's lines: the voice's name, else its number once
     /// voices are told apart (说话人 N), else nothing. With 说话人识别 off (`voices`), nobody.
     public static Dictionary<string, string> Lines(IReadOnlyList<TranscriptLine> lines, IReadOnlyDictionary<int, string> names, bool voices = true)

@@ -133,6 +133,14 @@ sealed class Controller
     public Dictionary<string, string>? FakeCalls;
     public (double Silence, double Countdown, double Grace)? EndTimes;
     bool readingCalls;
+    /// Fork (spec 013): the meeting app's captions and participants, read every 2 s while listening;
+    /// one count of votes per call.
+    CaptionVotes captionVotes = new();
+    bool readingMeeting;
+    (string? App, int People, bool Captions) meetingSeen;
+    /// Dev: a meeting window showing these participants and caption lines instead of the real ones.
+    public List<string>? FakePeople, FakeCaptions;
+    static double Clock() => Environment.TickCount64 / 1000.0;
 
     public Controller(Application application)
     {
@@ -206,15 +214,33 @@ sealed class Controller
         Suggest.Who = () => Listen.SessionId is { } sid
             ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
             : new Dictionary<string, string>();
+        // Spec 013: a name heard in an introduction is written as the meeting lists it ("Maria" →
+        // "Maria Silva").
         Namer = new SpeakerNamer(
             (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel),
                 _ => SpeakerNamer.Timeout / 2, json => json.Contains('{'), cancel),
-            (call, voice, name, line) => Store.GuessVoice(call, voice, name, line));
+            (call, voice, name, line) => Store.GuessVoice(call, voice, MeetingPeople.Match(name, Store.Read(call, s => s.Participants?.ToList()) ?? []) ?? name, line));
         Store.Words += id =>
         {
             if (!Settings.SpeakerVoices) return;
-            var heard = Store.Read(id, s => s.Lines.Count == 0 ? ((TranscriptLine, bool)?)null : (s.Lines[^1].Copy(), s.Lines[^1].Voice is { } v && SpeakerNames.Named(s, v)));
-            if (heard is { } h) Namer.Heard(id, h.Item1, h.Item2);
+            var heard = Store.Read(id, s => s.Lines.Count == 0 ? null : new
+            {
+                Line = s.Lines[^1].Copy(),
+                Named = s.Lines[^1].Voice is { } v && SpeakerNames.Named(s, v),
+                ByUser = s.Lines[^1].Voice is { } u && SpeakerNames.ByUser(s, u),
+                People = s.Participants?.ToList() ?? [],
+            });
+            if (heard is null) return;
+            // Spec 013: the meeting's captions name a voice before an introduction does, and over
+            // the AI's guess, never over the user's own name.
+            if (id == Listen.SessionId && captionVotes.Heard(heard.Line, Clock(), heard.People) is { } fromCaptions && !heard.ByUser && heard.Line.Voice is { } voice)
+            {
+                Store.GuessVoice(id, voice, fromCaptions, heard.Line.Id);
+                Store.SetParticipants(id, [fromCaptions]);
+                Log.Debug($"names: voice {voice} named by the meeting app");
+                return;
+            }
+            Namer.Heard(id, heard.Line, heard.Named);
         };
         // 存到文件夹: written once a record is settled, rewritten when it changes. Its state is the
         // dispatcher's, as the Mac's is the main actor's.
@@ -275,7 +301,7 @@ sealed class Controller
         // The fork: no feed, no timer (UpdateChecker.Feed); a test feed still works in dev.
         if (Updates.Feed is not null) { checksUpdates = true; Updates.Start(); }
         var watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        watch.Tick += (_, _) => _ = WatchEnd();
+        watch.Tick += (_, _) => { _ = WatchEnd(); _ = ReadMeeting(); };
         watch.Start();
         if (AutoStart.Enabled) AutoStart.Refresh();
         // The Mac shows its main window when opened by hand; a Windows user who double-clicks the
@@ -743,6 +769,8 @@ sealed class Controller
         endWatch = new MeetingEndWatch(EndConfig(), DateTimeOffset.Now);
         // One reset per call, here: the room side joins this same meeting and writes to the same store.
         Suggest.Reset();
+        captionVotes = new();
+        meetingSeen = default;
         Listen.Start(source, room: source is GatedSource);
         if (Settings.HearsBoth && source is SystemAudioTap) StartRoomSide();
         ShowNotes();
@@ -826,6 +854,35 @@ sealed class Controller
         }
     }
 
+    /// Fork (spec 013): every 2 s while listening with voices on, the meeting window's participants
+    /// (kept with the call) and captions (matched against the lines heard). UI Automation is read off
+    /// the UI thread, one reading at a time: a meeting app that hangs only stops the next ones.
+    async Task ReadMeeting()
+    {
+        if (readingMeeting || !Listen.Listening || !Settings.SpeakerVoices || Listen.SessionId is not { } id) return;
+        readingMeeting = true;
+        try
+        {
+            var r = FakePeople is not null || FakeCaptions is not null
+                ? new MeetingWindows.Reading("dev", FakePeople ?? [], FakeCaptions ?? [])
+                : await Task.Run(MeetingWindows.Read);
+            if (id != Listen.SessionId) return;
+            var people = MeetingPeople.List(r.People);
+            if (people.Count > 0) Store.SetParticipants(id, people);
+            var known = Store.Read(id, s => s.Participants?.ToList()) ?? [];
+            var pairs = MeetingPeople.Pairs(r.Captions, known);
+            captionVotes.Saw(pairs, Clock());
+            var seen = (r.App, people.Count, pairs.Count > 0);
+            if (seen != meetingSeen)
+            {
+                meetingSeen = seen;
+                Log.Debug($"meeting window: {r.App ?? "none"}, {people.Count} participants, captions {(pairs.Count > 0 ? "on" : "off")}");
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log.Debug($"meeting window: not read ({e.GetType().Name})"); }
+        finally { readingMeeting = false; }
+    }
+
     /// Fork (011): the meeting apps and browsers reading a mic at the last reading (every 2 s).
     public IReadOnlyDictionary<string, string> CallsNow { get; private set; } = new Dictionary<string, string>();
     bool speakersOnCable;
@@ -840,7 +897,19 @@ sealed class Controller
     /// is for the whole call and its file in the vault.
     public void RenameVoice(Window owner, string session, int voice)
     {
-        var (now, number) = Store.Read(session, s => (SpeakerNames.Of(s).GetValueOrDefault(voice) ?? "", SpeakerLabels.VoiceNumbers(s.Lines).GetValueOrDefault(voice)));
+        var (now, number, people) = Store.Read(session, s => (SpeakerNames.Of(s).GetValueOrDefault(voice) ?? "", SpeakerLabels.VoiceNumbers(s.Lines).GetValueOrDefault(voice), s.Participants?.ToList() ?? []));
+        // Spec 013: the meeting's own list first, to pick from; typing is for a name not on it.
+        if (people is { Count: > 0 })
+        {
+            var options = people.Select(p => (p, p == now ? "o nome de agora" : (string?)null)).Append(("Outro nome…", "digitar")).ToList();
+            if (Dialogs.Pick(owner, "Quem está falando?", options, "Escolher", Math.Max(0, people.IndexOf(now ?? ""))) is not { } picked) return;
+            if (picked < people.Count)
+            {
+                Store.NameVoice(session, voice, people[picked]);
+                Log.Debug($"names: voice {voice} picked by the user");
+                return;
+            }
+        }
         var hint = number > 0
             ? $"Vale para a chamada inteira e para a nota no cofre. Vazio volta a “{Strings.LF("说话人 %lld", number)}”."
             : "Vale para a chamada inteira e para a nota no cofre. Vazio tira o nome.";
@@ -1784,6 +1853,8 @@ sealed class Controller
         ["names"] = Listen.SessionId is { } nid ? Store.Read(nid, s => string.Join(",", SpeakerNames.Of(s).OrderBy(kv => kv.Key).Select(kv => $"v{kv.Key}={kv.Value}"))) : "",
         ["turn"] = Listen.SessionId is { } tid ? Store.Read(tid, s => Turns.Current(s.Lines, SpeakerNames.Of(s)) is { } t
             ? $"{(t.Mine ? "me" : SpeakerNames.Label(t.Voice, SpeakerLabels.VoiceNumbers(s.Lines), SpeakerNames.Of(s)) ?? "?")}:{string.Join("+", t.Lines.Select(l => l.Id))}" : null) : null,
+        // Fork (spec 013): the meeting's participants as kept with the call.
+        ["participants"] = Listen.SessionId is { } pid ? Store.Read(pid, s => string.Join(",", s.Participants ?? [])) : "",
         ["speak"] = Settings.Speak,
         ["speakState"] = Speak.State.ToString(),
         ["speakTarget"] = Speak.Target,
@@ -2201,6 +2272,24 @@ static class DebugServer
             case "namevoice" when app.Listen.SessionId is { } naming && int.TryParse(arg.Split(' ', 2)[0], out var namedVoice):
                 app.Store.NameVoice(naming, namedVoice, SpeakerNames.Typed(arg.Split(' ', 2) is [_, var givenName] ? givenName : ""));
                 break;
+            // Fork (spec 013): a meeting window as the reader would see it. "participants Maria Silva (Host),João"
+            // lists them, "caption Maria Silva|So what is your stack" adds a name and its caption line,
+            // "real" goes back to the real windows. "uiadump" writes the real windows' shape, no words.
+            case "participants":
+                app.FakePeople = arg == "real" ? null : [.. arg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+                if (arg == "real") app.FakeCaptions = null;
+                break;
+            case "caption":
+                if (arg is "real" or "clear") { app.FakeCaptions = arg == "clear" ? [] : null; break; }
+                app.FakeCaptions ??= [];
+                app.FakeCaptions.AddRange(arg.Split('|', 2, StringSplitOptions.TrimEntries));
+                break;
+            case "uiadump":
+                {
+                    var file = Path.Combine(Paths.Root, "uia-estrutura.txt");
+                    File.WriteAllText(file, MeetingWindows.Shape());
+                    return new JsonObject { ["file"] = file, ["meetings"] = string.Join(",", MeetingWindows.Find().Select(m => m.App)) };
+                }
             case "target": app.SetTarget(arg.Length > 0 ? arg : "system"); break;  // 翻译成: a code, or system
             case "fixes": app.Settings.FixMisheard = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;
             case "asknames": app.Settings.AskNames = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;

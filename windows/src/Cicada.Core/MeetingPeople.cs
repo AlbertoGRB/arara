@@ -1,0 +1,215 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Cicada;
+
+/// Fork (spec 013): the people of the meeting as the meeting app shows them (Meet, Teams, Zoom):
+/// the names in its list of participants and on its captions.
+public static class MeetingPeople
+{
+    // What a meeting app puts after a name: "(Host)", "(Você)", "[Externo]", "· Apresentando".
+    static readonly Regex Tag = new(@"\s*(?:[\(\[][^\)\]]*[\)\]]|[·•|].*)\s*$");
+    static readonly Regex Shape = new(@"^\p{L}[\p{L}\p{M}'’.\- ]*$");
+    // The user's own tile and the app's own words, never someone's name.
+    static readonly HashSet<string> NotNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "you", "você", "voce", "me", "eu", "yo", "tú", "vous", "moi", "ich", "du", "presenter", "apresentação", "apresentando",
+        "presentation", "presenting", "host", "anfitrião", "organizer", "organizador", "guest", "convidado", "participants", "participantes",
+        "people", "pessoas", "captions", "legendas", "meeting", "reunião", "chat", "unknown", "desconhecido",
+    };
+
+    // Lower-case words a name may have: "Maria da Silva", "Ludwig van Beethoven".
+    static readonly HashSet<string> Particles = new(StringComparer.Ordinal) { "da", "das", "de", "do", "dos", "e", "del", "la", "le", "di", "du", "van", "von", "der", "den", "y", "bin", "al" };
+
+    /// A name as the meeting shows it, without its tags; null when it isn't a person's name: every
+    /// word starts with a capital, but for "da", "de", "van" and the like ("Turn off microphone" isn't one).
+    public static string? Clean(string shown)
+    {
+        var t = Regex.Replace(shown, @"\s+", " ").Trim();
+        for (var before = ""; before != t;) { before = t; t = Tag.Replace(t, "").Trim(); }
+        if (t.Length is < 2 or > 60 || NotNames.Contains(t) || !Shape.IsMatch(t)) return null;
+        var words = t.Split(' ');
+        if (words.Length > 5 || !words.All(w => char.IsUpper(w[0]) || Particles.Contains(w))) return null;
+        return t;
+    }
+
+    // The user's own tile: "Alberto Gabriel (Você)", "Alberto (Host, me)".
+    static readonly Regex MeTag = new(@"[\(\[][^\)\]]*\b(?:you|você|voce|me|eu|tú|vous|moi|ich)\b[^\)\]]*[\)\]]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// The names without tags, repeats or the user's own, in the order they were first seen.
+    public static List<string> List(IEnumerable<string> shown)
+    {
+        var outp = new List<string>();
+        foreach (var s in shown)
+            if (!MeTag.IsMatch(s) && Clean(s) is { } n && !outp.Any(o => Same(o, n))) outp.Add(n);
+        return outp;
+    }
+
+    /// The participant a spoken name stands for: the same name, or the only one with that first
+    /// name ("Maria" → "Maria Silva"); null when none or several do.
+    public static string? Match(string name, IReadOnlyList<string> people)
+    {
+        if (people.FirstOrDefault(p => Same(p, name)) is { } exact) return exact;
+        var said = Key(name).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (said.Length == 0) return null;
+        var found = people.Where(p => Key(p).Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } w && w.Take(said.Length).SequenceEqual(said)).ToList();
+        return found.Count == 1 ? found[0] : null;
+    }
+
+    /// The participant someone hands the word to by name: "Maria, what do you think?", "Over to
+    /// you, João", "Any questions, Ana?" Only names on the list count, by their first name. "Thanks,
+    /// Maria" doesn't: it comes after Maria spoke, not before.
+    public static string? Addressed(string text, IReadOnlyList<string> people)
+    {
+        var t = text.Trim();
+        foreach (var p in people)
+        {
+            var first = Regex.Escape(p.Split(' ')[0]);
+            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|olá|então|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?]"
+                + @"|\b(?:to you|with you|over to|com você|para você|contigo|à vous)[,\s]+" + first + @"\s*[.?!]*$"
+                + @"|,\s*" + first + @"\s*\?$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (at.IsMatch(t)) return p;
+        }
+        return null;
+    }
+
+    /// What a meeting app's captions show, as (who, what they said): a name on its own line and
+    /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
+    /// it is on the list, or, without a list, when it is shaped like one (capitalised words with
+    /// no ending mark).
+    public static List<(string Name, string Text)> Pairs(IReadOnlyList<string> texts, IReadOnlyList<string> people)
+    {
+        var outp = new List<(string, string)>();
+        string? who = null;
+        foreach (var raw in texts)
+        {
+            var t = Regex.Replace(raw, @"\s+", " ").Trim();
+            if (t.Length == 0) continue;
+            var colon = Regex.Match(t, @"^([^:]{2,60}):\s+(.+)$");
+            if (colon.Success && Named(colon.Groups[1].Value, people) is { } said)
+            {
+                who = said;
+                outp.Add((said, colon.Groups[2].Value));
+                continue;
+            }
+            if (Named(t, people) is { } name) { who = name; continue; }
+            if (who is not null && Words(t).Count >= 2) outp.Add((who, t));
+        }
+        return outp;
+    }
+
+    static string? Named(string text, IReadOnlyList<string> people)
+    {
+        if (people.Count > 0) return Clean(text) is { } c ? Match(c, people) : null;
+        if (Clean(text) is not { } n || Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$")) return null;
+        return n.Split(' ').Length <= 4 ? n : null;
+    }
+
+    static bool Same(string a, string b) => Key(a) == Key(b);
+
+    /// Lower case, no accents: "João" and "joao" are one name.
+    static string Key(string s)
+    {
+        var d = s.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        var b = new StringBuilder(d.Length);
+        foreach (var c in d) if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) b.Append(c);
+        return Regex.Replace(b.ToString(), @"\s+", " ");
+    }
+
+    /// The words of a sentence, the same way for a caption and a line: lower case, no accents.
+    public static HashSet<string> Words(string text) =>
+        Regex.Matches(Key(text), @"\p{L}[\p{L}'’]*|\d+").Select(m => m.Value).ToHashSet();
+}
+
+/// Fork (spec 013): which voice is whose name, from the meeting app's captions. Each line of the
+/// other side is set against the captions of the last minute and a half: the name whose caption
+/// holds most of its words gets a vote for the line's voice. A name spoken to ("Maria, what do you
+/// think?") gives half a vote to the next other voice. Two votes, twice any other name's, settle it.
+public sealed class CaptionVotes
+{
+    /// Seconds a caption stays to be matched.
+    public const double Keep = 90;
+    /// The share of a line's words a caption must hold, and by how much it must beat another name's.
+    public const double Holds = 0.6, Margin = 0.2;
+    /// Seconds a name spoken to waits for someone else to answer.
+    public const double Answer = 15;
+
+    sealed class Entry(string name, string text, double seen)
+    {
+        public string Name = name, Text = text;
+        public double Seen = seen;
+        public HashSet<string> Words = MeetingPeople.Words(text);
+    }
+
+    readonly object gate = new();
+    readonly List<Entry> recent = [];
+    // Per voice, per line: a line that grows (SessionStore.Words again) replaces its own vote.
+    readonly Dictionary<int, Dictionary<string, (string Name, double Weight)>> votes = [];
+    readonly HashSet<int> settled = [];
+    (int Voice, string Name, double At)? spokenTo;
+
+    /// The captions on screen now (MeetingPeople.Pairs), at `now` seconds on any clock. A caption
+    /// that grew in place replaces the one it grew from.
+    public void Saw(IEnumerable<(string Name, string Text)> captions, double now)
+    {
+        lock (gate)
+        {
+            foreach (var (name, text) in captions)
+            {
+                var same = recent.FindLast(e => e.Name == name && (text.StartsWith(e.Text, StringComparison.Ordinal) || e.Text.StartsWith(text, StringComparison.Ordinal)));
+                if (same is null) recent.Add(new Entry(name, text, now));
+                else
+                {
+                    if (text.Length > same.Text.Length) { same.Text = text; same.Words = MeetingPeople.Words(text); }
+                    same.Seen = now;
+                }
+            }
+            recent.RemoveAll(e => now - e.Seen > Keep);
+        }
+    }
+
+    /// A line of the other side, heard at `now`: the name its voice settled on, once (null before,
+    /// and after). `people` is the meeting's list, for names spoken to.
+    public string? Heard(TranscriptLine line, double now, IReadOnlyList<string> people)
+    {
+        if (line.Speaker != "them" || line.Voice is not { } voice) return null;
+        lock (gate)
+        {
+            recent.RemoveAll(e => now - e.Seen > Keep);
+            var words = MeetingPeople.Words(line.Src);
+            string? held = null;
+            if (words.Count >= 3)
+            {
+                var scores = recent.GroupBy(e => e.Name)
+                    .Select(g => (Name: g.Key, Score: g.Max(e => words.Count(w => e.Words.Contains(w)) / (double)words.Count)))
+                    .OrderByDescending(s => s.Score).ToList();
+                if (scores.Count > 0 && scores[0].Score >= Holds && (scores.Count == 1 || scores[0].Score - scores[1].Score >= Margin))
+                    held = scores[0].Name;
+            }
+            Vote(voice, line.Id, held, 1);
+            if (spokenTo is { } s && s.Voice != voice && now - s.At <= Answer) { Vote(voice, line.Id + "~", s.Name, 0.5); spokenTo = null; }
+            else if (spokenTo is { } old && now - old.At > Answer) spokenTo = null;
+            if (MeetingPeople.Addressed(line.Src, people) is { } to) spokenTo = (voice, to, now);
+            return Settle(voice);
+        }
+    }
+
+    void Vote(int voice, string line, string? name, double weight)
+    {
+        if (!votes.TryGetValue(voice, out var v)) votes[voice] = v = [];
+        if (name is null) v.Remove(line);
+        else v[line] = (name, weight);
+    }
+
+    string? Settle(int voice)
+    {
+        if (settled.Contains(voice) || !votes.TryGetValue(voice, out var v) || v.Count == 0) return null;
+        var ranked = v.Values.GroupBy(x => x.Name).Select(g => (Name: g.Key, Total: g.Sum(x => x.Weight))).OrderByDescending(x => x.Total).ToList();
+        var next = ranked.Count > 1 ? ranked[1].Total : 0;
+        if (ranked[0].Total < 2 || ranked[0].Total < 2 * next) return null;
+        settled.Add(voice);
+        return ranked[0].Name;
+    }
+}

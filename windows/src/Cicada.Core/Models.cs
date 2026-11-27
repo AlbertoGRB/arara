@@ -86,6 +86,8 @@ public sealed class Session
     [JsonPropertyName("importing")] public bool? Importing { get; set; }
     [JsonPropertyName("lines")] public List<TranscriptLine> Lines { get; set; } = [];
     [JsonPropertyName("notes")] public MeetingNotes? Notes { get; set; }
+    /// Fork (spec 013): the people the meeting app listed, in the order they were first seen.
+    [JsonPropertyName("participants")] public List<string>? Participants { get; set; }
     [JsonPropertyName("renamed")] public bool? Renamed { get; set; }
     /// Mac: heard through the microphone (会议室模式). Windows doesn't record rooms yet.
     [JsonPropertyName("room")] public bool? Room { get; set; }
