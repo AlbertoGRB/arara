@@ -48,6 +48,8 @@ public static class Connections
         public bool ExportOn { get; init; }
         public string? ExportFolder { get; init; }
         public string? ExportProblem { get; init; }
+        /// Fork (010): the calls on now, as said ("Discord", "Chrome (navegador)").
+        public IReadOnlyList<string> InCall { get; init; } = [];
     }
 
     /// In the order a call uses them: hear, answer, the base, the call's sound, my voice out, the record.
@@ -120,7 +122,8 @@ public static class Connections
         const string title = "Som da chamada";
         if (f.Speakers is null) return new("call", title, State.Fail, "Nenhum alto-falante: o app não tem o que ouvir", "onboarding:1");
         if (f.SpeakersAreCable) return new("call", title, State.Fail, $"O som do PC está indo para o {f.Speakers}: você não ouve a chamada", "speak");
-        return new("call", title, State.Ok, $"{f.Speakers} · o app ouve o que toca aqui", "onboarding:1");
+        var on = f.InCall.Count > 0 ? $" · em chamada: {string.Join(", ", f.InCall)}" : "";
+        return new("call", title, State.Ok, $"{f.Speakers} · o app ouve o que toca aqui{on}", "onboarding:1");
     }
 
     // The microphone, the voice and its output only matter when the speech is interpreted.

@@ -145,7 +145,8 @@
 "装一个虚拟麦克风" = "Instale um microfone virtual";
 "VB-Cable，免费，Windows 会问一次是否允许" = "VB-Cable, gratuito. O Windows pergunta uma vez se permite";
 "会议软件里，麦克风选 CABLE Output" = "No app de reunião, escolha CABLE Output como microfone";
-"Teams、Zoom、腾讯会议都在“音频设置”里" = "No Teams, no Zoom e no Tencent Meeting, fica nas configurações de áudio";
+"Teams、Zoom、腾讯会议都在“音频设置”里" = "No Zoom, no Meet, no Teams e no Discord, fica nas configurações de áudio";
+"Zoom、腾讯会议、飞书、Teams 等" = "Zoom, Teams, Webex, Discord, WhatsApp e Slack; no navegador (Meet e outros), só quando já está ouvindo";
 "按住说一句试试" = "Segure e diga algo";
 "松开后约 2 秒，对方就会听到译文" = "Cerca de 2 segundos depois de soltar, a sala ouve a tradução";
 "按住%@说话，线上的人听到翻译后的声音。不需要可以跳过。" = "Segure %@ e fale; as pessoas online ouvem você traduzido. Pule se não precisar.";

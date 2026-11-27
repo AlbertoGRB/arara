@@ -13,8 +13,10 @@ public sealed class MeetingEndWatch
 {
     public enum Silence { Prompt, End, Off }
 
+    /// `LateWords`: words this long after a browser let go are new talk (fork, 010); sooner, they
+    /// can be the last sentence still on its way from the AI service.
     public sealed record Config(bool FollowApps = true, Silence Silence = Silence.Prompt, double SilenceAfter = 600,
-                                double Countdown = 60, double AppGrace = 30);
+                                double Countdown = 60, double AppGrace = 30, double LateWords = 8);
 
     /// Why the meeting ends: an app hung up (its name), silence, or nobody spoke at all (nothing to
     /// keep, so it just stops, without a countdown).
@@ -23,6 +25,9 @@ public sealed class MeetingEndWatch
         public static readonly Reason SilenceEnd = new("silence");
         public static readonly Reason Nobody = new("nobody");
         public static Reason AppLeft(string name) => new("app", name);
+        /// Fork (010): only browsers were in the call (Meet, Zoom or Teams on the web) and let go of
+        /// the mic. A hang-up unless the talk goes on, since a browser can let go for other reasons.
+        public static Reason BrowserLeft(string name) => new("browser", name);
         public override string ToString() => Name.Length > 0 ? $"{Kind}({Name})" : Kind;
     }
 
@@ -41,11 +46,17 @@ public sealed class MeetingEndWatch
     }
 
     /// Words were recognised (theirs or mine): a silence countdown stops. A hang-up doesn't: the
-    /// next video would talk over it.
+    /// next video would talk over it. A browser's does, once the words are new (fork, 010): the call
+    /// goes on, so the browser is forgotten until it reads a mic again.
     public void Heard(DateTimeOffset now)
     {
         LastSpeech = now;
         if (Waiting?.Reason.Kind == "silence") Waiting = null;
+        else if (Waiting is { Reason.Kind: "browser" } p && now >= p.Deadline.AddSeconds(Settings.LateWords - Settings.AppGrace))
+        {
+            Waiting = null;
+            InCall = InCall.Where(c => !MicUse.IsBrowser(c.Key)).ToDictionary();
+        }
     }
 
     /// 继续记录: forget the hang-up and start counting silence again.
@@ -69,7 +80,7 @@ public sealed class MeetingEndWatch
             Waiting = null;
             return c.Silence != Silence.Off && !inACall && silent >= c.SilenceAfter ? Reason.Nobody : null;
         }
-        bool appWaiting = Waiting?.Reason.Kind == "app";
+        bool appWaiting = Waiting?.Reason.Kind is "app" or "browser";
         if (c.FollowApps)
         {
             foreach (var (id, name) in calls) InCall[id] = name;
@@ -78,7 +89,8 @@ public sealed class MeetingEndWatch
             if (hungUp && (Waiting is null || Waiting.Reason.Kind == "silence"))
             {
                 var name = InCall.OrderBy(p => p.Key, StringComparer.Ordinal).First().Value;
-                Waiting = new Pending(Reason.AppLeft(name), now.AddSeconds(c.AppGrace));
+                var why = InCall.Keys.All(MicUse.IsBrowser) ? Reason.BrowserLeft(name) : Reason.AppLeft(name);
+                Waiting = new Pending(why, now.AddSeconds(c.AppGrace));
             }
         }
         else if (appWaiting) Waiting = null;
@@ -112,18 +124,38 @@ public static class MicUse
         ("zoom.exe", "Zoom"), ("wemeetapp.exe", "腾讯会议"), ("feishu.exe", "飞书"), ("lark.exe", "Lark"),
         ("dingtalk.exe", "钉钉"), ("wxwork.exe", "企业微信"), ("teams.exe", "Teams"), ("ms-teams.exe", "Teams"), ("msteams_", "Teams"),
         ("ciscocollabhost.exe", "Webex"), ("webex.exe", "Webex"), ("cisco.webex", "Webex"),
+        // Fork (010): the calls people here have, as Windows names them (Discord per version folder,
+        // WhatsApp and Slack's Store packages).
+        ("discord.exe", "Discord"), ("discordptb.exe", "Discord"), ("discordcanary.exe", "Discord"),
+        ("5319275a.whatsappdesktop_", "WhatsApp"), ("whatsapp.exe", "WhatsApp"),
+        ("slack.exe", "Slack"), ("91750d7e.slack_", "Slack"),
     ];
 
+    /// Fork (010): browsers, for a meeting already on (Meet, Zoom or Teams on the web). Never to
+    /// start one: a browser holding a mic isn't necessarily a meeting.
+    static readonly (string Key, string Name)[] Browsers =
+    [
+        ("chrome.exe", "Chrome"), ("msedge.exe", "Edge"), ("firefox.exe", "Firefox"),
+        ("brave.exe", "Brave"), ("opera.exe", "Opera"), ("vivaldi.exe", "Vivaldi"),
+    ];
+
+    public static bool IsBrowser(string program) => Browsers.Any(b => b.Key == program);
+
+    /// A meeting app, not only a browser: what may start the next meeting.
+    public static bool AnyApp(IReadOnlyDictionary<string, string> calls) => calls.Keys.Any(k => !IsBrowser(k));
+
     /// `entries`: each key's name (a path like "C:#Program Files#Zoom#bin#Zoom.exe" or a package family)
-    /// and its LastUsedTimeStop. → {program: name} for the meeting apps using a mic now.
-    public static Dictionary<string, string> Calls(IEnumerable<(string Key, long LastUsedTimeStop)> entries)
+    /// and its LastUsedTimeStop. → {program: name} for the meeting apps using a mic now, and the
+    /// browsers too when asked.
+    public static Dictionary<string, string> Calls(IEnumerable<(string Key, long LastUsedTimeStop)> entries, bool browsers = false)
     {
         var byName = new SortedDictionary<string, string>(StringComparer.Ordinal); // one entry per app
+        (string Key, string Name)[] known = browsers ? [.. Apps, .. Browsers] : Apps;
         foreach (var (key, stop) in entries)
         {
             if (stop != 0) continue;
             var program = key.Split('#', '\\').Last().ToLowerInvariant();
-            foreach (var (k, name) in Apps)
+            foreach (var (k, name) in known)
             {
                 if (k.EndsWith('_') ? program.StartsWith(k, StringComparison.Ordinal) : program == k)
                 {

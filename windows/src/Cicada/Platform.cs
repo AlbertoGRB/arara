@@ -96,9 +96,9 @@ static class AudioDevice
     public static string? DefaultName() => Endpoints.Default(Endpoints.Flow.Render)?.Name;
 }
 
-/// The meeting apps reading a microphone now (MicUse in Cicada.Core reads the entries): what
-/// Windows keeps for Settings › 隐私和安全性 › 麦克风, whose LastUsedTimeStop is 0 while an app has
-/// the mic open. Both desktop apps (NonPackaged) and Store apps (the new Teams).
+/// The meeting apps and browsers reading a microphone now (MicUse in Cicada.Core reads the
+/// entries): what Windows keeps for Settings › 隐私和安全性 › 麦克风, whose LastUsedTimeStop is 0
+/// while an app has the mic open. Both desktop apps (NonPackaged) and Store apps (the new Teams).
 static class MicReaders
 {
     const string Root = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
@@ -125,7 +125,7 @@ static class MicReaders
             using (var desktop = root.OpenSubKey("NonPackaged")) if (desktop is not null) Read(desktop);
         }
         catch (Exception e) { Log.Debug($"mic users: unreadable ({e.GetType().Name})"); }
-        return MicUse.Calls(entries);
+        return MicUse.Calls(entries, browsers: true);
     }
 }
 

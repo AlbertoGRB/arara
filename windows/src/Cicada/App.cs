@@ -786,7 +786,7 @@ sealed class Controller
             SetEnding(w.Waiting);
             if (reason is not null) await AutoEnd(reason, w);
         }
-        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && calls.Count > 0)
+        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && MicUse.AnyApp(calls))
         {
             Log.Debug("meeting end: a meeting app started a call, starting a new meeting");
             StartListening(NewSource());
@@ -815,7 +815,7 @@ sealed class Controller
         }
         var now = DateTimeOffset.Now;
         var at = w.LastSpeech.AddSeconds(5);
-        if (reason.Kind == "app" && now.AddSeconds(-w.Settings.AppGrace) > at) at = now.AddSeconds(-w.Settings.AppGrace);
+        if (reason.Kind is "app" or "browser" && now.AddSeconds(-w.Settings.AppGrace) > at) at = now.AddSeconds(-w.Settings.AppGrace);
         if (at > now) at = now;
         Log.Debug($"meeting end: ended by itself ({reason}), end time {(int)(now - at).TotalSeconds} s ago");
         await StopListening(at, auto: true);
@@ -829,9 +829,12 @@ sealed class Controller
         Log.Debug("meeting end: kept going");
     }
 
-    public string EndingTitle(MeetingEndWatch.Pending p) => p.Reason.Kind == "app"
-        ? LF("%@ 已挂断", p.Reason.Name)
-        : LF("已经 %lld 分钟没人说话", Math.Max(1, (int)Math.Round(EndConfig().SilenceAfter / 60)));
+    public string EndingTitle(MeetingEndWatch.Pending p) => p.Reason.Kind switch
+    {
+        "app" => LF("%@ 已挂断", p.Reason.Name),
+        "browser" => $"O {p.Reason.Name} largou o microfone", // fork (010), Portuguese only
+        _ => LF("已经 %lld 分钟没人说话", Math.Max(1, (int)Math.Round(EndConfig().SilenceAfter / 60))),
+    };
 
     public static int EndingLeft(MeetingEndWatch.Pending p) => Math.Max(0, (int)Math.Round((p.Deadline - DateTimeOffset.Now).TotalSeconds));
 
@@ -1252,6 +1255,8 @@ sealed class Controller
                 FolderExporter.Kind.Failed => "não deu para gravar agora",
                 _ => null,
             },
+            InCall = [.. (FakeCalls ?? MicReaders.Calls()).OrderBy(p => p.Value, StringComparer.Ordinal)
+                .Select(p => MicUse.IsBrowser(p.Key) ? $"{p.Value} (navegador)" : p.Value)],
         };
     }
 
