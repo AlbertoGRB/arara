@@ -103,7 +103,7 @@ public sealed class ListenEngine
     public double Level { get; private set; }
 
     /// Fork (011): when the PC last played something as loud as speech (Environment.TickCount64),
-    /// from the start of listening, for the suggestion window's "sem som da chamada".
+    /// from the start of listening, for the call window's "sem som da chamada".
     long lastSound;
     public double SilentFor => Listening ? (Environment.TickCount64 - Interlocked.Read(ref lastSound)) / 1000.0 : 0;
     public event Action? Changed;

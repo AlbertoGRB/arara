@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -7,29 +8,41 @@ using static Cicada.Strings;
 
 namespace Cicada.App;
 
-/// The window shown while listening: the live notes panel (default) or the subtitle bar. Like the
-/// Mac's it never takes focus (the user keeps typing in their meeting app) and stays out of screen
-/// captures unless 共享屏幕时让对方看到 is on, which it then says plainly.
+/// Fork (spec 015): the call window, one window for the whole call. From the top: the call line
+/// (011), the time and the buttons, the interview in use (014), the meeting's notices, who speaks
+/// now, the suggested answer in sentences, and Resumo / Transcrição folded along the bottom.
+/// `bar`: the subtitle bar instead, shown along the bottom of the screen as well when chosen.
+/// Like the Mac's panel it never takes focus (the user keeps typing in their meeting app). It shows
+/// in screenshots and screen sharing like any window, and says so: nothing of the call is hidden.
+/// Its new texts are Portuguese, not L() keys.
 sealed class NotesWindow : Window
 {
     readonly Controller app;
+    readonly bool bar;
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
-    // Hosts kept between renders: the clock redraws only the header, and the body keeps its scroll.
-    ContentControl header = new(), bars = new(), live = new(), tabs = new(), footer = new();
-    ScrollViewer scroll = new();
-    string? builtFor;
-    string tab = "notes";
-    /// Whether Windows agreed to keep the window out of captures; if not, it says it may be seen.
-    bool hiddenFromCapture;
+    // Hosts kept between renders: the clock redraws only its text, and the bodies keep their scroll.
+    readonly ContentControl header = new(), job = new(), ending = new(), bars = new(), ask = new(), live = new(), toast = new(), tabs = new(), footer = new();
+    readonly ContentControl suggestHead = new(), suggestFoot = new();
+    readonly ScrollViewer answerScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 12, 8, 4) };
+    readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 8, 8, 8) };
+    /// The folded panel's one line: the last sentence, or where the notes are.
+    readonly TextBlock peek = Ui.Text("", 13, Palette.Secondary, wrap: false);
+    string tab = "transcript";
+    /// Resumo / Transcrição open (spec 015: folded by default) and the suggestion's technical line.
+    bool open, details;
     bool renderQueued, placedSubtitles;
     // Rebuilt only when what they show changes, so a click never lands on a button that a
-    // re-render just replaced; the clock and the countdown are text updated in place.
-    string? headerKey, tabsKey, barsKey;
-    readonly TextBlock clockText = Ui.Text("", 13, Palette.Secondary, wrap: false), dueText = Ui.Text("", 12, Palette.Tertiary, wrap: false);
+    // re-render just replaced; the clock, the call line and the countdown are text updated in place.
+    string? headerKey, tabsKey, barsKey, jobKey, endingKey, askKey, toastKey, headKey, answerKey, footKey;
+    readonly TextBlock clockText = Ui.Text("", 15, Palette.Ink, FontWeights.Bold, wrap: false), dueText = Ui.Text("", 12, Palette.Tertiary, wrap: false);
+    /// Fork (011): the call line, a coloured strip along the top and its words in the header.
+    readonly Border callBar = new() { Height = 4, Background = Palette.Line };
+    readonly TextBlock callText = Ui.Text("", 13, Palette.Secondary, wrap: false);
 
-    public NotesWindow(Controller app)
+    public NotesWindow(Controller app, bool bar = false)
     {
         this.app = app;
+        this.bar = bar;
         // Transparent, so it can have the Mac's 16-point corners (Windows' own frame stops at 8). WPF
         // redraws such a window in software, so nothing here animates: the clock is the one redraw a
         // second, and the shadow is plain rings (Ui.Floating), not a blur.
@@ -39,14 +52,10 @@ sealed class NotesWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         ShowActivated = false;
-        ResizeMode = ResizeMode.CanResizeWithGrip;
+        ResizeMode = bar ? ResizeMode.NoResize : ResizeMode.CanResizeWithGrip;
         FontFamily = Palette.Font;
-        Title = L("知了");
-        SourceInitialized += (_, _) =>
-        {
-            Native.MakeNonActivating(this);
-            ApplyCaptureSetting();
-        };
+        Title = bar ? "Barra de legendas" : "Janela da chamada";
+        SourceInitialized += (_, _) => Native.MakeNonActivating(this);
         // Drag from anywhere that isn't a control (buttons and links mark the press handled).
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
         clock.Tick += (_, _) => { Tick(); Pulse(); };
@@ -58,13 +67,17 @@ sealed class NotesWindow : Window
             if (e.PreviousSize.Height <= 0 || !placedSubtitles) { Top = SystemParameters.WorkArea.Bottom - e.NewSize.Height - 16 + Ui.ShadowRoom; placedSubtitles = true; }
             else Top -= e.NewSize.Height - e.PreviousSize.Height;
         };
+        callText.TextTrimming = TextTrimming.CharacterEllipsis;
+        peek.TextTrimming = TextTrimming.CharacterEllipsis;
+        clockText.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+        Content = bar ? SubtitleFrame() : PanelFrame();
         Place();
         Render();
     }
 
-    bool Subtitles => app.Settings.View == "subtitles";
+    bool Subtitles => bar;
 
-    /// The panel along the right edge, the subtitle bar along the bottom, on the primary work area.
+    /// The call window along the right edge, the subtitle bar along the bottom, on the primary work area.
     public void Place()
     {
         var area = SystemParameters.WorkArea;
@@ -77,18 +90,10 @@ sealed class NotesWindow : Window
         }
         else
         {
-            SizeToContent = SizeToContent.Manual; MinHeight = 360; MinWidth = 340;
-            Width = 400 + 2 * Ui.ShadowRoom; Height = Math.Min(820, area.Height - 32) + 2 * Ui.ShadowRoom;
+            SizeToContent = SizeToContent.Manual; MinHeight = 480; MinWidth = 400;
+            Width = 480 + 2 * Ui.ShadowRoom; Height = Math.Min(900, area.Height - 32) + 2 * Ui.ShadowRoom;
             Left = area.Right - Width - 16 + Ui.ShadowRoom; Top = area.Top + 16 - Ui.ShadowRoom;
         }
-    }
-
-    public void ApplyCaptureSetting()
-    {
-        var ok = Native.SetCaptureVisible(this, app.Settings.ShowInCapture);
-        hiddenFromCapture = ok && !app.Settings.ShowInCapture;
-        if (!ok && !app.Settings.ShowInCapture) Log.Debug("notes window: could not hide from capture, shown as visible");
-        Render();
     }
 
     /// Changes come from engine threads: coalesce them into one render on the UI thread.
@@ -97,6 +102,34 @@ sealed class NotesWindow : Window
         if (renderQueued) return;
         renderQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { renderQueued = false; Render(); });
+    }
+
+    /// Dev pipe and the folded panel's link: "transcript" or "notes" opens that tab, "closed" folds.
+    public void SetPanel(string how)
+    {
+        if (how is "transcript" or "notes") { tab = how; open = true; }
+        else open = false;
+        Render();
+    }
+
+    public void SetDetails(bool on) { details = on; Render(); }
+
+    public string PanelState => open ? tab : "closed";
+
+    /// Fork (011): the call line, each tick while listening: green, yellow or red, and its words
+    /// without the clock (the header has the time).
+    public void ShowLine(LiveStatus.Line l)
+    {
+        if (bar) return;
+        var color = SettingsWindow.StateColor(l.State);
+        if (callBar.Background != color) callBar.Background = color;
+        var text = CallWindowText.CallLabel(l.Text);
+        if (callText.Text == text) return;
+        callText.Text = text;
+        callText.Visibility = Visibility.Visible;
+        callText.ToolTip = l.Text;
+        callText.Foreground = l.State switch { Connections.State.Ok => Palette.Success, Connections.State.Warn => Palette.WarnIcon, _ => Palette.Danger };
+        System.Windows.Automation.AutomationProperties.SetName(callText, $"{SettingsWindow.StateSaid(l.State)}: {l.Text}");
     }
 
     void Collapse()
@@ -117,8 +150,6 @@ sealed class NotesWindow : Window
         }
     }
 
-    ContentControl ending = new();
-    string? endingKey;
     readonly TextBlock endingDetail = Ui.Text("", 12, Palette.Secondary);
     readonly TextBlock endingNotice = Ui.Text("", 13, Brushes.White, FontWeights.SemiBold, wrap: false);
 
@@ -139,7 +170,7 @@ sealed class NotesWindow : Window
         buttons.Margin = new Thickness(0, 10, 0, 0);
         stack.Children.Add(buttons);
         Tick();
-        return new Border { Background = Palette.AccentPale, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(12, 0, 12, 8), Child = stack };
+        return new Border { Background = Palette.AccentPale, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(14, 0, 14, 10), Child = stack };
     }
 
     /// 结束这场会议？ (NotesWindow.swift › meetingBar): below the header, away from the 结束 button,
@@ -151,7 +182,7 @@ sealed class NotesWindow : Window
                              Ui.Button(L("结束会议"), () => _ = app.StopListening(), Ui.Kind.Primary, height: 32));
         buttons.Margin = new Thickness(0, 10, 0, 0);
         stack.Children.Add(buttons);
-        return new Border { Background = Palette.AccentPale, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(12, 0, 12, 8), Child = stack };
+        return new Border { Background = Palette.AccentPale, CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(14, 0, 14, 10), Child = stack };
     }
 
     string ConfirmEndDetail()
@@ -165,67 +196,81 @@ sealed class NotesWindow : Window
 
     void Render()
     {
-        var mode = Subtitles ? "subtitles" : "notes";
-        if (builtFor != mode)
-        {
-            builtFor = mode; headerKey = tabsKey = barsKey = null;
-            header = new ContentControl(); bars = new ContentControl(); ending = new ContentControl(); endingKey = null; live = new ContentControl(); tabs = new ContentControl(); footer = new ContentControl();
-            ask = new ContentControl(); toast = new ContentControl(); askKey = toastKey = null;
-            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(20, 16, 16, 12) };
-            Content = Subtitles ? SubtitleFrame() : PanelFrame();
-        }
-        var key = $"{app.Listen.Listening}|{app.MicOn}|{app.Settings.ShowInCapture}|{hiddenFromCapture}";
+        var key = $"{app.Listen.Listening}|{app.MicOn}";
         if (key != headerKey) { headerKey = key; header.Content = Header(); }
         Tick();
         if (Subtitles) { live.Content = SubtitleLine(); return; }
+        if (!app.Listen.Listening) { callBar.Background = Palette.Line; callText.Text = ""; }
+        callText.Visibility = callText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var jk = app.ActivePrep?.Name;
+        if (jk != jobKey) { jobKey = jk; job.Content = JobChip(jk); }
         var ek = !app.Listen.Listening ? null : app.ConfirmingEnd ? "confirm" : app.Ending is { } p ? p.Reason.ToString() : null;
         if (ek != endingKey) { endingKey = ek; ending.Content = EndingStrip(); }
-        var bk = $"{app.Listen.Problem}|{app.Listen.ProblemStatus}|{(app.Listen.Listening && app.Notes.Status is NotesEngine.State.Failed or NotesEngine.State.RateLimited or NotesEngine.State.Unreachable or NotesEngine.State.Updating ? app.Notes.Status : null)}|{app.Ling.Health.Failure?.Why}|{app.Settings.AiProvider}|{app.CanSwitchToLing}|{app.Translator.GoogleOff && app.Translator.SentencesUntranslated}|{app.Settings.ShowInCapture}|{hiddenFromCapture}";
+        var bk = $"{app.Listen.Problem}|{app.Listen.ProblemStatus}|{(app.Listen.Listening && app.Notes.Status is NotesEngine.State.Failed or NotesEngine.State.RateLimited or NotesEngine.State.Unreachable or NotesEngine.State.Updating ? app.Notes.Status : null)}|{app.Ling.Health.Failure?.Why}|{app.Settings.AiProvider}|{app.CanSwitchToLing}|{app.Translator.GoogleOff && app.Translator.SentencesUntranslated}";
         if (bk != barsKey) { barsKey = bk; bars.Content = Bars(); }
-        var asking = app.Listen.SessionId is { } aid && !app.Settings.ShowInCapture ? app.Fixes.Asking(aid) : null;
+        var asking = app.Listen.SessionId is { } aid ? app.Fixes.Asking(aid) : null;
         var ak = asking is { } a0 ? $"{a0.Line.Id}|{a0.Fix}|{a0.Of}" : null;
         if (ak != askKey) { askKey = ak; ask.Content = AskCard(asking); }
         var tk = app.Fixes.Toast is { } t0 ? $"{t0.Id}|{app.Fixes.CanUndo}" : null;
         if (tk != toastKey) { toastKey = tk; toast.Content = FixViews.Toast(app.Fixes); }
         live.Content = LiveCard();
+        RenderSuggestion();
         var count = app.Listen.SessionId is { } sid ? app.Store.Get(sid)?.Lines.Count ?? 0 : 0;
-        if ($"{tab}|{count}" != tabsKey) { tabsKey = $"{tab}|{count}"; tabs.Content = TabRow(); }
-        footer.Content = Footer();
+        if ($"{tab}|{count}|{open}" != tabsKey) { tabsKey = $"{tab}|{count}|{open}"; tabs.Content = TabRow(count); }
+        if (footer.Content is null) footer.Content = Footer();
+        peek.Text = Peek();
+        peek.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        scroll.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        panelRow.Height = open ? new GridLength(0.75, GridUnitType.Star) : GridLength.Auto;
+        panelRow.MaxHeight = open ? 300 : double.PositiveInfinity;
+        soundBars.Clear();
+        if (!open) { scroll.Content = null; return; }
         var atBottom = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
         var offset = scroll.VerticalOffset;
-        soundBars.Clear();
         scroll.Content = tab == "transcript" ? Transcript() : NotesBody();
         // The transcript follows new lines while the reader is at its end; otherwise nothing jumps.
         if (tab == "transcript" && atBottom) scroll.ScrollToEnd(); else scroll.ScrollToVerticalOffset(offset);
     }
 
-    // MARK: The panel
+    // MARK: The call window
 
     FrameworkElement PanelFrame()
     {
         var dock = new DockPanel();
         void Top(UIElement e) { DockPanel.SetDock(e, Dock.Top); dock.Children.Add(e); }
-        // The Mac's layout: the header, 纪要 / 文字记录 as a two-part switch, the notes, and the
-        // sentence being said now on a dark card along the bottom, where the eye rests.
+        void Bottom(UIElement e) { DockPanel.SetDock(e, Dock.Bottom); dock.Children.Add(e); }
+        Top(callBar);
         Top(header);
+        // Which call is heard and whether its sound comes, the whole width under the time: next to
+        // the buttons "Chrome (navegador) · som chegando" would be cut.
+        callText.Margin = new Thickness(18, -8, 18, 10);
+        Top(callText);
+        Top(job);
+        // The notices stay right below the header, as before: the meeting ending, the confirmation,
+        // the service's problems, and 这样改对吗？.
         Top(ending);
         Top(bars);
-        // 这样改对吗？ above both tabs: the window opens on 纪要, where a card in the transcript
-        // would never be seen.
         Top(ask);
-        tabs.Margin = new Thickness(12, 0, 12, 0);
-        Top(tabs);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        dock.Children.Add(footer);
-        live.Margin = new Thickness(12, 8, 12, 0);
-        DockPanel.SetDock(live, Dock.Bottom);
-        dock.Children.Add(live);
-        // The last fix decision with 撤销, just above the sentence being said.
+        // Who speaks now, on the dark card, then the suggestion under it, where the eye rests.
+        live.Margin = new Thickness(14, 0, 14, 0);
+        Top(live);
+        Bottom(footer);
+        // The suggestion is the main part: it keeps room for a few sentences, and Resumo /
+        // Transcrição open take a share of the rest, not all of it.
+        var middle = new Grid();
+        middle.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 240 });
+        middle.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        middle.RowDefinitions.Add(panelRow);
+        var suggestion = SuggestionSection();
+        // The last fix decision with 撤销, just above the folded panel.
         toast.HorizontalAlignment = HorizontalAlignment.Center;
-        toast.Margin = new Thickness(12, 8, 12, 0);
-        DockPanel.SetDock(toast, Dock.Bottom);
-        dock.Children.Add(toast);
-        dock.Children.Add(scroll);
+        toast.Margin = new Thickness(14, 4, 14, 4);
+        var bottom = BottomPanel();
+        Grid.SetRow(toast, 1); Grid.SetRow(bottom, 2);
+        middle.Children.Add(suggestion); middle.Children.Add(toast); middle.Children.Add(bottom);
+        dock.Children.Add(middle);
+        // The call line runs along the very top: the card's corners clip it.
+        dock.SizeChanged += (_, e) => dock.Clip = new RectangleGeometry(new Rect(e.NewSize), 15, 15);
         return Ui.Floating(dock, Palette.Surface);
     }
 
@@ -236,7 +281,7 @@ sealed class NotesWindow : Window
         if (Subtitles)
         {
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-            buttons.Children.Add(Ui.IconButton(Icons.Notes, L("换成纪要"), () => app.SetView("notes"), Palette.NightText, 32, 16, onDark: true));
+            buttons.Children.Add(Ui.IconButton(Icons.Close, "Esconder a barra de legendas", () => app.SetView("notes"), Palette.NightText, 32, 14, onDark: true));
             if (listen.Listening)
             {
                 // 打开麦克风 (the Mac's bar has it while editing; this bar takes clicks anyway).
@@ -244,68 +289,57 @@ sealed class NotesWindow : Window
                                         app.MicOn ? NightAccent : Palette.NightText, 32, 15, onDark: true);
                 if (app.MicOn) mic.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xE8, 0x55, 0x2B));
                 buttons.Children.Add(Gap(mic, 6));
-                var stop = Ui.IconButton("M7,7 H13 V13 H7 Z", L("结束"), app.RequestStop, NightAccent, 32, 14, fill: true, onDark: true);
+                var stop = Ui.IconButton("M7,7 H13 V13 H7 Z", "Encerrar", app.RequestStop, NightAccent, 32, 14, fill: true, onDark: true);
                 stop.Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
                 buttons.Children.Add(Gap(stop, 6));
             }
-            else buttons.Children.Add(Gap(Ui.IconButton(Icons.Close, L("收起（继续听）"), Collapse, Palette.NightText, 32, 14, onDark: true), 6));
             return buttons;
         }
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        FrameworkElement? listening = null;
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Detach(clockText);
         if (listen.Listening && session is not null)
         {
-            left.Children.Add(Ui.LiveDot());
-            left.Children.Add(listening = Gap(Ui.Text(L("正在听"), 14, Palette.Ink, FontWeights.Bold, wrap: false), 8));
-            Detach(clockText);
-            clockText.FontSize = 13; clockText.Foreground = Palette.Secondary; clockText.HorizontalAlignment = HorizontalAlignment.Left;
-            left.Children.Add(Gap(clockText, 8));
+            left.Children.Add(Ui.LiveDot(10));
+            left.Children.Add(Gap(clockText, 10));
+            // Microfone and Encerrar as in the prototype: 13 px labels, so the call line keeps room.
+            right.Children.Add(Snug(TrayFlyout.MicButton(app, panel: false)));
+            var stop = Ui.Button("Encerrar", app.RequestStop, Ui.Kind.Pale, Icons.Stop, 36, iconFill: true);
+            stop.MinWidth = 0;
+            right.Children.Add(Gap(Snug(stop), 8));
         }
         else
         {
             left.Children.Add(AppIcon.Small(18));
             left.Children.Add(Gap(Ui.Text(L("知了"), 14, Palette.Ink, FontWeights.Bold, wrap: false), 8));
+            var start = Ui.Button("Começar a ouvir", () => _ = app.ToggleListening(), Ui.Kind.Accent, Icons.Wave, 36);
+            start.MinWidth = 0;
+            right.Children.Add(Snug(start));
         }
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
-        right.Children.Add(Ui.IconButton(Icons.Subtitles, L("换成字幕条"), () => app.SetView("subtitles"), Palette.Body, 34, 16));
-        var main = listen.Listening
-            ? Ui.Button(L("结束"), app.RequestStop, Ui.Kind.Pale, Icons.Stop, 32, iconFill: true)
-            : Ui.Button(L("开始听"), () => _ = app.ToggleListening(), Ui.Kind.Accent, Icons.Wave, 32);
-        main.MinWidth = 0; main.Padding = new Thickness(12, 0, 12, 0);
-        if (listen.Listening)
-        {
-            // The Mac's header buttons are 12 pt: at 14 the English "Turn off mic" and "End" pushed
-            // 收起 out of the window.
-            Snug(main);
-            right.Children.Add(Gap(Snug(TrayFlyout.MicButton(app, panel: false)), 8));
-        }
-        right.Children.Add(Gap(main, 8));
-        right.Children.Add(Gap(Ui.IconButton("M5,10 H15", L("收起（继续听）"), Collapse, Palette.Body, 34, 16), 4));
-        // The buttons are docked first so a long status in a wide language clips the clock, never 收起.
-        var row = new DockPanel { LastChildFill = false };
+        right.Children.Add(Gap(Ui.IconButton("M5,10 H15", "Minimizar (continua ouvindo)", Collapse, Palette.Body, 36, 16), 4));
+        // The buttons are docked first so nothing pushes Minimizar out of the window.
+        var row = new DockPanel { LastChildFill = false, Height = 56, Margin = new Thickness(18, 0, 10, 0) };
         DockPanel.SetDock(right, Dock.Right); DockPanel.SetDock(left, Dock.Left);
         row.Children.Add(right); row.Children.Add(left);
         left.ClipToBounds = true;
-        // Too narrow for the word and the clock (English with the mic button): the live dot and
-        // the clock say it on their own.
-        if (listening is not null)
-            row.SizeChanged += (_, e) =>
-            {
-                listening.Visibility = Visibility.Visible;
-                left.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                right.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                if (left.DesiredSize.Width + right.DesiredSize.Width > e.NewSize.Width) listening.Visibility = Visibility.Collapsed;
-            };
-        row.Height = 56;
-        row.Margin = new Thickness(18, 0, 10, 0);
         return row;
     }
 
-    /// What needs the user: the AI service failing, or the window being visible to others.
+    /// Spec 014: the interview the suggestion knows about, as a quiet chip.
+    FrameworkElement? JobChip(string? name)
+    {
+        if (name is null) return null;
+        var text = Ui.Text($"Entrevista preparada: {name}", 12, Palette.Body, wrap: false);
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.ToolTip = text.Text;
+        return new Border { Background = Palette.Subtle, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 14, 10), HorizontalAlignment = HorizontalAlignment.Left, Child = text };
+    }
+
+    /// What needs the user: the AI service failing.
     FrameworkElement Bars()
     {
-        var stack = new StackPanel { Margin = new Thickness(12, 0, 12, 0) };
-        void Add(FrameworkElement bar) { bar.Margin = new Thickness(0, 0, 0, 8); stack.Children.Add(bar); }
+        var stack = new StackPanel { Margin = new Thickness(14, 0, 14, 0) };
+        void Add(FrameworkElement bar) { bar.Margin = new Thickness(0, 0, 0, 10); stack.Children.Add(bar); }
         // AI trouble is one status line each (NotesWindow.swift › banner): a dot, what waits for
         // what · what still works, at most one action. The service hears the meeting here, so its
         // failing stops the subtitles as well: hearing's line comes first and the notes' own lines
@@ -359,9 +393,6 @@ sealed class NotesWindow : Window
                     Add(Ui.StatusLine(Ui.Tone.Info, L("这轮纪要没写好 · 下轮自动补上")));
                     break;
             }
-        // Shown to others on purpose: the footer's 对方可见 says so. Not hidden though asked: a warning.
-        if (!app.Settings.ShowInCapture && !hiddenFromCapture)
-            Add(Ui.InfoBar(Ui.Severity.Warning, null, L("Windows 没能把这个窗口从屏幕共享里藏起来，对方可能看得到。")));
         return stack;
     }
 
@@ -386,8 +417,8 @@ sealed class NotesWindow : Window
         var stack = new StackPanel();
         if (lines.Count == 0)
         {
-            stack.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : L("点“开始听”，电脑里播放的声音会变成双语字幕和纪要"), 14, Brushes.White, listen.Listening ? FontWeights.Bold : FontWeights.Normal));
-            if (listen.Listening) stack.Children.Add(Gap(Ui.Text(L("电脑里一有人声，字幕就出来"), 12, Palette.NightText), 4, top: true));
+            stack.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : "Clique em \"Começar a ouvir\": a fala da chamada aparece aqui, traduzida", 15, Brushes.White, listen.Listening ? FontWeights.Bold : FontWeights.Normal));
+            if (listen.Listening) stack.Children.Add(Gap(Ui.Text(L("电脑里一有人声，字幕就出来"), 13, Palette.NightText), 4, top: true));
         }
         else
         {
@@ -396,21 +427,23 @@ sealed class NotesWindow : Window
             var turn = Turns.Current(lines, names)!;
             var line = turn.Lines[^1];
             var label = turn.Mine || !voices ? null : SpeakerNames.Label(turn.Voice, SpeakerLabels.VoiceNumbers(lines), names);
-            var who = Ui.Text(turn.Mine ? L("你 · 同传") : label ?? Ui.SpokenName(line.SrcLang), 12, NightAccent, wrap: false);
+            var who = Ui.Text(turn.Mine ? L("你 · 同传") : label ?? Ui.SpokenName(line.SrcLang), 13, NightAccent, FontWeights.SemiBold, wrap: false);
             if (!turn.Mine && voices && turn.Voice is { } v) Renamable(who, () => app.RenameVoice(this, session!.Id, v));
             var whoRow = Ui.Row(8, who);
-            whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 12, Palette.NightText, wrap: false), 8));
+            whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 13, Palette.NightText, wrap: false), 8));
             stack.Children.Add(whoRow);
             foreach (var earlier in turn.Lines.Take(turn.Lines.Count - 1))
             {
-                var said = Ui.Text(earlier.Dst ?? earlier.Shown, 14, Brushes.White);
+                var said = Ui.Text(earlier.Dst ?? earlier.Shown, 15, Brushes.White);
                 said.Opacity = 0.8;
                 stack.Children.Add(Gap(said, 6, top: true));
             }
-            if (line.Dst is not null && line.Dst != line.Src) stack.Children.Add(Gap(Ui.Text(line.Shown, 13, NightBody), turn.Lines.Count > 1 ? 10 : 6, top: true));
-            stack.Children.Add(Gap(Ui.Text(line.Dst ?? line.Shown, 16, Brushes.White, FontWeights.Bold), 6, top: true));
+            if (line.Dst is not null && line.Dst != line.Src) stack.Children.Add(Gap(Ui.Text(line.Shown, 14, NightBody), turn.Lines.Count > 1 ? 10 : 6, top: true));
+            var big = Ui.Text(line.Dst ?? line.Shown, 18, Brushes.White, FontWeights.Bold);
+            big.LineHeight = 25;
+            stack.Children.Add(Gap(big, 6, top: true));
         }
-        return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 14, 16, 14), Child = stack, MinHeight = 96 };
+        return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 16), Child = stack, MinHeight = 96 };
     }
 
     /// Fork (spec 012): who speaks is a link that asks for their name, or corrects the AI's.
@@ -428,10 +461,191 @@ sealed class NotesWindow : Window
     /// Text on the dark card: the accent lifted for contrast, and the original a light grey.
     static readonly SolidColorBrush NightAccent = new(Color.FromRgb(0xFF, 0x8A, 0x5C)), NightBody = new(Color.FromRgb(0xD9, 0xDC, 0xE1));
 
-    FrameworkElement TabRow()
+    // MARK: The suggestion (specs 002, 008, 015)
+
+    static readonly CultureInfo Pt = CultureInfo.GetCultureInfo("pt-BR");
+
+    FrameworkElement SuggestionSection()
     {
-        var count = app.Listen.SessionId is { } id ? app.Store.Get(id)?.Lines.Count ?? 0 : 0;
-        return Ui.Segmented([("notes", L("纪要")), ("transcript", count > 0 ? $"{L("文字记录")} {count}" : L("文字记录"))], tab, t => { tab = t; Render(); }, fill: true, height: 30);
+        var dock = new DockPanel { Margin = new Thickness(18, 16, 14, 4) };
+        DockPanel.SetDock(suggestHead, Dock.Top);
+        dock.Children.Add(suggestHead);
+        DockPanel.SetDock(suggestFoot, Dock.Bottom);
+        dock.Children.Add(suggestFoot);
+        dock.Children.Add(answerScroll);
+        return dock;
+    }
+
+    void RenderSuggestion()
+    {
+        var s = app.Suggest;
+        var c = s.Current;
+        var (word, bg, fg) = SuggestState(s.Status, c);
+        var asked = c is not { QuestionPt.Length: > 0 } ? "" : app.WhoSaid(c.Line) is { } asker ? $"{asker} perguntou: {c.QuestionPt}" : $"Pergunta: {c.QuestionPt}";
+        var again = c is { Answer.Length: > 0 };
+        var failed = s.Status == SuggestEngine.State.Failed;
+        var note = failed ? s.Problem ?? "" : app.SuggestKeyReady ? "" : "O F9 está com outro programa ou é a tecla de falar: use o botão.";
+        var hk = $"{word}|{asked}|{again}|{failed}|{note}|{app.SuggestKeyReady}";
+        if (hk != headKey) { headKey = hk; suggestHead.Content = SuggestHead(word, bg, fg, asked, again, failed, note); }
+        var answer = c?.Answer ?? "";
+        // A new answer starts at its top; the same one keeps its place while the rest changes.
+        var ak = answer.Length > 0 ? answer : $"|{s.Status}|{app.Listen.Listening}";
+        if (ak != answerKey) { answerKey = ak; answerScroll.Content = AnswerBody(answer, s.Status); answerScroll.ScrollToTop(); }
+        var said = Details(s, c);
+        var fk = $"{details}|{said}";
+        if (fk != footKey) { footKey = fk; suggestFoot.Content = SuggestFoot(said); }
+    }
+
+    static (string Word, Brush Bg, Brush Fg) SuggestState(SuggestEngine.State status, Suggestion? c) => status switch
+    {
+        SuggestEngine.State.Thinking => ("pensando…", Palette.AccentPale, Palette.AccentText),
+        SuggestEngine.State.Failed => ("falhou", Palette.ErrorBg, Palette.Danger),
+        SuggestEngine.State.Ready when c is { OutsideProfile: true } => ("fora do perfil", Palette.WarnBg, Palette.WarnIcon),
+        SuggestEngine.State.Ready when c is not null => ("pronta", Palette.SuccessBg, Palette.Success),
+        _ => ("esperando uma pergunta", Palette.Subtle, Palette.Secondary),
+    };
+
+    /// "Sugestão" with its state, the button, who asked what on one line, and what failed (the
+    /// button is "Tentar de novo" then) or why F9 does nothing.
+    FrameworkElement SuggestHead(string word, Brush bg, Brush fg, string asked, bool again, bool failed, string note)
+    {
+        var label = failed ? "Tentar de novo" : again ? "Sugerir de novo" : "Sugerir agora";
+        var button = Ui.Button(label, app.Suggest.SuggestNow, failed ? Ui.Kind.Primary : Ui.Kind.Standard, height: 36);
+        button.MinWidth = 0;
+        Snug(button);
+        if (app.SuggestKeyReady && !failed && button.Content is StackPanel inside)
+        {
+            var key = Ui.Keycap("F9");
+            key.Margin = new Thickness(8, 0, 0, 0);
+            inside.Children.Add(key);
+        }
+        System.Windows.Automation.AutomationProperties.SetName(button, label + (app.SuggestKeyReady ? " (F9)" : ""));
+        var title = Ui.Row(10, Ui.Heading("Sugestão", 16), Ui.Badge(word, bg, fg));
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var row = Ui.Spread(title, button);
+        var stack = new StackPanel { Children = { row } };
+        if (asked.Length > 0)
+        {
+            var q = Ui.Text(asked, 13, Palette.Secondary, wrap: false);
+            q.TextTrimming = TextTrimming.CharacterEllipsis;
+            q.ToolTip = asked;
+            stack.Children.Add(Gap(q, 8, top: true));
+        }
+        if (note.Length > 0) stack.Children.Add(Gap(Ui.Text(note, 13, failed ? Palette.Danger : Palette.Secondary), 8, top: true));
+        return stack;
+    }
+
+    /// Spec 015: the whole answer (008) in sentences, one under the other. Only the screen splits
+    /// it: the text the AI sent is the same.
+    FrameworkElement AnswerBody(string answer, SuggestEngine.State status)
+    {
+        var body = new StackPanel();
+        var sentences = CallWindowText.Sentences(answer);
+        if (sentences.Count == 0)
+        {
+            var wait = status switch
+            {
+                SuggestEngine.State.Thinking => "Escrevendo a resposta com base nas suas notas…",
+                SuggestEngine.State.Failed => "",
+                _ when app.Listen.Listening => "Quando alguém terminar uma pergunta, a resposta sugerida aparece aqui, com base nas suas notas.",
+                _ => "A resposta sugerida aparece aqui durante a chamada.",
+            };
+            if (wait.Length > 0) body.Children.Add(Ui.Text(wait, 14, Palette.Secondary));
+            return body;
+        }
+        foreach (var sentence in sentences)
+        {
+            var t = Ui.Text(sentence, 16, Palette.Ink);
+            t.LineHeight = 25;
+            t.Margin = new Thickness(0, 0, 0, 12);
+            body.Children.Add(t);
+        }
+        return body;
+    }
+
+    /// "Detalhes" with the technical line the suggestion window used to show on top.
+    FrameworkElement SuggestFoot(string said)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+        if (said.Length == 0) return stack;
+        var label = Ui.Text(details ? "Esconder detalhes" : "Detalhes", 13, Palette.Secondary, wrap: false);
+        var link = Pressable(label, () => SetDetails(!details));
+        System.Windows.Automation.AutomationProperties.SetName(link, label.Text);
+        stack.Children.Add(link);
+        if (details)
+        {
+            var line = Ui.Text(said, 12, Palette.Secondary);
+            line.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(line);
+        }
+        return stack;
+    }
+
+    /// The technical line: how long it took, from how many pieces of the notes, which service
+    /// wrote it (and when the reserve did), and the language the user's voice goes out in.
+    string Details(SuggestEngine s, Suggestion? c)
+    {
+        var parts = new List<string>();
+        if (s.Status == SuggestEngine.State.Ready && c is not null)
+        {
+            parts.Add($"Pronta em {c.Seconds.ToString("0.0", Pt)} s");
+            parts.Add(s.NotesUsed switch { 0 => "sem trechos das suas notas", 1 => "1 trecho das suas notas", var n => $"{n} trechos das suas notas" });
+        }
+        var route = app.Services.Suggest;
+        if (AIProvider.Find(route.InUse) is { } service) parts.Add($"{service.Name}{(route.OnReserve ? " (reserva)" : "")}");
+        if (app.Settings.Speak) parts.Add($"sua voz: {Ui.SpokenName(app.Speak.Target)}");
+        return string.Join(" · ", parts);
+    }
+
+    // MARK: Resumo and Transcrição, folded along the bottom
+
+    /// The row Resumo / Transcrição take: their tabs and one line while folded; open, a share of
+    /// the window under the suggestion, at most 300 px.
+    readonly RowDefinition panelRow = new() { Height = GridLength.Auto };
+
+    FrameworkElement BottomPanel()
+    {
+        var dock = new DockPanel();
+        DockPanel.SetDock(tabs, Dock.Top);
+        dock.Children.Add(tabs);
+        peek.Margin = new Thickness(0, 2, 0, 8);
+        DockPanel.SetDock(peek, Dock.Top);
+        dock.Children.Add(peek);
+        dock.Children.Add(scroll);
+        return new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 0, 14, 0), Child = dock };
+    }
+
+    FrameworkElement TabRow(int count)
+    {
+        var row = new DockPanel();
+        var label = Ui.Text(open ? "Recolher" : "Mostrar", 13, Palette.Secondary, wrap: false);
+        var toggle = Pressable(label, () => SetPanel(open ? "closed" : tab));
+        toggle.VerticalAlignment = VerticalAlignment.Center;
+        System.Windows.Automation.AutomationProperties.SetName(toggle, open ? "Recolher o resumo e a transcrição" : "Mostrar o resumo e a transcrição");
+        DockPanel.SetDock(toggle, Dock.Right);
+        row.Children.Add(toggle);
+        // A tab opens the panel on it.
+        row.Children.Add(Ui.Tabs([("notes", "Resumo"), ("transcript", count > 0 ? $"Transcrição {count}" : "Transcrição")], tab, SetPanel, size: 14));
+        return row;
+    }
+
+    /// The folded panel's one line: the last sentence with who said it, or the topic being discussed.
+    string Peek()
+    {
+        if (tab == "notes")
+        {
+            var notes = app.Notes.Notes;
+            if (notes.Topics.Count > 0) return $"Agora: {notes.Topics[^1].Title}";
+            if (notes.Title is { Length: > 0 } title) return title;
+            return app.Listen.Listening ? "O resumo aparece cerca de meio minuto depois que alguém falar." : "Sem resumo ainda.";
+        }
+        var session = app.Listen.SessionId is { } id ? app.Store.Get(id) : null;
+        var last = session?.Lines.OrderBy(l => l.T).LastOrDefault();
+        if (last is null) return app.Listen.Listening ? L("等有人说话") : "Sem falas ainda.";
+        var who = last.Speaker == "me" ? L("你")
+            : app.Settings.SpeakerVoices ? SpeakerNames.Lines(session!.Lines, SpeakerNames.Of(session)).GetValueOrDefault(last.Id) : null;
+        var said = last.Dst ?? last.Shown;
+        return who is null ? $"{Languages.Clock(last.T)}: {said}" : $"{who}, {Languages.Clock(last.T)}: {said}";
     }
 
     string? Due()
@@ -610,6 +824,7 @@ sealed class NotesWindow : Window
         foreach (var (l, who, ink, place, voice) in Speakers(lines, app.Settings.SpeakerVoices, names))
             body.Children.Add(TranscriptRow(l, who, ink, place, revert: sid is null ? null : f => app.Fixes.Revert(f, l.Id, sid), open: l.Id == latest && app.Listen.Listening,
                 rename: sid is not null && voice is { } v ? () => app.RenameVoice(this, sid, v) : null));
+        if (lines.Count == 0) body.Children.Add(Ui.Text(app.Listen.Listening ? L("等有人说话") : "Sem falas ainda.", 14, Palette.Secondary));
         return body;
     }
 
@@ -728,33 +943,26 @@ sealed class NotesWindow : Window
         };
     }
 
-    // 改正听错的词: the card and the toast, rebuilt only when what they show changes.
-    ContentControl ask = new(), toast = new();
-    string? askKey, toastKey;
-
-    /// 这样改对吗？ for the first name waiting. Not while the window is shown to the other side
-    /// (共享屏幕时让对方看到): names wait for after the meeting then.
+    /// 这样改对吗？ for the first name waiting.
     FrameworkElement? AskCard((TranscriptLine Line, LineFix Fix, int Position, int Of)? asking)
     {
         if (asking is not { } a || app.Listen.SessionId is not { } id) return null;
         var card = FixViews.ConfirmCard(a.Line, a.Fix, a.Of, yes => app.Fixes.Answer(a.Fix, yes, id), () => app.Fixes.Later(a.Fix, id));
-        card.Margin = new Thickness(12, 0, 12, 8);
+        card.Margin = new Thickness(14, 0, 14, 10);
         return card;
     }
 
-    /// Who can see this window, and when the notes change next.
+    /// Spec 015: who can see this window (anyone the screen is shared with), and when the notes
+    /// change next.
     FrameworkElement Footer()
     {
-        var visible = app.Settings.ShowInCapture || !hiddenFromCapture;
-        FrameworkElement left = Ui.Row(6, Ui.Icon(visible ? Icons.Eye : Icons.EyeOff, 15, Palette.Secondary),
-            Ui.Text(visible ? L("共享屏幕时对方看得到") : L("屏幕共享里看不到"), 12, Palette.Secondary, wrap: false));
+        var left = Ui.Row(8, Ui.Icon(Icons.Eye, 16, Palette.Secondary), Ui.Text("Esta janela aparece quando você compartilha a tela.", 12, Palette.Secondary, wrap: false));
         Detach(dueText);
         dueText.FontSize = 12; dueText.Foreground = Palette.Secondary; dueText.VerticalAlignment = VerticalAlignment.Center;
-        FrameworkElement right = app.Settings.ShowInCapture ? Ui.Badge(L("对方可见")) : dueText;
-        var row = Ui.Spread(left, right);
+        var row = Ui.Spread(left, dueText);
         row.Height = 40;
         row.Margin = new Thickness(18, 0, 14, 2);
-        return row;
+        return new Border { BorderBrush = Palette.StrokeSoft, BorderThickness = new Thickness(0, 1, 0, 0), Child = row };
     }
 
     // MARK: The subtitle bar
@@ -778,7 +986,7 @@ sealed class NotesWindow : Window
         var session = listen.SessionId is { } id ? app.Store.Get(id) : null;
         var line = session?.Lines.LastOrDefault();
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        // Asked to end: the one time the bar carries buttons, as the panel's card does.
+        // Asked to end: the one time the bar carries buttons, as the call window's card does.
         if (listen.Listening && app.ConfirmingEnd)
         {
             text.Children.Add(Ui.Text(L("结束这场会议？"), 15, Brushes.White, FontWeights.Bold));
@@ -799,7 +1007,7 @@ sealed class NotesWindow : Window
             Tick();
         }
         if (line is null)
-            text.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : L("点“开始听”，电脑里播放的声音会变成双语字幕和纪要"), 15, Palette.NightText));
+            text.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : "A legenda aparece aqui durante a chamada", 15, Palette.NightText));
         else
         {
             // Spec 012: by name where the voice has one.
@@ -829,6 +1037,17 @@ sealed class NotesWindow : Window
         if (b.Content is StackPanel { Children: var kids })
             foreach (var t in kids.OfType<TextBlock>()) { t.FontSize = 13; t.Margin = new Thickness(t.Margin.Left > 0 ? 6 : 0, 0, 0, 0); }
         return b;
+    }
+
+    /// Quiet text that acts on press, with room around it for the pointer (40 px tall): Detalhes,
+    /// Mostrar / Recolher. Marked handled, so the window doesn't start a drag instead.
+    static Border Pressable(TextBlock label, Action act)
+    {
+        var area = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 11, 4, 11), Cursor = Cursors.Hand, Child = label, HorizontalAlignment = HorizontalAlignment.Left };
+        area.MouseLeftButtonDown += (_, e) => { e.Handled = true; act(); };
+        area.MouseEnter += (_, _) => { label.TextDecorations = TextDecorations.Underline; label.Foreground = Palette.Ink; };
+        area.MouseLeave += (_, _) => { label.TextDecorations = null; label.Foreground = Palette.Secondary; };
+        return area;
     }
 
     static FrameworkElement Bullet(string text)

@@ -1,6 +1,6 @@
 namespace Cicada;
 
-/// Fork (011): the line over the suggestion window while listening, so a glance says the call is
+/// Fork (011): the line in the call window while listening (spec 015; before, the suggestion window), so a glance says the call is
 /// heard: which call, whether its sound is coming, for how long. Green, yellow or red as on the
 /// Conexões page.
 public static class LiveStatus

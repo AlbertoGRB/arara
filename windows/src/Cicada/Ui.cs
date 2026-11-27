@@ -38,6 +38,8 @@ static class Palette
     public static readonly SolidColorBrush PlayerFill = B(0xF5F6F8);
     public static readonly SolidColorBrush Raised = B(0xF5F6F8);
     public static readonly SolidColorBrush Success = B(0x0F7B3F);
+    /// Fork (spec 015): the ground of a green label ("pronta"), as WarnBg is the amber one's.
+    public static readonly SolidColorBrush SuccessBg = B(0xE7F4EC);
     public static readonly SolidColorBrush Danger = B(0xC42B1C);
     public static readonly SolidColorBrush ErrorBg = B(0xFDECEA);
     public static readonly SolidColorBrush ErrorStroke = B(0xF3CBC4);

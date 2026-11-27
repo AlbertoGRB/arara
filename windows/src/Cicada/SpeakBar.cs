@@ -7,8 +7,8 @@ using static Cicada.Strings;
 namespace Cicada.App;
 
 /// The pill while I speak: the key, a level, 正在听你说 while it's held, then what I said and what
-/// the room heard, or why nothing went out. Like the notes panel it never takes focus and stays out of
-/// screen captures; it sits above the taskbar (above the subtitle bar when that is showing).
+/// the room heard, or why nothing went out. Like the call window it never takes focus and shows in
+/// screen captures (spec 015); it sits above the taskbar (above the subtitle bar when that is showing).
 sealed class SpeakBar : Window
 {
     readonly Controller app;
@@ -20,11 +20,7 @@ sealed class SpeakBar : Window
         this.app = app;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight; MaxWidth = 600 + 2 * Ui.ShadowRoom; FontFamily = Palette.Font; Title = L("知了");
-        SourceInitialized += (_, _) =>
-        {
-            Native.MakeNonActivating(this);
-            Native.SetCaptureVisible(this, app.Settings.ShowInCapture);
-        };
+        SourceInitialized += (_, _) => Native.MakeNonActivating(this);
         Content = Ui.Floating(new Border { Padding = new Thickness(8, 8, 18, 8), Child = body, MinHeight = 44 }, new SolidColorBrush(Color.FromArgb(0xF2, 0x15, 0x17, 0x1C)), 22, dark: true);
         SizeChanged += (_, _) => Place();
         hide.Tick += (_, _) => { hide.Stop(); Hide(); };
@@ -34,7 +30,7 @@ sealed class SpeakBar : Window
     {
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - ActualWidth) / 2;
-        var above = app.Settings.View == "subtitles" && app.NotesVisible ? 150 : 16;
+        var above = app.SubtitleBarVisible ? 150 : 16;
         Top = area.Bottom - ActualHeight - above + Ui.ShadowRoom;
         // Centred, it would sit over the notes panel's live card on a small screen: centre it in the
         // wider free side instead, if it fits there.

@@ -1,4 +1,4 @@
-// Tests for the Copiloto de Conversa fork's call line (011): what the suggestion window says about
+// Tests for the Copiloto de Conversa fork's call line (011): what the call window says about
 // the call while listening, and the notice when a meeting app starts a call before listening.
 using Cicada;
 using static Cicada.Connections;

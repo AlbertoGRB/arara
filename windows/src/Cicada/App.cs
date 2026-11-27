@@ -113,12 +113,12 @@ sealed class Controller
     Hotkey? hotkey;
     /// Fork (spec 002): F9 asks for a suggestion; null when F9 is the talk key.
     Hotkey? suggestKey;
-    SuggestionWindow? suggestionWindow;
     DispatcherTimer? suggestTick;
     public bool SuggestKeyReady => suggestKey?.Registered ?? false;
     TrayFlyout? flyout;
     Window? menuHost;
-    NotesWindow? notesWindow;
+    /// Fork (spec 015): the call window, and the subtitle bar shown along with it when chosen.
+    NotesWindow? notesWindow, subtitleBar;
     MainWindow? mainWindow;
     SettingsWindow? settingsWindow;
     Dispatcher Dispatch => application.Dispatcher;
@@ -210,10 +210,10 @@ sealed class Controller
         // Spec 009: each answer stays with the meeting it was asked in, so its file in the vault has it.
         Suggest.CallId = () => Listen.Listening ? Listen.SessionId : null;
         Suggest.Recorded += Store.AddSuggestion;
-        Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
-        Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
+        Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
+        Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
         // Spec 012: a voice named (or renamed) after the question still says who asked.
-        Store.Changed += _ => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
+        Store.Changed += _ => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
         // Spec 012: the suggestion sees who said each line by name, and a line where someone says
         // their name ("I'm Maria") names their voice for the call. Only those lines go out again,
@@ -285,13 +285,12 @@ sealed class Controller
         hotkey = new Hotkey(() => Dispatch.BeginInvoke(() => _ = ToggleListening()));
         // Fork (spec 002). F9 can't be both: the talk key wins and the window says why F9 is idle.
         if (Settings.TalkKey != "f9") suggestKey = new Hotkey(() => Dispatch.BeginInvoke(Suggest.SuggestNow), id: 0xC1CB, modifiers: 0, vk: Hotkey.F9, label: "F9");
-        suggestionWindow = new SuggestionWindow(this);
         suggestTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         suggestTick.Tick += (_, _) =>
         {
             Suggest.Tick();
-            suggestionWindow.Follow(Listen.Listening);
-            if (Listen.Listening) suggestionWindow.ShowLine(LiveLine(), Ending is not null);
+            // Spec 015: the call line (011) sits in the call window now.
+            if (Listen.Listening) notesWindow?.ShowLine(LiveLine());
         };
         suggestTick.Start();
         PushToTalk.Current = TalkKey.Named(Settings.TalkKey);
@@ -362,7 +361,9 @@ sealed class Controller
     void Changed() => Dispatch.BeginInvoke(() =>
     {
         WatchProxy();
+        SyncSubtitleBar();
         notesWindow?.Refresh();
+        subtitleBar?.Refresh();
         mainWindow?.Refresh();
         if (flyout?.IsVisible == true) flyout.Refresh();
         UpdateTray();
@@ -393,11 +394,11 @@ sealed class Controller
         tray.Icon = idleIcon;
         tray.Text = L("知了");
         tray.Visible = true;
-        // Left click: the panel, or while listening the notes window (both live in this corner, so
-        // the panel would cover the notes). Right click: the menu, any time.
+        // Left click: the panel, or while listening the call window (both live in this corner, so
+        // the panel would cover the call). Right click: the menu, any time.
         tray.MouseUp += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(() => { if (Listen.Listening && Settings.View == "notes") ToggleNotes(); else ShowFlyout(); });
+            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(() => { if (Listen.Listening) ToggleNotes(); else ShowFlyout(); });
             else if (e.Button == Forms.MouseButtons.Right) Dispatch.BeginInvoke(ShowMenu);
         };
         // Cleared before the run: a click may show the next notification, with its own action.
@@ -446,7 +447,7 @@ sealed class Controller
     }
 
     /// On every change: the tray's problem, and its one notification a meeting. Only while
-    /// listening, and only when the notes panel isn't up (its banner says so; the subtitle bar has
+    /// listening, and only when the call window isn't up (its banner says so; the subtitle bar has
     /// none). Never a dialog: it would take the focus from the meeting app.
     void CheckProblem()
     {
@@ -456,7 +457,7 @@ sealed class Controller
             Problem = p;
             Log.Debug($"tray: problem {(p is null ? "-" : Ling.Health.Failure?.Why.ToString())}");
         }
-        if (p is null || problemNotified || !Listen.Listening || (NotesVisible && Settings.View == "notes")) return;
+        if (p is null || problemNotified || !Listen.Listening || NotesVisible) return;
         problemNotified = true;
         Toast(p, LF("%@。点按去设置", AIProblem()?.Detail ?? ""), ShowAISettings);
         Log.Debug($"tray: notified problem {Ling.Health.Failure?.Why}");
@@ -497,14 +498,14 @@ sealed class Controller
             var head = new MenuItem { Header = Ui.Row(8, Ui.Dot(Palette.Live, 6), Ui.Text($"{L("正在听")} · {Languages.Clock((DateTimeOffset.Now - live.StartedAt).TotalSeconds)}", 13, Palette.Secondary, wrap: false)), IsEnabled = false };
             menu.Items.Add(head);
             menu.Items.Add(Item(L("结束"), RequestStop, Hotkey.Label.Replace('+', ' '), Palette.AccentText));
-            if (Settings.View == "notes") menu.Items.Add(NotesVisible ? Item(L("隐藏纪要窗"), ToggleNotes) : Item(L("显示纪要"), ShowNotes));
+            menu.Items.Add(NotesVisible ? Item("Esconder a janela da chamada", ToggleNotes) : Item("Mostrar a janela da chamada", ShowNotes));
         }
         else menu.Items.Add(Item(L("开始听"), () => _ = ToggleListening(), Hotkey.Label.Replace('+', ' ')));
         // 麦克风: one checkable item for what 听哪里's three were.
         var micItem = Item(L("麦克风"), () => SetMic(!MicOn));
         micItem.IsCheckable = true; micItem.IsChecked = MicOn;
         menu.Items.Add(micItem);
-        menu.Items.Add(Settings.View == "subtitles" ? Item(L("换成纪要"), () => SetView("notes")) : Item(L("换成字幕条"), () => SetView("subtitles")));
+        menu.Items.Add(Settings.View == "subtitles" ? Item("Esconder a barra de legendas", () => SetView("notes")) : Item("Mostrar a barra de legendas", () => SetView("subtitles")));
         menu.Items.Add(new Separator());
         if (Updates.Available is { } update) menu.Items.Add(Item(LF("有新版本 %@", update.Version), InstallUpdate, ink: Palette.AccentText));
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
@@ -830,7 +831,7 @@ sealed class Controller
         SetEnding(endWatch.Waiting);
     }
 
-    /// Every 2 s: which calls are on (the suggestion window's line, fork 011); while listening,
+    /// Every 2 s: which calls are on (the call window's line, fork 011); while listening,
     /// whether the meeting is over; after one ended by itself, whether a meeting app started the next
     /// call; otherwise whether one started a call, to say so once. The registry is read off the UI thread.
     async Task WatchEnd()
@@ -963,7 +964,7 @@ sealed class Controller
             Settings.Save();
             Log.Debug(p is null ? "prep: none in use" : "prep: one in use");
         }
-        suggestionWindow?.Refresh();
+        notesWindow?.Refresh();
         prepWindow?.Render();
     }
 
@@ -987,7 +988,7 @@ sealed class Controller
         }
     }
 
-    /// Fork (011): the suggestion window's line while listening.
+    /// Fork (011): the call window's line while listening.
     public LiveStatus.Line LiveLine()
     {
         var now = DateTimeOffset.Now;
@@ -1084,8 +1085,10 @@ sealed class Controller
     // MARK: Speaking (同声传译)
 
     public bool NotesVisible => notesWindow?.IsVisible == true;
-    /// Where the notes panel is on screen, when it shows as a panel: the talk bar keeps out of it.
-    public Rect? NotesBounds => NotesVisible && Settings.View == "notes"
+    /// Fork (spec 015): the subtitle bar along the bottom, shown with the call window when chosen.
+    public bool SubtitleBarVisible => subtitleBar?.IsVisible == true;
+    /// Where the call window is on screen: the talk bar keeps out of it.
+    public Rect? NotesBounds => NotesVisible
         ? new Rect(notesWindow!.Left, notesWindow.Top, notesWindow.ActualWidth, notesWindow.ActualHeight) : null;
 
     public void SetFakeMic(string? path) { fakeMic = path; Log.Debug($"speak: fake mic {(path is null ? "off" : "on")}"); }
@@ -1364,6 +1367,21 @@ sealed class Controller
         notesWindow ??= new NotesWindow(this);
         notesWindow.Show();
         notesWindow.Refresh();
+        SyncSubtitleBar();
+    }
+
+    /// Fork (spec 015): the subtitle bar is an extra, not a mode: along the bottom while listening
+    /// when "Barra de legendas" is on, whatever the call window does.
+    void SyncSubtitleBar()
+    {
+        if (Settings.View == "subtitles" && Listen.Listening)
+        {
+            subtitleBar ??= new NotesWindow(this, bar: true);
+            if (subtitleBar.IsVisible) return;
+            subtitleBar.Show();
+            subtitleBar.Refresh();
+        }
+        else if (subtitleBar?.IsVisible == true) subtitleBar.Hide();
     }
 
     // MARK: Setup (the main window's 还差几步 and the title bar's pill)
@@ -1780,20 +1798,13 @@ sealed class Controller
     {
         Settings.View = view;
         Settings.Save();
-        if (notesWindow is null) return;
-        notesWindow.Place();
-        notesWindow.Refresh();
-    }
-
-    public void CaptureSettingChanged() => notesWindow?.ApplyCaptureSetting();
-
-    public void SetShowInCapture(bool on)
-    {
-        Settings.ShowInCapture = on;
-        Settings.Save();
-        CaptureSettingChanged();
         Changed();
     }
+
+    /// Dev pipe (spec 015): open the call window's Resumo or Transcrição, or fold them ("closed").
+    public void CallPanel(string how) { ShowNotes(); notesWindow!.SetPanel(how); }
+
+    public void CallDetails(bool on) { ShowNotes(); notesWindow!.SetDetails(on); }
 
     public void SetTarget(string target)
     {
@@ -1912,7 +1923,10 @@ sealed class Controller
         ["key"] = Ling.KeyState.ToString(),
         ["ai"] = AIState(),
         ["view"] = Settings.View,
-        ["showInCapture"] = Settings.ShowInCapture,
+        // Fork (spec 015): the call window, its folded panel ("closed", "notes", "transcript"), and the bar.
+        ["callVisible"] = NotesVisible,
+        ["callPanel"] = notesWindow?.PanelState,
+        ["barVisible"] = SubtitleBarVisible,
         ["sessions"] = Store.All().Count,
         ["hotkey"] = HotkeyRegistered,
         ["speakerVoices"] = Settings.SpeakerVoices,
@@ -1961,7 +1975,7 @@ sealed class Controller
 
 /// Debug commands over a named pipe (\\.\pipe\cicada-dev), dev builds only: the Windows
 /// counterpart of the Mac's `tools/lsctl`. One command per connection, one JSON line back.
-///   state | start | stop | feed <wav> | sample | view notes|subtitles | capture on|off
+///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off
 ///   listensource system|room|both | fakeroom <wav>|off (a WAV the room mic hears; the VM has no mic)
 ///   show notes|records|settings [page]|flyout|menu | quit
 ///   updatefeed <url or file> | checkupdate
@@ -2034,7 +2048,9 @@ static class DebugServer
             case "feed": _ = app.StartChecked(() => new FileAudioSource(arg)); break;
             case "sample": _ = app.PlaySample(); break;
             case "view": app.SetView(arg == "subtitles" ? "subtitles" : "notes"); break;
-            case "capture": app.Settings.ShowInCapture = arg == "on"; app.Settings.Save(); app.CaptureSettingChanged(); break;
+            // Fork (spec 015): the call window's folded panel and its suggestion's Detalhes.
+            case "callpanel": app.CallPanel(arg); break;
+            case "calldetails": app.CallDetails(arg == "on"); break;
             case "show":
                 if (arg == "records") app.ShowRecords();
                 else if (arg.StartsWith("settings")) { app.ShowSettings(); if (arg.Length > 9) app.SettingsPage(arg[9..]); }

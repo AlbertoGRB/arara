@@ -64,12 +64,11 @@ public sealed class AppSettings
     [JsonIgnore] public string Listens => ListenSource.Parse(ListenSourceValue);
     [JsonIgnore] public bool ListensToRoom => Listens == ListenSource.Room;
     [JsonIgnore] public bool HearsBoth => Listens == ListenSource.Both;
-    /// "notes" (the notes window, default) or "subtitles" (the subtitle bar).
+    /// Fork (spec 015): "notes", the call window alone (default), or "subtitles", the subtitle bar
+    /// along the bottom as well. The old "show in screen sharing" switch is gone: every window shows.
     [JsonPropertyName("view")] public string View { get; set; } = "notes";
     /// Whether 知了还在任务栏右下角 was shown, after the first × on a window.
     [JsonPropertyName("trayHintShown")] public bool TrayHintShown { get; set; }
-    /// 共享屏幕时让对方看到: let the notes window and subtitles show up in screen sharing.
-    [JsonPropertyName("showInCapture")] public bool ShowInCapture { get; set; }
     [JsonPropertyName("onboarded")] public bool Onboarded { get; set; }
     /// The setup checklist (主窗口 › 还差几步): the onboarding heard the PC's sound / played the sample.
     [JsonPropertyName("heardSystemAudio")] public bool HeardSystemAudio { get; set; }

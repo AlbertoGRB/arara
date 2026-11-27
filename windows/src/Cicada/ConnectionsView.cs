@@ -32,7 +32,7 @@ sealed partial class SettingsWindow
         return dot;
     }
 
-    /// Also the suggestion window's line (011).
+    /// Also the call window's line (011).
     public static Brush StateColor(Connections.State s) => s switch { Connections.State.Ok => Palette.Success, Connections.State.Warn => Amber, _ => Palette.Danger };
     public static string StateSaid(Connections.State s) => s switch { Connections.State.Ok => "pronto", Connections.State.Warn => "atenção", _ => "falta" };
 }
