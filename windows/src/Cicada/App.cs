@@ -1200,6 +1200,70 @@ sealed class Controller
 
     public void SetupChanged() => Changed();
 
+    /// Fork (005, Conexões): what the page shows, read now from the keys, the devices, the vault
+    /// and the export folder.
+    public Connections.Facts ConnectionFacts()
+    {
+        static Connections.Service Of(LingClient c)
+        {
+            var h = c.Health;
+            var key = !c.HasKey ? Connections.Key.None
+                : h.IsRunning ? Connections.Key.Checking
+                : h.At is null ? Connections.Key.Unchecked
+                : h.Failure is not null ? (h.NeedsUser ? Connections.Key.Failed : Connections.Key.Busy)
+                : h.IsBusy ? Connections.Key.Busy
+                : Connections.Key.Ok;
+            return new(c.ServiceName, key, h.Failure is { } f ? Connections.Problem(f.Why) : null);
+        }
+        var s = Settings;
+        var hear = Services.Hear.Chain();
+        var suggest = Services.Suggest.Chain();
+        var main = Services.For(s.AiProvider);
+        var (voice, voiceClient) = s.VoiceMain switch
+        {
+            VoiceCatalog.CloneId => ("sua voz", Services.Cloner),
+            VoiceCatalog.SystemId => ("voz do Windows", (LingClient?)null),
+            var v when v.StartsWith(VoiceCatalog.MingPrefix) => ($"Ling · {v[VoiceCatalog.MingPrefix.Length..]}", Services.For("ling")),
+            var v when v.StartsWith(VoiceCatalog.CloudPrefix) => ($"{main.ServiceName} · {v[VoiceCatalog.CloudPrefix.Length..]}", main),
+            _ => (main.Config.Voices.FirstOrDefault()?.Id is { } first ? $"{main.ServiceName} · {first}" : main.ServiceName, main),
+        };
+        var speakers = Endpoints.Default(Endpoints.Flow.Render);
+        var output = VoiceOut();
+        var root = s.VaultOn ? VaultBase.Root(s.VaultFolder, s.ExportFolder) : null;
+        var trouble = FolderExport.Trouble?.Kind;
+        return new Connections.Facts
+        {
+            Hear = Of(hear[0]), HearReserve = hear.Count > 1 ? Of(hear[1]) : null,
+            Suggest = Of(suggest[0]), SuggestReserve = suggest.Count > 1 ? Of(suggest[1]) : null,
+            Voice = voice, VoiceService = voiceClient is null ? null : Of(voiceClient),
+            VoiceIsOwn = s.VoiceMain == VoiceCatalog.CloneId, OwnVoiceRecorded = OwnVoice.Exists,
+            OwnVoiceLanguages = [.. s.SpeakVoices.Where(p => p.Value == VoiceCatalog.CloneId).Select(p => p.Key).Order()],
+            Speak = s.Speak,
+            Speakers = speakers?.Name, SpeakersAreCable = speakers is { } sp && Endpoints.IsCable(sp),
+            Mic = TalkMic()?.Name,
+            VoiceOut = output?.Name, VoiceOutIsCable = output is { } o && Endpoints.IsCable(o), CableInstalled = Endpoints.Cable() is not null,
+            VaultOn = s.VaultOn, Vault = root is null ? null : FolderExportFormat.LastName(root), VaultNotes = root is null ? 0 : Vault.Size().Notes,
+            Profile = File.Exists(SuggestEngine.ProfileFile),
+            ExportOn = FolderExport.On, ExportFolder = FolderExport.Folder is { } folder ? FolderExportFormat.ShortPath(folder) : null,
+            ExportProblem = trouble switch
+            {
+                FolderExporter.Kind.Denied => "sem permissão para gravar na pasta",
+                FolderExporter.Kind.Missing => "a pasta não existe mais",
+                FolderExporter.Kind.Failed => "não deu para gravar agora",
+                _ => null,
+            },
+        };
+    }
+
+    /// Conexões › Conferir de novo: every key in use is checked again.
+    public void CheckConnections()
+    {
+        if (Ling.HasKey) _ = Ling.Check();
+        foreach (var id in FunctionServiceIds())
+            if (Services.For(id) is { HasKey: true } c && !c.Health.IsRunning) _ = c.Check();
+        Changed();
+    }
+
     public void ShowRecords() => ShowRecords(null);
 
     /// Debug pipe: a record opened at a tab, and the player in it.
@@ -1869,6 +1933,16 @@ static class DebugServer
                 var at = app.Listen.Listening && app.Store.Get(app.Listen.SessionId ?? "") is { } live ? (DateTimeOffset.Now - live.StartedAt).TotalSeconds : 0;
                 app.Suggest.Heard(new TranscriptLine { Id = "dev-" + Environment.TickCount64, Speaker = "them", SrcLang = q[0].Trim(), Src = q[1].Trim(), Dst = q[2].Trim(), DstLang = "pt", T = at });
                 return new JsonObject { ["status"] = app.Suggest.Status.ToString() };
+            }
+            // Conexões (005): each row's state and detail, as the page shows them.
+            case "connections":
+            {
+                var rows = Connections.Build(app.ConnectionFacts());
+                return new JsonObject
+                {
+                    ["summary"] = Connections.Summary(rows),
+                    ["rows"] = new JsonArray([.. rows.Select(r => (JsonNode)new JsonObject { ["id"] = r.Id, ["state"] = r.State.ToString(), ["detail"] = r.Detail, ["page"] = r.Page })]),
+                };
             }
             case "suggestion":
             {

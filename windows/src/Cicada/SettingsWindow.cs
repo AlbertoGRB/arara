@@ -20,7 +20,8 @@ sealed partial class SettingsWindow : Window
     // A custom service's notes key (另一个服务), typed until 保存并检查; 更换 shows the field again.
     readonly PasswordBox notesKeyBox = new();
     bool editingNotesKey;
-    string current = "ai";
+    // Fork (005): the settings open on Conexões, everything a call needs on one page.
+    string current = "start";
     // AI 服务: 自己选模型 unfolded, and a model being typed by hand ("hear", "text", "voice").
     bool modelsOpen;
     string? typing;
@@ -61,14 +62,15 @@ sealed partial class SettingsWindow : Window
 
     void OnLingChanged() => Dispatcher.BeginInvoke(Render);
 
-    // A reserve taking over mid-call repaints only the page that shows it, and never under a key being typed.
-    void OnServicesChanged() => Dispatcher.BeginInvoke(() => { if (current == "ai" && editingService is null) Render(); });
+    // A reserve taking over mid-call repaints only the pages that show it, and never under a key being typed.
+    void OnServicesChanged() => Dispatcher.BeginInvoke(() => { if (current == "start" || current == "ai" && editingService is null) Render(); });
 
     void Render()
     {
         var offset = scroll.VerticalOffset;
         sections.Clear();
         var page = new StackPanel { Width = PageWidth(), HorizontalAlignment = HorizontalAlignment.Left };
+        if (current == "start") Section(page, "start", "Conexões", ConnectionCards());
         Section(page, "ai", L("AI 服务"), AICards().ToArray());
         Section(page, "lang", L("语言"), Group(
             Card(Icons.Globe, L("翻译成"), null, Ui.Choice(Ui.TargetOptions(), app.Settings.Target, app.SetTarget)),
@@ -162,7 +164,7 @@ sealed partial class SettingsWindow : Window
         nav.Children.Clear();
         (string id, string icon, string label)[] items =
         [
-            ("ai", Icons.Key, L("AI 服务")), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
+            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
             ("speak", Icons.Mic, L("同声传译")), ("end", Icons.Stop, L("结束会议")), ("privacy", Icons.Shield, L("隐私与启动")), ("about", Icons.Info, L("关于")),
         ];
         foreach (var (id, icon, label) in items)
