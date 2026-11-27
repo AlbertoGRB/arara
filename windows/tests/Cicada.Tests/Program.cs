@@ -1355,9 +1355,10 @@ static partial class Tests
     {
         TranscriptLine L(int i, int? v, string text = "we should ship it") => new() { Id = $"h{i}", Speaker = "them", Src = text, Voice = v };
         var lines = new List<TranscriptLine>();
+        // Fork (spec 012): ShownAfter is two lines, not the Mac's five.
         for (int i = 0; i < 5; i++) lines.Add(L(i, 7));
         Equal(0, SpeakerLabels.Numbers(lines).Count, "one voice alone: still 对方");
-        for (int i = 5; i < 9; i++) lines.Add(L(i, 3));
+        for (int i = 5; i < 5 + SpeakerLabels.ShownAfter - 1; i++) lines.Add(L(i, 3));
         lines.Add(L(9, 3, "yeah"));
         Equal(0, SpeakerLabels.Numbers(lines).Count, "\"yeah\" doesn't count towards a name");
         lines.Add(L(10, 3, "我们下周一定上线"));

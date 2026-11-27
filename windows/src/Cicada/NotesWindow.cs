@@ -375,30 +375,54 @@ sealed class NotesWindow : Window
         return lines is not null && covered > 0 && covered <= lines.Count ? lines[covered - 1].T : 0;
     }
 
-    /// The newest line on the Mac's dark card: who in their colour and 正在说 while Ming works on the
-    /// next, the original small, its translation large and bold.
+    /// The current speaker's turn on the Mac's dark card (spec 012): who in their colour and 正在说
+    /// while Ming works on the next; their earlier sentences of the turn, then the newest's
+    /// original small and its translation large and bold. Who is a link that names their voice.
     FrameworkElement LiveCard()
     {
         var listen = app.Listen;
-        var line = listen.SessionId is { } id ? app.Store.Get(id)?.Lines.LastOrDefault() : null;
+        var session = listen.SessionId is { } id ? app.Store.Get(id) : null;
+        var lines = session?.Lines ?? [];
         var stack = new StackPanel();
-        if (line is null)
+        if (lines.Count == 0)
         {
             stack.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : L("点“开始听”，电脑里播放的声音会变成双语字幕和纪要"), 14, Brushes.White, listen.Listening ? FontWeights.Bold : FontWeights.Normal));
             if (listen.Listening) stack.Children.Add(Gap(Ui.Text(L("电脑里一有人声，字幕就出来"), 12, Palette.NightText), 4, top: true));
         }
         else
         {
-            var lines = app.Store.Get(listen.SessionId!)?.Lines ?? [];
-            var number = app.Settings.SpeakerVoices && line.Speaker == "them" && SpeakerLabels.Numbers(lines).TryGetValue(line.Id, out var n) ? n : (int?)null;
-            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? LF("说话人 %lld", k) : Ui.SpokenName(line.SrcLang);
-            var whoRow = Ui.Row(8, Ui.Text(who, 12, NightAccent, wrap: false));
+            var voices = app.Settings.SpeakerVoices;
+            var names = voices ? SpeakerNames.Of(session!) : [];
+            var turn = Turns.Current(lines, names)!;
+            var line = turn.Lines[^1];
+            var label = turn.Mine || !voices ? null : SpeakerNames.Label(turn.Voice, SpeakerLabels.VoiceNumbers(lines), names);
+            var who = Ui.Text(turn.Mine ? L("你 · 同传") : label ?? Ui.SpokenName(line.SrcLang), 12, NightAccent, wrap: false);
+            if (!turn.Mine && voices && turn.Voice is { } v) Renamable(who, () => app.RenameVoice(this, session!.Id, v));
+            var whoRow = Ui.Row(8, who);
             whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 12, Palette.NightText, wrap: false), 8));
             stack.Children.Add(whoRow);
-            if (line.Dst is not null && line.Dst != line.Src) stack.Children.Add(Gap(Ui.Text(line.Shown, 13, NightBody), 6, top: true));
+            foreach (var earlier in turn.Lines.Take(turn.Lines.Count - 1))
+            {
+                var said = Ui.Text(earlier.Dst ?? earlier.Shown, 14, Brushes.White);
+                said.Opacity = 0.8;
+                stack.Children.Add(Gap(said, 6, top: true));
+            }
+            if (line.Dst is not null && line.Dst != line.Src) stack.Children.Add(Gap(Ui.Text(line.Shown, 13, NightBody), turn.Lines.Count > 1 ? 10 : 6, top: true));
             stack.Children.Add(Gap(Ui.Text(line.Dst ?? line.Shown, 16, Brushes.White, FontWeights.Bold), 6, top: true));
         }
         return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 14, 16, 14), Child = stack, MinHeight = 96 };
+    }
+
+    /// Fork (spec 012): who speaks is a link that asks for their name, or corrects the AI's.
+    internal static void Renamable(TextBlock who, Action rename)
+    {
+        who.Cursor = System.Windows.Input.Cursors.Hand;
+        who.ToolTip = "Clique para dar ou corrigir o nome";
+        who.MouseEnter += (_, _) => who.TextDecorations = TextDecorations.Underline;
+        who.MouseLeave += (_, _) => who.TextDecorations = null;
+        // Down, and handled: a row under it may take the press for itself.
+        who.MouseLeftButtonDown += (_, e) => { e.Handled = true; rename(); };
+        System.Windows.Automation.AutomationProperties.SetName(who, "Nome de quem fala: " + who.Text);
     }
 
     /// Text on the dark card: the accent lifted for contrast, and the original a light grey.
@@ -575,39 +599,49 @@ sealed class NotesWindow : Window
 
     FrameworkElement Transcript()
     {
-        var lines = app.Listen.SessionId is { } id ? app.Store.Get(id)?.Lines ?? [] : [];
+        var session = app.Listen.SessionId is { } id ? app.Store.Get(id) : null;
+        var lines = session?.Lines ?? [];
         var body = new StackPanel();
         // Stored as they arrive (the notes count them); shown in time order, so a sentence I said
         // sits between the other side's, which come back from Ming a little later.
         var sid = app.Listen.SessionId;
         var latest = lines.Count > 0 ? lines[^1].Id : null;
-        foreach (var (l, who, ink, place) in Speakers(lines, app.Settings.SpeakerVoices))
-            body.Children.Add(TranscriptRow(l, who, ink, place, revert: sid is null ? null : f => app.Fixes.Revert(f, l.Id, sid), open: l.Id == latest && app.Listen.Listening));
+        var names = session is not null && app.Settings.SpeakerVoices ? SpeakerNames.Of(session) : [];
+        foreach (var (l, who, ink, place, voice) in Speakers(lines, app.Settings.SpeakerVoices, names))
+            body.Children.Add(TranscriptRow(l, who, ink, place, revert: sid is null ? null : f => app.Fixes.Revert(f, l.Id, sid), open: l.Id == latest && app.Listen.Listening,
+                rename: sid is not null && voice is { } v ? () => app.RenameVoice(this, sid, v) : null));
         return body;
     }
 
     /// Lines in time order with who said them, named only where the speaker changes (as chat apps
-    /// do): 你 for what I said into the meeting, 说话人 N once voices are told apart. A meeting that
-    /// heard the PC and the room says 现场 / 线上 where that changes too (`place`).
-    internal static IEnumerable<(TranscriptLine line, string? who, Brush? ink, bool place)> Speakers(IReadOnlyList<TranscriptLine> lines, bool voices)
+    /// do): 你 for what I said into the meeting, the voice's name (spec 012), else 说话人 N once
+    /// voices are told apart. A meeting that heard the PC and the room says 现场 / 线上 where that
+    /// changes too (`place`). `voice`: the other side's voice the line is in, to name it.
+    internal static IEnumerable<(TranscriptLine line, string? who, Brush? ink, bool place, int? voice)> Speakers(IReadOnlyList<TranscriptLine> lines, bool voices, IReadOnlyDictionary<int, string>? names = null)
     {
-        var numbers = voices ? SpeakerLabels.Numbers(lines) : [];
+        names ??= new Dictionary<int, string>();
+        var numbers = voices ? SpeakerLabels.VoiceNumbers(lines) : [];
         var both = Places.HeardBoth(lines);
         string? last = null;
         foreach (var l in lines.OrderBy(x => x.T))
         {
-            var key = l.Speaker == "me" ? "me" : (numbers.TryGetValue(l.Id, out var n) ? $"n{n}" : "them") + (both ? "|" + l.Via : "");
+            var voice = voices && l.Speaker == "them" ? l.Voice : null;
+            var name = voice is { } nv && names.TryGetValue(nv, out var nn) ? nn : null;
+            int? number = voice is { } kv && numbers.TryGetValue(kv, out var k) ? k : null;
+            // Two voices with the same name are one person.
+            var key = l.Speaker == "me" ? "me" : (name is not null ? "n:" + name : number is { } nk ? $"n{nk}" : "them") + (both ? "|" + l.Via : "");
             string? who = null; Brush? ink = null;
             var place = false;
             if (key != last)
             {
                 place = both && l.Speaker != "me";
                 if (key == "me") { who = L("你"); ink = Palette.AccentText; }
-                else if (numbers.TryGetValue(l.Id, out var m)) { who = LF("说话人 %lld", m); ink = Palette.Speaker(m); }
+                else if (name is not null) { who = name; ink = number is { } c ? Palette.Speaker(c) : Palette.Secondary; }
+                else if (number is { } m) { who = LF("说话人 %lld", m); ink = Palette.Speaker(m); }
                 else if (numbers.Count > 0 && l.Via != "room") { who = L("未识别"); ink = Palette.Tertiary; }  // the room side tells no voices apart
             }
             last = key;
-            yield return (l, who, ink, place);
+            yield return (l, who, ink, place, voice);
         }
     }
 
@@ -618,8 +652,9 @@ sealed class NotesWindow : Window
     /// said: hover in a window that never takes focus isn't to be counted on) shows what each was
     /// heard as with 改回 (`revert`), and 改这句… (`edit`, the meeting record). `editor` takes the
     /// original's place while the line is being rewritten.
+    /// `rename` (spec 012): who is a link that names the voice.
     internal static FrameworkElement TranscriptRow(TranscriptLine l, string? who = null, Brush? ink = null, bool place = false, Action<double>? play = null,
-        Action<LineFix>? revert = null, bool open = false, Action? edit = null, FrameworkElement? editor = null)
+        Action<LineFix>? revert = null, bool open = false, Action? edit = null, FrameworkElement? editor = null, Action? rename = null)
     {
         var text = new StackPanel { Margin = new Thickness(0, who is null && !place ? 0 : 6, 0, 12), Background = Brushes.Transparent };
         var time = Ui.Text(Languages.Clock(l.T), 12, play is null ? Palette.Tertiary : Palette.TimeLink, wrap: false);
@@ -635,7 +670,12 @@ sealed class NotesWindow : Window
         }
         var head = Ui.Row(8, time);
         if (place) head.Children.Insert(0, PlaceTag(l));
-        if (who is not null) head.Children.Insert(0, l.Speaker == "me" ? MeTag(who, ink) : Ui.Text(who, 12, ink ?? Palette.Secondary, wrap: false));
+        if (who is not null)
+        {
+            FrameworkElement tag = l.Speaker == "me" ? MeTag(who, ink) : Ui.Text(who, 12, ink ?? Palette.Secondary, wrap: false);
+            if (rename is not null && tag is TextBlock named) Renamable(named, rename);
+            head.Children.Insert(0, tag);
+        }
         for (int i = 1; i < head.Children.Count; i++) ((FrameworkElement)head.Children[i]).Margin = new Thickness(i == 1 && place && who is not null ? 6 : 8, 0, 0, 0);
         text.Children.Add(head);
         var translated = !string.IsNullOrEmpty(l.Dst) && l.Dst != l.Src && l.Dst != l.Shown;
@@ -762,8 +802,9 @@ sealed class NotesWindow : Window
             text.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : L("点“开始听”，电脑里播放的声音会变成双语字幕和纪要"), 15, Palette.NightText));
         else
         {
-            var number = app.Settings.SpeakerVoices && line.Speaker == "them" && SpeakerLabels.Numbers(session!.Lines).TryGetValue(line.Id, out var n) ? n : (int?)null;
-            var who = line.Speaker == "me" ? L("你 · 同传") : number is { } k ? LF("说话人 %lld", k) : null;
+            // Spec 012: by name where the voice has one.
+            var who = line.Speaker == "me" ? L("你 · 同传")
+                : app.Settings.SpeakerVoices ? SpeakerNames.Lines(session!.Lines, SpeakerNames.Of(session)).GetValueOrDefault(line.Id) : null;
             var top = new TextBlock { FontFamily = Palette.Font, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.NightText };
             if (who is not null) top.Inlines.Add(new System.Windows.Documents.Run(who + "  ") { Foreground = NightAccent });
             if (line.Dst is not null && line.Dst != line.Src) top.Inlines.Add(new System.Windows.Documents.Run(line.Shown));

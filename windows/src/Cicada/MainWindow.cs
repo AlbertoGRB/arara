@@ -693,15 +693,24 @@ sealed class MainWindow : Window
             : jumpTo is { } t0 && s.Lines.Count > 0 ? s.Lines.MinBy(l => Math.Abs(l.T - t0)) : null;
         // Opened at a line while the recording plays: stay there (回到正在播放 goes back).
         if (nearest is not null && playing) following = false;
-        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices))
+        // Spec 012: who by name, and a name given or corrected here after the call goes to its file too.
+        var names = app.Settings.SpeakerVoices ? SpeakerNames.Of(s) : [];
+        foreach (var (l, who, ink, place, voice) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices, names))
         {
             var editor = editingLine == l.Id ? new FixViews.Editor(l, s.Id, app.Fixes, editingStart, EditDone) : null;
+            Action? rename = voice is { } v ? () => app.RenameVoice(this, s.Id, v) : null;
             var line = NotesWindow.TranscriptRow(l, who, ink, place, play, revert: f => app.Fixes.Revert(f, l.Id, s.Id),
-                edit: () => EditLine(l, l.Shown), editor: editor);
+                edit: () => EditLine(l, l.Shown), editor: editor, rename: rename);
             var menu = new ContextMenu { FontFamily = Palette.Font };
             var item = new MenuItem { Header = L("改这句…") };
             item.Click += (_, _) => EditLine(l, l.Shown);
             menu.Items.Add(item);
+            if (rename is not null)
+            {
+                var naming = new MenuItem { Header = "Nome de quem fala…" };
+                naming.Click += (_, _) => rename();
+                menu.Items.Add(naming);
+            }
             line.ContextMenu = menu;
             var r = Row(l, (Panel)line, play is not null && editor is null);
             if (ReferenceEquals(l, nearest)) target = r;

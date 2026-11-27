@@ -22,7 +22,7 @@ public sealed class TranscriptLine
     [JsonPropertyName("t")] public double T { get; set; }
     /// 电脑和会议室: "room" when the room mic heard it; absent for the computer's audio (and older records).
     [JsonPropertyName("via")] public string? Via { get; set; }
-    /// Experimental voice id on the Mac; Windows doesn't tell voices apart yet.
+    /// Whose voice it is (VoiceClusterer): the same id for the same person all call long.
     [JsonPropertyName("voice")] public int? Voice { get; set; }
 
     /// What the line says once its fixes are in: shown, searched, exported and read by the notes.
@@ -60,6 +60,9 @@ public sealed class SuggestionRecord
 {
     [JsonPropertyName("answer")] public string? Answer { get; set; }
     [JsonPropertyName("heard")] public string Heard { get; set; } = "";
+    /// Spec 012: the line the question was said in, so the file names who asked (by the name the
+    /// voice has when it is written). Absent in older records.
+    [JsonPropertyName("line")] public string? Line { get; set; }
     [JsonPropertyName("notes")] public List<string>? Notes { get; set; }
     [JsonPropertyName("outside")] public bool Outside { get; set; }
     [JsonPropertyName("problem")] public string? Problem { get; set; }

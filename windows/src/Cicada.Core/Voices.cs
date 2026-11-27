@@ -151,9 +151,11 @@ public sealed class VoiceClusterer
 /// What the transcript shows for the other side's lines (the Mac's SpeakerLabels). A voice gets a
 /// number only once it has `ShownAfter` lines, and only when at least two voices have, so a
 /// one-to-one call stays 对方. Numbers follow the order voices got there, so a number never moves.
+/// Fork (spec 012): two lines, not the Mac's five, so a call with three people shows who is who
+/// within its first minute.
 public static class SpeakerLabels
 {
-    public const int ShownAfter = 5;
+    public const int ShownAfter = 2;
 
     /// 说话人识别 is on (AppSettings.SpeakerVoices; TranscriptExport.voices on the Mac): when off,
     /// notes and exports name no speakers. Kept in step by the app.

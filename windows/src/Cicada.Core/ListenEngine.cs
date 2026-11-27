@@ -142,13 +142,14 @@ public sealed class ListenEngine
     /// Debug (`heard <text>` after `silentlisten`): a finished sentence as if Ming heard it in
     /// `lang` with no translation, so the record, its translation and fixes and the windows all
     /// follow without any audio. Each comes as its own line (a pause before it).
-    public void DebugHeard(string text, string lang)
+    /// `voice` (spec 012): whose voice the line is, as the voiceprint would say.
+    public void DebugHeard(string text, string lang, int? voice = null)
     {
         if (!Listening || SessionId is null) return;
         var start = Math.Max(lastEnd + 2, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds);
         Segment seg;
         lock (gate) seg = new Segment(++debugSegments, start, new short[Segmenter.Rate / 2]);
-        Record(seg, new Heard(lang, text, null));
+        Record(seg, new Heard(lang, text, null), voice);
         Changed?.Invoke();
     }
     int debugSegments = 100_000;
@@ -424,7 +425,7 @@ public sealed class ListenEngine
         lock (gate) return emitted.Remove(seg.Index, out var at) ? at : Echo?.Gate.Clock() ?? 0;
     }
 
-    void Record(Segment seg, Heard heard)
+    void Record(Segment seg, Heard heard, int? debugVoice = null)
     {
         var id = SessionId!;
         var target = Target;
@@ -462,6 +463,7 @@ public sealed class ListenEngine
             var v = print.Wait(3000) ? print.Result : null;
             if (v is not null) lock (gate) voice = clusterer.Label(v, seg.Seconds);
         }
+        voice ??= debugVoice;
 
         TranscriptLine line;
         bool joined = false;

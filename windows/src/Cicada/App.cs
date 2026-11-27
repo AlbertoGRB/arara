@@ -61,6 +61,8 @@ sealed class Controller
     public readonly SpeakEngine Speak;
     /// Fork (spec 002): the suggested answers.
     public readonly SuggestEngine Suggest;
+    /// Fork (spec 012): names the other side's voices from their introductions.
+    public readonly SpeakerNamer Namer;
     /// Fork (spec 008): the Obsidian vault the answers also come from.
     public readonly VaultBase Vault;
     public readonly WindowsVoice WindowsVoice = new();
@@ -195,7 +197,25 @@ sealed class Controller
         Suggest.Recorded += Store.AddSuggestion;
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
+        // Spec 012: a voice named (or renamed) after the question still says who asked.
+        Store.Changed += _ => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
+        // Spec 012: the suggestion sees who said each line by name, and a line where someone says
+        // their name ("I'm Maria") names their voice for the call. Only those lines go out again,
+        // to the suggestions' service.
+        Suggest.Who = () => Listen.SessionId is { } sid
+            ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
+            : new Dictionary<string, string>();
+        Namer = new SpeakerNamer(
+            (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel),
+                _ => SpeakerNamer.Timeout / 2, json => json.Contains('{'), cancel),
+            (call, voice, name, line) => Store.GuessVoice(call, voice, name, line));
+        Store.Words += id =>
+        {
+            if (!Settings.SpeakerVoices) return;
+            var heard = Store.Read(id, s => s.Lines.Count == 0 ? ((TranscriptLine, bool)?)null : (s.Lines[^1].Copy(), s.Lines[^1].Voice is { } v && SpeakerNames.Named(s, v)));
+            if (heard is { } h) Namer.Heard(id, h.Item1, h.Item2);
+        };
         // 存到文件夹: written once a record is settled, rewritten when it changes. Its state is the
         // dispatcher's, as the Mac's is the main actor's.
         FolderExport = new FolderExporter(Store, Settings)
@@ -809,6 +829,25 @@ sealed class Controller
     /// Fork (011): the meeting apps and browsers reading a mic at the last reading (every 2 s).
     public IReadOnlyDictionary<string, string> CallsNow { get; private set; } = new Dictionary<string, string>();
     bool speakersOnCable;
+
+    /// Fork (spec 012): who said a line of the meeting being listened to, by name or number; null
+    /// when nobody knows (or it is mine).
+    public string? WhoSaid(string? line) => line is not null && Listen.SessionId is { } sid
+        ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices).GetValueOrDefault(line))
+        : null;
+
+    /// Fork (spec 012): the user names a voice of `session`, or corrects the name the AI heard; it
+    /// is for the whole call and its file in the vault.
+    public void RenameVoice(Window owner, string session, int voice)
+    {
+        var (now, number) = Store.Read(session, s => (SpeakerNames.Of(s).GetValueOrDefault(voice) ?? "", SpeakerLabels.VoiceNumbers(s.Lines).GetValueOrDefault(voice)));
+        var hint = number > 0
+            ? $"Vale para a chamada inteira e para a nota no cofre. Vazio volta a “{Strings.LF("说话人 %lld", number)}”."
+            : "Vale para a chamada inteira e para a nota no cofre. Vazio tira o nome.";
+        if (Dialogs.Prompt(owner, "Nome de quem fala", now ?? "", hint, "Salvar") is not { } answer) return;
+        Store.NameVoice(session, voice, SpeakerNames.Typed(answer));
+        Log.Debug($"names: voice {voice} named by the user");
+    }
 
     /// Fork (011): the suggestion window's line while listening.
     public LiveStatus.Line LiveLine()
@@ -1741,6 +1780,10 @@ sealed class Controller
         ["speakerVoices"] = Settings.SpeakerVoices,
         ["confirmingEnd"] = ConfirmingEnd,
         ["voices"] = Listen.SessionId is { } vid && Store.Get(vid) is { } vs ? string.Join(",", vs.Lines.Where(l => l.Speaker == "them").Select(l => SpeakerLabels.Numbers(vs.Lines).TryGetValue(l.Id, out var n) ? n.ToString() : l.Voice is { } v ? $"v{v}" : "-")) : "",
+        // Fork (spec 012): each voice's name, and who the live card shows with how many lines.
+        ["names"] = Listen.SessionId is { } nid ? Store.Read(nid, s => string.Join(",", SpeakerNames.Of(s).OrderBy(kv => kv.Key).Select(kv => $"v{kv.Key}={kv.Value}"))) : "",
+        ["turn"] = Listen.SessionId is { } tid ? Store.Read(tid, s => Turns.Current(s.Lines, SpeakerNames.Of(s)) is { } t
+            ? $"{(t.Mine ? "me" : SpeakerNames.Label(t.Voice, SpeakerLabels.VoiceNumbers(s.Lines), SpeakerNames.Of(s)) ?? "?")}:{string.Join("+", t.Lines.Select(l => l.Id))}" : null) : null,
         ["speak"] = Settings.Speak,
         ["speakState"] = Speak.State.ToString(),
         ["speakTarget"] = Speak.Target,
@@ -2149,7 +2192,15 @@ static class DebugServer
             // 改正听错的词 (AppModel.debugCommand's fix commands). A command acts on the meeting being
             // listened to, else the newest; "… @<id>" names another.
             case "silentlisten": app.SilentLang = arg.Length > 0 ? arg : "zh-CN"; app.StartListening(new SilentSource()); break;
-            case "heard": app.Listen.DebugHeard(arg, app.SilentLang ?? "zh-CN"); break;
+            // Fork (spec 012): "v2:Hi, I'm Maria" is a line in voice 2.
+            case "heard":
+                var heardAs = System.Text.RegularExpressions.Regex.Match(arg, @"^v(\d+):\s*(.*)$", System.Text.RegularExpressions.RegexOptions.Singleline);
+                app.Listen.DebugHeard(heardAs.Success ? heardAs.Groups[2].Value : arg, app.SilentLang ?? "zh-CN", heardAs.Success ? int.Parse(heardAs.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null);
+                break;
+            // Fork (spec 012): "<voice> <name>" as if the user typed it; no name takes it away.
+            case "namevoice" when app.Listen.SessionId is { } naming && int.TryParse(arg.Split(' ', 2)[0], out var namedVoice):
+                app.Store.NameVoice(naming, namedVoice, SpeakerNames.Typed(arg.Split(' ', 2) is [_, var givenName] ? givenName : ""));
+                break;
             case "target": app.SetTarget(arg.Length > 0 ? arg : "system"); break;  // 翻译成: a code, or system
             case "fixes": app.Settings.FixMisheard = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;
             case "asknames": app.Settings.AskNames = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;

@@ -83,7 +83,8 @@ sealed class SuggestionWindow : Window
             state.Text += $" · {service.Name}{(route.OnReserve ? " (reserva)" : "")}";
         // Language switch: the language my voice goes out in now.
         if (app.Settings.Speak) state.Text += $" · sua voz: {Ui.SpokenName(app.Speak.Target)}";
-        question.Text = c?.QuestionPt ?? "";
+        // Spec 012: who asked, by the name their voice has now.
+        question.Text = c is not { QuestionPt.Length: > 0 } ? "" : app.WhoSaid(c.Line) is { } asker ? $"{asker} perguntou: {c.QuestionPt}" : c.QuestionPt;
         question.Visibility = question.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         answer.Text = c?.Answer ?? "";
         answer.Visibility = answer.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
