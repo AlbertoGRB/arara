@@ -55,6 +55,9 @@ public sealed class AppSettings
     [JsonPropertyName("vaultFolder")] public string VaultFolder { get; set; } = "";
     [JsonPropertyName("vaultFolders")] public List<string> VaultFolders { get; set; } = ["00-index", "memory/context", "memory/projects", "10-automacoes"];
     [JsonPropertyName("vaultSkip")] public List<string> VaultSkip { get; set; } = [];
+    /// Fork (spec 014): the interview being prepared for (a Preparações file's id); "" none. The
+    /// suggestion knows its company, role and requirements while it is on.
+    [JsonPropertyName("prepActive")] public string PrepActive { get; set; } = "";
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;

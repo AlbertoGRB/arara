@@ -21,6 +21,8 @@ sealed class SuggestionWindow : Window
     readonly System.Windows.Shapes.Ellipse dot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock line = Ui.Text("", 12, Palette.Body, wrap: false);
     readonly Button keep;
+    /// Spec 014: the interview the suggestion knows about.
+    readonly TextBlock job = Ui.Text("", 12, Palette.Secondary, wrap: false);
 
     public SuggestionWindow(Controller app)
     {
@@ -33,8 +35,9 @@ sealed class SuggestionWindow : Window
         keep = Ui.Button("Continuar gravando", app.KeepRecording, height: 32);
         keep.Visibility = Visibility.Collapsed;
         line.TextTrimming = TextTrimming.CharacterEllipsis;
+        job.TextTrimming = TextTrimming.CharacterEllipsis;
         answer.LineHeight = 22;
-        var body = Ui.Stack(8, Ui.Row(8, dot, line), Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, answer, note, Ui.Row(8, now, retry, keep));
+        var body = Ui.Stack(8, Ui.Row(8, dot, line), job, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, answer, note, Ui.Row(8, now, retry, keep));
         Content = Ui.Floating(new Border { Padding = new Thickness(14), Child = body }, Palette.Surface, 14);
         // Not focusable, but it can be moved off whatever it covers.
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
@@ -67,6 +70,8 @@ sealed class SuggestionWindow : Window
     {
         var s = app.Suggest;
         var c = s.Current;
+        job.Text = app.ActivePrep is { } prep ? $"Entrevista preparada: {prep.Name}" : "";
+        job.Visibility = job.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         state.Text = s.Status switch
         {
             SuggestEngine.State.Thinking => "pensando…",

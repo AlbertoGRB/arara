@@ -696,6 +696,35 @@ public sealed class LingClient
         }
     }
 
+    /// Fork (spec 014): the model that looks a company up, OpenAI's "more accurate" text model: it
+    /// runs once per preparation, before the call, so accuracy matters more than speed.
+    public const string ResearchModel = "gpt-5.4-mini";
+
+    /// Fork (spec 014): one answer written from a web search, through OpenAI's Responses API and its
+    /// web_search tool, with every page it read (CompanyResearch.Read). Only OpenAI; never stored
+    /// there (`store: false`). Asked before a call, never during one.
+    public async Task<JsonNode> Research(string instructions, string input, double timeout = 150, CancellationToken cancel = default)
+    {
+        var c = Config;
+        if (c.Provider.Id != "openai" || c.Base is null || CurrentKey() is not { } k) throw new LingException(LingException.Kind.NoKey);
+        if (KeyState == KeyState.Invalid) throw new LingException(LingException.Kind.InvalidKey);
+        var body = new JsonObject
+        {
+            ["model"] = ResearchModel,
+            ["instructions"] = instructions,
+            ["input"] = input,
+            ["tools"] = new JsonArray(new JsonObject { ["type"] = "web_search" }),
+            ["include"] = new JsonArray("web_search_call.action.sources"),
+            ["reasoning"] = new JsonObject { ["effort"] = "low" },
+            ["max_output_tokens"] = 4000,
+            ["store"] = false,
+        };
+        var started = DateTime.UtcNow;
+        var root = await Post(new Uri(new Uri(c.Base), "responses"), body.ToJsonString(), k, timeout, cancel);
+        Log.Debug($"ai openai: research ok {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+        return root;
+    }
+
     /// Seconds before each retry of a 429 (Ling.swift › retryWaits). Notes can wait; the rest fail
     /// fast, except heard audio. A meeting's: on Windows a lost reply loses the words (on the Mac
     /// recognition is local and only the translation is lost), and Ling's 429s came in runs of up to

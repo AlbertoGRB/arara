@@ -125,6 +125,13 @@ sealed class MainWindow : Window
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(settingsButton, true);
         Grid.SetColumnSpan(settingsButton, 2);
         grid.Children.Add(settingsButton);
+        // Spec 014: the interview prepared before the call, beside the icon, clear of the centred pill.
+        var prepButton = Ui.Button("Preparar entrevista", app.ShowPrep, Ui.Kind.Pale, height: 30);
+        prepButton.HorizontalAlignment = HorizontalAlignment.Left;
+        prepButton.VerticalAlignment = VerticalAlignment.Top;
+        prepButton.Margin = new Thickness(56, 7, 0, 0);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(prepButton, true);
+        grid.Children.Add(prepButton);
         Content = Ui.Frameless(this, grid);
         // The pill's clock and level move while listening; nothing else needs a timer.
         tick.Tick += (_, _) => { if (app.Listen.Listening) Pill(); else { tick.Stop(); Pill(); } };

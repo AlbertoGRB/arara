@@ -141,6 +141,13 @@ sealed class Controller
     /// Dev: a meeting window showing these participants and caption lines instead of the real ones.
     public List<string>? FakePeople, FakeCaptions;
     static double Clock() => Environment.TickCount64 / 1000.0;
+    /// Fork (spec 014): the interview prepared for while it is on, and what the suggestion knows of
+    /// it (read on the suggestion's thread).
+    public InterviewPrep? ActivePrep { get; private set; }
+    volatile string activeJob = "";
+    PrepWindow? prepWindow;
+    /// Dev: the last preparation the pipe asked for: what it is doing, why it failed, which it made.
+    string? devPrepStep, devPrepProblem, devPrepLast;
 
     public Controller(Application application)
     {
@@ -214,6 +221,9 @@ sealed class Controller
         Suggest.Who = () => Listen.SessionId is { } sid
             ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
             : new Dictionary<string, string>();
+        // Spec 014: the interview prepared for, as it was left.
+        UsePrep(PrepStore.Load(Settings.PrepActive), save: false);
+        Suggest.Job = () => activeJob;
         // Spec 013: a name heard in an introduction is written as the meeting lists it ("Maria" →
         // "Maria Silva").
         Namer = new SpeakerNamer(
@@ -916,6 +926,65 @@ sealed class Controller
         if (Dialogs.Prompt(owner, "Nome de quem fala", now ?? "", hint, "Salvar") is not { } answer) return;
         Store.NameVoice(session, voice, SpeakerNames.Typed(answer));
         Log.Debug($"names: voice {voice} named by the user");
+    }
+
+    /// Fork (spec 014): prepares an interview (PrepMaker) and keeps it: its file in the app's folder,
+    /// its note in the vault's Cicada/Preparação when meetings are saved there, else beside its file.
+    /// The company is looked up through OpenAI when it has a key; the rest goes the suggestions' way.
+    public async Task<InterviewPrep> Prepare(string company, string job, Action<string>? step = null)
+    {
+        var openai = Services.For("openai");
+        Func<string, string, CancellationToken, Task<CompanyFindings>>? research = openai.Usable
+            ? async (instructions, input, cancel) => CompanyResearch.Read(await openai.Research(instructions, input, PrepMaker.ResearchTimeout, cancel))
+            : null;
+        var maker = new PrepMaker(research,
+            (system, user, cancel) => Services.Suggest.Run(c => c.Chat(system, user, Priority.Notes, json: true, maxTokens: PrepMaker.Tokens, timeout: PrepMaker.WriteTimeout, cancel: cancel), cancel),
+            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
+            Vault.Find);
+        var p = await Task.Run(() => maker.Make(company, job, DateTimeOffset.Now, step));
+        PrepStore.Save(p);
+        try
+        {
+            p.Note = PrepStore.WriteNote(p, FolderExport.On && FolderExport.Folder is { } f ? Path.Combine(f, "Preparação") : PrepStore.Folder);
+            PrepStore.Save(p);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Debug($"prep: note not written {e.GetType().Name}"); }
+        return p;
+    }
+
+    /// Fork (spec 014): the interview the suggestion knows about from now on; null: none.
+    public void UsePrep(InterviewPrep? p, bool save = true)
+    {
+        ActivePrep = p;
+        activeJob = p is null ? "" : PrepWork.ForSuggestion(p);
+        if (save)
+        {
+            Settings.PrepActive = p?.Id ?? "";
+            Settings.Save();
+            Log.Debug(p is null ? "prep: none in use" : "prep: one in use");
+        }
+        suggestionWindow?.Refresh();
+        prepWindow?.Render();
+    }
+
+    public void ShowPrep()
+    {
+        if (prepWindow is null) { prepWindow = new PrepWindow(this); prepWindow.Closed += (_, _) => { prepWindow = null; WindowClosed(); }; }
+        prepWindow.Show();
+        prepWindow.Activate();
+    }
+
+    /// Dev: a preparation as the window makes it, followed through `state`.
+    public void DevPrepare(string company, string job)
+    {
+        devPrepProblem = null; devPrepLast = null; devPrepStep = "começando";
+        _ = Run();
+        async Task Run()
+        {
+            try { var p = await Prepare(company, job, s => devPrepStep = s); devPrepStep = "pronta"; devPrepLast = p.Id; UsePrep(p); }
+            catch (PrepException e) { devPrepProblem = e.Message; devPrepStep = null; }
+            catch (Exception e) { devPrepProblem = e.GetType().Name; devPrepStep = null; }
+        }
     }
 
     /// Fork (011): the suggestion window's line while listening.
@@ -1855,6 +1924,11 @@ sealed class Controller
             ? $"{(t.Mine ? "me" : SpeakerNames.Label(t.Voice, SpeakerLabels.VoiceNumbers(s.Lines), SpeakerNames.Of(s)) ?? "?")}:{string.Join("+", t.Lines.Select(l => l.Id))}" : null) : null,
         // Fork (spec 013): the meeting's participants as kept with the call.
         ["participants"] = Listen.SessionId is { } pid ? Store.Read(pid, s => string.Join(",", s.Participants ?? [])) : "",
+        // Fork (spec 014): the interview in use, and the last one the pipe prepared.
+        ["prep"] = ActivePrep?.Id,
+        ["prepStep"] = devPrepStep,
+        ["prepProblem"] = devPrepProblem,
+        ["prepLast"] = devPrepLast,
         ["speak"] = Settings.Speak,
         ["speakState"] = Speak.State.ToString(),
         ["speakTarget"] = Speak.Target,
@@ -1966,6 +2040,7 @@ static class DebugServer
                 else if (arg.StartsWith("settings")) { app.ShowSettings(); if (arg.Length > 9) app.SettingsPage(arg[9..]); }
                 else if (arg == "flyout") app.ShowFlyout();
                 else if (arg == "menu") app.ShowMenu();
+                else if (arg == "prep") app.ShowPrep();
                 else if (arg.StartsWith("onboarding")) app.ShowOnboarding(int.TryParse(arg[10..].Trim(), out var n) ? n : null);
                 else app.ShowNotes();
                 break;
@@ -2284,6 +2359,15 @@ static class DebugServer
                 app.FakeCaptions ??= [];
                 app.FakeCaptions.AddRange(arg.Split('|', 2, StringSplitOptions.TrimEntries));
                 break;
+            // Fork (spec 014): "prep Acme|<the job's text, \n for a new line>" prepares as the window
+            // does (state › prepStep, prepProblem, prepLast); "prepuse <id>|off" sets the one in use.
+            case "prep":
+                {
+                    var given = arg.Split('|', 2);
+                    app.DevPrepare(given[0], given.Length > 1 ? given[1].Replace("\\n", "\n") : "");
+                    break;
+                }
+            case "prepuse": app.UsePrep(arg == "off" ? null : PrepStore.Load(arg)); break;
             case "uiadump":
                 {
                     var file = Path.Combine(Paths.Root, "uia-estrutura.txt");
