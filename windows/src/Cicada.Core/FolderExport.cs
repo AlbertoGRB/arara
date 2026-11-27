@@ -140,10 +140,8 @@ public static class FolderExportFormat
     public static List<(string Key, string Text)> Gaps(Session s, TimeZoneInfo? zone = null)
     {
         var date = Local(s.StartedAt, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        return (s.Suggestions ?? [])
-            .Where(a => a.Outside && a.Answer is { Length: > 0 })
-            .Select(a => (Key: $"{s.Id}@{a.T.ToString("0.###", CultureInfo.InvariantCulture)}", Text: $"{date} · {OneLine(a.Question.Length > 0 ? a.Question : a.Heard)}"))
-            .DistinctBy(g => g.Text, StringComparer.OrdinalIgnoreCase)
+        return MeetingList.Unanswered(s)
+            .Select(a => (Key: $"{s.Id}@{a.T.ToString("0.###", CultureInfo.InvariantCulture)}", Text: $"{date} · {MeetingList.Asked(a)}"))
             .ToList();
     }
 

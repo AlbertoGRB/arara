@@ -77,6 +77,15 @@ public sealed class VoiceGuess
     [JsonPropertyName("name")] public string Name { get; set; } = "";
 }
 
+/// Fork (spec 015): which preparation a meeting had, kept by name too, so the list still says it
+/// after the preparation is deleted.
+public sealed class SessionPrep
+{
+    [JsonPropertyName("company")] public string Company { get; set; } = "";
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("role")] public string Role { get; set; } = "";
+}
+
 public sealed class Session
 {
     [JsonPropertyName("endedAt")] public DateTimeOffset? EndedAt { get; set; }
@@ -88,6 +97,8 @@ public sealed class Session
     [JsonPropertyName("notes")] public MeetingNotes? Notes { get; set; }
     /// Fork (spec 013): the people the meeting app listed, in the order they were first seen.
     [JsonPropertyName("participants")] public List<string>? Participants { get; set; }
+    /// Fork (spec 015): the interview preparation in use while it was heard (014), if any.
+    [JsonPropertyName("prep")] public SessionPrep? Prep { get; set; }
     [JsonPropertyName("renamed")] public bool? Renamed { get; set; }
     /// Mac: heard through the microphone (会议室模式). Windows doesn't record rooms yet.
     [JsonPropertyName("room")] public bool? Room { get; set; }

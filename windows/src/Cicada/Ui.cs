@@ -98,6 +98,9 @@ static class Icons
     public const string Lock = "M5.5,9 H14.5 V16.5 H5.5 Z M7.5,9 V6.5 A2.5,2.5 0 0 1 12.5,6.5 V9";
     public const string Arrow = "M4,10 H15.5 M11,5.5 L15.5,10 L11,14.5";
     public const string OpenExternal = "M8,4 H4.5 V15.5 H16 V12 M11,3.5 H16.5 V9 M16.5,3.5 L9,11";
+    /// Fork (spec 015): the main window's menu.
+    public const string Home = "M3.5,9 L10,3.5 L16.5,9 V16.5 H12 V12 H8 V16.5 H3.5 Z";
+    public const string Clipboard = "M7,3.5 H13 V6 H7 Z M13,4.5 H15 V16.5 H5 V4.5 H7 M7.5,10 L9.3,11.8 L12.7,8.2";
 }
 
 static class Ui

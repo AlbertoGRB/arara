@@ -315,7 +315,7 @@ sealed class Controller
         if (AutoStart.Enabled) AutoStart.Refresh();
         // The Mac shows its main window when opened by hand; a Windows user who double-clicks the
         // exe expects a window too, not just a tray icon. Not set up yet: the onboarding on top.
-        if (!Background || !Settings.Onboarded) ShowRecords();
+        if (!Background || !Settings.Onboarded) ShowMain();
         if (!Settings.Onboarded)
         {
             var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -354,8 +354,8 @@ sealed class Controller
     /// The installer ran again with this version (or an older one) already here: bring the main window.
     public void FromInstaller()
     {
-        ShowRecords();
-        Toast(L("知了已经装好了"), L("下载的安装包可以删掉。"), ShowRecords);
+        ShowMain();
+        Toast(L("知了已经装好了"), L("下载的安装包可以删掉。"), () => ShowMain());
     }
 
     void Changed() => Dispatch.BeginInvoke(() =>
@@ -783,6 +783,7 @@ sealed class Controller
         captionVotes = new();
         meetingSeen = default;
         Listen.Start(source, room: source is GatedSource);
+        if (ActivePrep is { } prep && Listen.SessionId is { } sid) Store.SetPrep(sid, prep);
         if (Settings.HearsBoth && source is SystemAudioTap) StartRoomSide();
         ShowNotes();
     }
@@ -964,7 +965,10 @@ sealed class Controller
             Settings.Save();
             Log.Debug(p is null ? "prep: none in use" : "prep: one in use");
         }
+        // Spec 015: switched on during the call, the meeting had it too.
+        if (p is not null && Listen.Listening && Listen.SessionId is { } sid) Store.SetPrep(sid, p);
         notesWindow?.Refresh();
+        mainWindow?.Refresh();
         prepWindow?.Render();
     }
 
@@ -1505,14 +1509,20 @@ sealed class Controller
         return d;
     }
 
-    public void ShowRecords(string? id)
+    public void ShowRecords(string? id) => ShowMain("reunioes", id);
+
+    /// Fork (spec 015): the main window at a page of its menu ("inicio", "reunioes"), with a meeting chosen.
+    public void ShowMain(string page = "inicio", string? id = null)
     {
-        if (mainWindow is null) { mainWindow = new MainWindow(this, id); mainWindow.Closed += (_, _) => { mainWindow = null; WindowClosed(); }; }
-        else if (id is not null) mainWindow.Select(id);
+        if (mainWindow is null) { mainWindow = new MainWindow(this, page, id); mainWindow.Closed += (_, _) => { mainWindow = null; WindowClosed(); }; }
         if (mainWindow.WindowState == WindowState.Minimized) mainWindow.WindowState = WindowState.Normal;
         mainWindow.Show();
         mainWindow.Activate();
+        mainWindow.ShowPage(page, id);
     }
+
+    /// Debug pipe: the meetings' filter, as clicked.
+    public void MainFilter(string value) => mainWindow?.SetFilter(value);
 
     public void ShowSettings()
     {
@@ -1925,6 +1935,8 @@ sealed class Controller
         ["view"] = Settings.View,
         // Fork (spec 015): the call window, its folded panel ("closed", "notes", "transcript"), and the bar.
         ["callVisible"] = NotesVisible,
+        ["page"] = mainWindow is { IsVisible: true } main ? main.Page : null,
+        ["filter"] = mainWindow?.Filter,
         ["callPanel"] = notesWindow?.PanelState,
         ["barVisible"] = SubtitleBarVisible,
         ["sessions"] = Store.All().Count,
@@ -1975,7 +1987,7 @@ sealed class Controller
 
 /// Debug commands over a named pipe (\\.\pipe\cicada-dev), dev builds only: the Windows
 /// counterpart of the Mac's `tools/lsctl`. One command per connection, one JSON line back.
-///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off
+///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off | page inicio|preparar|reunioes|configuracoes | filter todas|preparadas
 ///   listensource system|room|both | fakeroom <wav>|off (a WAV the room mic hears; the VM has no mic)
 ///   show notes|records|settings [page]|flyout|menu | quit
 ///   updatefeed <url or file> | checkupdate
@@ -2051,6 +2063,10 @@ static class DebugServer
             // Fork (spec 015): the call window's folded panel and its suggestion's Detalhes.
             case "callpanel": app.CallPanel(arg); break;
             case "calldetails": app.CallDetails(arg == "on"); break;
+            // The main window's menu (spec 015, parte B): page inicio|preparar|reunioes|configuracoes,
+            // and the meetings' filter: filter todas|preparadas.
+            case "page": app.ShowMain(arg.Length == 0 ? "inicio" : arg); break;
+            case "filter": app.ShowMain("reunioes"); app.MainFilter(arg); break;
             case "show":
                 if (arg == "records") app.ShowRecords();
                 else if (arg.StartsWith("settings")) { app.ShowSettings(); if (arg.Length > 9) app.SettingsPage(arg[9..]); }

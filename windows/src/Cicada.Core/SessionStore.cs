@@ -150,6 +150,13 @@ public sealed class SessionStore
         });
     }
 
+    /// Fork (spec 015): the preparation in use while the meeting is heard; the last one wins.
+    public void SetPrep(string id, InterviewPrep p)
+    {
+        if (Read(id, s => s.Prep is { } now && now.Id == p.Id) == true) return;
+        Mutate(id, s => s.Prep = new SessionPrep { Id = p.Id, Company = p.Company, Role = p.Role });
+    }
+
     /// Fork (spec 012): `read` over a record under the store's lock, so the listening thread
     /// can't add a line meanwhile. Default when there is no such record.
     public T? Read<T>(string id, Func<Session, T> read)
