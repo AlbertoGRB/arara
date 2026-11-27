@@ -169,3 +169,26 @@ public static class HomeState
     public static List<Connections.Row> Attention(IReadOnlyList<Connections.Row> rows) =>
         rows.Where(r => r.State != Connections.State.Ok).OrderBy(r => r.State == Connections.State.Fail ? 0 : 1).ToList();
 }
+
+/// The tray panel (015, parte C), a shortcut: how the app stands and the key to hold.
+public static class TrayText
+{
+    /// Under the name: "Pronto · não está ouvindo", or "Ouvindo · 01:48" with the seconds heard.
+    public static string Status(double? listeningFor, bool autoEnded, int setupLeft, IReadOnlyList<Connections.Row> rows)
+    {
+        if (listeningFor is { } t) return "Ouvindo · " + Languages.Clock(t);
+        var head = setupLeft > 0 || rows.Any(r => r.State == Connections.State.Fail) ? "Falta configurar" : "Pronto";
+        return head + (autoEnded ? " · a reunião encerrou sozinha" : " · não está ouvindo");
+    }
+
+    /// "Segure Ctrl direito para falar em inglês".
+    public static string Talk(string key, string language) => $"Segure {key} para falar em {LanguageName(language)}";
+
+    /// The language the room hears, as a sentence says it ("inglês").
+    public static string LanguageName(string code) => code.Split('-')[0] switch
+    {
+        "en" => "inglês", "ja" => "japonês", "zh" => "chinês", "ko" => "coreano",
+        "es" => "espanhol", "fr" => "francês", "de" => "alemão", "pt" => "português",
+        _ => code,
+    };
+}

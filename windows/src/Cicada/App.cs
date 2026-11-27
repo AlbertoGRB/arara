@@ -392,11 +392,12 @@ sealed class Controller
         tray.Icon = idleIcon;
         tray.Text = L("知了");
         tray.Visible = true;
-        // Left click: the panel, or while listening the call window (both live in this corner, so
-        // the panel would cover the call). Right click: the menu, any time.
+        // Left click: the panel, a shortcut (015, parte C); while listening it covers the call window
+        // until it loses focus, and brings it back with "Mostrar a janela da chamada". Right click:
+        // the menu, any time.
         tray.MouseUp += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(() => { if (Listen.Listening) ToggleNotes(); else ShowFlyout(); });
+            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(ShowFlyout);
             else if (e.Button == Forms.MouseButtons.Right) Dispatch.BeginInvoke(ShowMenu);
         };
         // Cleared before the run: a click may show the next notification, with its own action.

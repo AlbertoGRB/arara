@@ -303,7 +303,7 @@ sealed class NotesWindow : Window
             left.Children.Add(Ui.LiveDot(10));
             left.Children.Add(Gap(clockText, 10));
             // Microfone and Encerrar as in the prototype: 13 px labels, so the call line keeps room.
-            right.Children.Add(Snug(TrayFlyout.MicButton(app, panel: false)));
+            right.Children.Add(Snug(MicButton(app)));
             var stop = Ui.Button("Encerrar", app.RequestStop, Ui.Kind.Pale, Icons.Stop, 36, iconFill: true);
             stop.MinWidth = 0;
             right.Children.Add(Gap(Snug(stop), 8));
@@ -323,6 +323,16 @@ sealed class NotesWindow : Window
         row.Children.Add(right); row.Children.Add(left);
         left.ClipToBounds = true;
         return row;
+    }
+
+    /// Abrir / Fechar o microfone (MicButton on the Mac), only here since the tray panel became a
+    /// shortcut (015, parte C): a pale button beside Encerrar, tinted while on.
+    static Button MicButton(Controller app)
+    {
+        var on = app.MicOn;
+        var b = Ui.Button(on ? L("关闭麦克风") : L("打开麦克风"), () => app.SetMic(!on), on ? Ui.Kind.Pale : Ui.Kind.Standard, Icons.Mic, 32);
+        b.MinWidth = 0; b.Padding = new Thickness(12, 0, 12, 0); b.VerticalAlignment = VerticalAlignment.Center;
+        return b;
     }
 
     /// Spec 014: the interview the suggestion knows about, as a quiet chip.
