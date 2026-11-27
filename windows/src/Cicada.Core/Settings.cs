@@ -48,6 +48,13 @@ public sealed class AppSettings
     /// 0.5–0.65 s (measured 2026-11-26; Alberto's choice: "OpenAI ouve e fala").
     [JsonPropertyName("voiceMain")] public string VoiceMain { get; set; } = "";
     [JsonPropertyName("voiceBackup")] public string VoiceBackup { get; set; } = "clone";
+    /// Fork (spec 008): the answers also come from the user's Obsidian vault. VaultFolder "" is the
+    /// first vault Obsidian knows. Only VaultFolders' own notes go in, not their subfolders
+    /// (Alberto's choice: "Projetos e stack"); VaultSkip leaves notes out by name, without ".md".
+    [JsonPropertyName("vaultOn")] public bool VaultOn { get; set; } = true;
+    [JsonPropertyName("vaultFolder")] public string VaultFolder { get; set; } = "";
+    [JsonPropertyName("vaultFolders")] public List<string> VaultFolders { get; set; } = ["00-index", "memory/context", "memory/projects", "10-automacoes"];
+    [JsonPropertyName("vaultSkip")] public List<string> VaultSkip { get; set; } = [];
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;

@@ -61,6 +61,8 @@ sealed class Controller
     public readonly SpeakEngine Speak;
     /// Fork (spec 002): the suggested answers.
     public readonly SuggestEngine Suggest;
+    /// Fork (spec 008): the Obsidian vault the answers also come from.
+    public readonly VaultBase Vault;
     public readonly WindowsVoice WindowsVoice = new();
     public readonly UpdateChecker Updates;
     public readonly Vocabulary Vocabulary;
@@ -146,10 +148,10 @@ sealed class Controller
         Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff, HearRoute = Services.Hear };
         Translator.Changed += Changed;
         Listen = new ListenEngine(Ling, Translator, Store, Notes, Settings);
-        // Fork: my voice answers in the other side's last real line's language (ReplyLanguage).
-        Listen.Mine = () => Speak.MyLanguage;
         Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Reply ?? Listen.Spoken,
             () => Listen.Listening && Listen.SessionId is { } id && Store.Get(id) is { } s ? (id, s.StartedAt) : null, WindowsVoice);
+        // Fork: my voice answers in the other side's last real line's language (ReplyLanguage).
+        Listen.Mine = () => Speak.MyLanguage;
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
         Speak.Reference = OwnVoice;
         Speak.Cloner = () => Services.Cloner;
@@ -178,10 +180,16 @@ sealed class Controller
         // the engine does, so a principal that is too slow counts as failed and the next
         // suggestion goes straight to the reserve. Fork (speed): one not back in SuggestEngine.Hedge
         // seconds is asked of the reserve too, and the first good one wins.
+        // Spec 008: the pieces of the vault that talk about the question go with it; the meetings
+        // the app exports into the vault are never read back.
+        Vault = new VaultBase(() => Settings.VaultOn && VaultBase.Root(Settings.VaultFolder, Settings.ExportFolder) is { } root
+            ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder) : null);
         Suggest = new SuggestEngine(
-            (prefix, conversation, cancel) => Services.Suggest.Race(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel),
+            (prefix, conversation, cancel) => Services.Suggest.Race(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel),
                 _ => SuggestEngine.Hedge, json => SuggestPrompt.Parse(json, 0) is not null, cancel),
-            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null);
+            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
+            notes: Vault.Notes);
+        _ = Task.Run(() => { try { Vault.Size(); } catch (Exception e) { Log.Debug($"vault: not read {e.GetType().Name}"); } });
         Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => suggestionWindow?.Refresh());
         Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
@@ -1840,6 +1848,32 @@ static class DebugServer
             // goes out in; "tts <service>|<voice>|<lang>|<out.wav>|<text>" writes a test line in one
             // of a service's voices to a file (a clip in a language Windows has no voice for).
             case "langs": return new JsonObject { ["spoken"] = app.Listen.Spoken, ["reply"] = app.Listen.Reply, ["speakTarget"] = app.Speak.Target, ["mine"] = app.Speak.MyLanguage };
+            // Fork (spec 008): "vault" says how much of the vault is in; "vault find <question>"
+            // which pieces a question picks; "ask <lang>|<as heard>|<in Portuguese>" hands the
+            // suggestions a line of the other side, as if heard; "suggestion" the answer now.
+            case "vault":
+            {
+                if (arg.StartsWith("find "))
+                    return new JsonObject { ["pieces"] = new JsonArray([.. app.Vault.Find(arg[5..]).Select(p => (JsonNode)new JsonObject { ["note"] = p.Note, ["heading"] = p.Heading, ["chars"] = p.Text.Length })]) };
+                var (notes, pieces) = app.Vault.Size();
+                return new JsonObject { ["on"] = app.Settings.VaultOn, ["root"] = VaultBase.Root(app.Settings.VaultFolder, app.Settings.ExportFolder) is { } r ? FolderExportFormat.LastName(r) : null, ["notes"] = notes, ["pieces"] = pieces };
+            }
+            case "ask":
+            {
+                var q = arg.Split('|', 3);
+                if (q.Length < 3) return new JsonObject { ["error"] = "ask <lang>|<as heard>|<in Portuguese>" };
+                app.Suggest.Heard(new TranscriptLine { Id = "dev-" + Environment.TickCount64, Speaker = "them", SrcLang = q[0].Trim(), Src = q[1].Trim(), Dst = q[2].Trim(), DstLang = "pt" });
+                return new JsonObject { ["status"] = app.Suggest.Status.ToString() };
+            }
+            case "suggestion":
+            {
+                var now = app.Suggest.Current;
+                return new JsonObject
+                {
+                    ["status"] = app.Suggest.Status.ToString(), ["problem"] = app.Suggest.Problem, ["seconds"] = now?.Seconds, ["notes"] = app.Suggest.NotesUsed,
+                    ["outside"] = now?.OutsideProfile, ["by"] = app.Services.Suggest.InUse, ["question"] = now?.QuestionPt, ["answer"] = now?.Answer,
+                };
+            }
             case "tts":
             {
                 var q = arg.Split('|', 5);

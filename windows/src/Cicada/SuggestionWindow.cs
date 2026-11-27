@@ -13,7 +13,8 @@ sealed class SuggestionWindow : Window
     readonly Controller app;
     readonly TextBlock state = Ui.Text("", 12, Palette.Secondary, wrap: false);
     readonly TextBlock question = Ui.Text("", 13, Palette.Body);
-    readonly StackPanel points = new();
+    /// Spec 008: the whole answer, one paragraph to read.
+    readonly TextBlock answer = Ui.Text("", 15, Palette.Ink);
     readonly TextBlock note = Ui.Helper("");
     readonly Button now, retry;
 
@@ -21,11 +22,12 @@ sealed class SuggestionWindow : Window
     {
         this.app = app;
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
-        ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Height; Width = 380 + 2 * Ui.ShadowRoom; FontFamily = Palette.Font; Title = "Sugestão de resposta";
+        ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Height; Width = 460 + 2 * Ui.ShadowRoom; FontFamily = Palette.Font; Title = "Sugestão de resposta";
         SourceInitialized += (_, _) => Native.MakeNonActivating(this);
         now = Ui.Button("Sugerir agora (F9)", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
         retry = Ui.Button("Tentar de novo", app.Suggest.SuggestNow, Ui.Kind.Primary, height: 32);
-        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, points, note, Ui.Row(8, now, retry));
+        answer.LineHeight = 22;
+        var body = Ui.Stack(8, Ui.Row(8, Ui.Heading("Sugestão", 14), state), question, answer, note, Ui.Row(8, now, retry));
         Content = Ui.Floating(new Border { Padding = new Thickness(14), Child = body }, Palette.Surface, 14);
         // Not focusable, but it can be moved off whatever it covers.
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
@@ -57,6 +59,8 @@ sealed class SuggestionWindow : Window
             SuggestEngine.State.Ready when c is not null => $"pronta · {c.Seconds:0.0} s",
             _ => "esperando uma pergunta",
         };
+        // Spec 008: how many pieces of the notes it was written from.
+        if (s.Status == SuggestEngine.State.Ready && c is not null) state.Text += s.NotesUsed switch { 0 => " · sem notas", 1 => " · 1 trecho", var n => $" · {n} trechos" };
         // Spec 006: who writes them, and when the reserve took over.
         var route = app.Services.Suggest;
         if (AIProvider.Find(route.InUse) is { } service)
@@ -65,8 +69,8 @@ sealed class SuggestionWindow : Window
         if (app.Settings.Speak) state.Text += $" · sua voz: {Ui.SpokenName(app.Speak.Target)}";
         question.Text = c?.QuestionPt ?? "";
         question.Visibility = question.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        points.Children.Clear();
-        foreach (var p in c?.Points ?? []) points.Children.Add(Ui.Text("• " + p, 15, Palette.Ink));
+        answer.Text = c?.Answer ?? "";
+        answer.Visibility = answer.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var failed = s.Status == SuggestEngine.State.Failed;
         note.Text = failed ? s.Problem ?? "" : app.SuggestKeyReady ? "" : "O F9 está com outro programa ou é a tecla de falar: use o botão.";
         note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

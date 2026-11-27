@@ -143,6 +143,9 @@ switch (args_[0])
         // 002: with --profile, the same run times the suggestion too and appends to notas.csv.
         var profileFile = Opt("--profile", "");
         var profileText = profileFile.Length > 0 ? File.ReadAllText(profileFile) : null;
+        // 008: with --vault, the suggestion also gets the vault's pieces for each question, as in the app.
+        var vaultFolder = Opt("--vault", "");
+        var vault = vaultFolder.Length > 0 ? new VaultBase(() => new VaultSource(vaultFolder, new AppSettings().VaultFolders, [], null)) : null;
         var suggested = new List<(string clip, double ms, string fired, Suggestion? s)>();
         foreach (var clip in clips)
         {
@@ -156,7 +159,8 @@ switch (args_[0])
             if (profileText is not null)
             {
                 // The app's ask: the rules and profile as the prefix, the conversation apart (spec 002).
-                var s = new SuggestEngine((prefix, conversation, cancel) => ling.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, timeout: SuggestEngine.Timeout, cancel: cancel), () => profileText);
+                var s = new SuggestEngine((prefix, conversation, cancel) => ling.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout, cancel: cancel), () => profileText,
+                    notes: vault is null ? null : vault.Notes);
                 s.Changed += () => { if (s.Status is SuggestEngine.State.Ready or SuggestEngine.State.Failed) ready.TrySetResult(DateTime.UtcNow); };
                 store.Words += id => { if (store.Get(id)?.Lines is { Count: > 0 } ls) s.Heard(ls[^1]); };
                 suggest = s;
@@ -210,12 +214,12 @@ switch (args_[0])
             var grades = Path.Combine(args_[1], "..", "notas.csv");
             var fresh = !File.Exists(grades);
             using var csv = new StreamWriter(grades, append: true, new System.Text.UTF8Encoding(true));
-            if (fresh) csv.WriteLine("clipe;modelo;fora_esperado;fora_obtido;ms;disparo;pergunta;pontos;nota_traducao;nota_fatos;nota_nao_inventa");
+            if (fresh) csv.WriteLine("clipe;modelo;fora_esperado;fora_obtido;ms;disparo;pergunta;resposta;nota_traducao;nota_fatos;nota_nao_inventa");
             var expected = File.ReadAllLines(Path.Combine(args_[1], "..", "questions.tsv")).Skip(1).Select(l => l.Split('\t')).ToDictionary(p => p[0], p => p[3] == "1");
             static string Cell(string v) => "\"" + v.Replace("\"", "\"\"") + "\"";
             foreach (var x in suggested)
                 csv.WriteLine(string.Join(";", x.clip, ling.Config.TextModel, expected.GetValueOrDefault(x.clip) ? "1" : "0", x.s?.OutsideProfile == true ? "1" : "0",
-                    double.IsNaN(x.ms) ? "" : x.ms.ToString("F0"), x.fired, Cell(x.s?.QuestionPt ?? ""), Cell(string.Join(" | ", x.s?.Points ?? [])), "", "", ""));
+                    double.IsNaN(x.ms) ? "" : x.ms.ToString("F0"), x.fired, Cell(x.s?.QuestionPt ?? ""), Cell(x.s?.Answer ?? ""), "", "", ""));
         }
         var outFile = Opt("--out", Path.Combine(args_[1], "..", "report.md"));
         File.WriteAllText(outFile, report.ToString());

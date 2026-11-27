@@ -1,0 +1,369 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Cicada;
+
+/// A piece of a note: the note's name, the heading it sits under ("" before the first) and its
+/// text, already cleaned.
+public sealed record VaultPiece(string Note, string Heading, string Text);
+
+/// Where the base comes from: the vault, its folders that go in, the notes left out by name, and
+/// the folder the app exports meetings to (never read, even inside a chosen folder).
+public sealed record VaultSource(string Root, IReadOnlyList<string> Folders, IReadOnlyList<string> Skip, string? Exclude);
+
+/// Fork (spec 008): the user's Obsidian vault as the base for the answers. Only the chosen
+/// folders' own notes are read, not their subfolders; each note is cut at its headings, and
+/// e-mails, phones, CPF, CNPJ and keys are taken out before a piece can leave the PC. For each
+/// question the pieces that talk about it are picked on the PC (BM25), within Budget.
+public sealed class VaultBase
+{
+    /// Characters of notes that go with one question, and at most this many pieces.
+    public const int Budget = 5000;
+    public const int MaxPieces = 6;
+    /// Pieces of one note per question: the others get a turn.
+    public const int PerNote = 2;
+    const int PieceSize = 1200;
+    /// A heading with a line under it ("Links", "Pasta") says too little to answer with.
+    const int MinPiece = 80;
+
+    readonly Func<VaultSource?> source;
+    readonly object gate = new();
+    string? signature;
+    Index? index;
+
+    public VaultBase(Func<VaultSource?> source) => this.source = source;
+
+    /// The vault to read: the chosen folder when it exists; else the vault the meetings are
+    /// exported into (the user's own, not Obsidian's sandbox); else the first one Obsidian knows.
+    public static string? Root(string chosen, string exportFolder = "", IReadOnlyList<string>? vaults = null)
+    {
+        if (chosen.Length > 0) return Directory.Exists(chosen) ? chosen : null;
+        vaults ??= FolderExportFormat.ObsidianVaults();
+        return (exportFolder.Length > 0 ? FolderExportFormat.Vault(exportFolder, vaults) : null) ?? vaults.FirstOrDefault();
+    }
+
+    /// Notes and pieces in the base now; (0, 0) with no vault.
+    public (int Notes, int Pieces) Size()
+    {
+        var i = Current();
+        return i is null ? (0, 0) : (i.Notes, i.Pieces.Count);
+    }
+
+    /// The pieces for a question, written for the prompt; null when there is no vault at all.
+    public (string Text, int Count)? Notes(string question)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        if (Current() is not { } i) return null;
+        var found = i.Find(question);
+        var text = Format(found);
+        Log.Debug($"vault: {found.Count} pieces, {text.Length} chars in {watch.ElapsedMilliseconds} ms");
+        return (text, found.Count);
+    }
+
+    /// The pieces for a question (the dev pipe's "vault find").
+    public IReadOnlyList<VaultPiece> Find(string question) => Current()?.Find(question) ?? [];
+
+    public static string Format(IEnumerable<VaultPiece> pieces)
+    {
+        var b = new StringBuilder();
+        foreach (var p in pieces)
+        {
+            b.Append("### ").Append(p.Note);
+            if (p.Heading.Length > 0) b.Append(" › ").Append(p.Heading);
+            b.Append('\n').Append(p.Text).Append("\n\n");
+        }
+        return b.ToString().TrimEnd();
+    }
+
+    /// Read again only when a note was added, removed or changed.
+    Index? Current()
+    {
+        if (source() is not { } s) return null;
+        var files = NoteFiles(s);
+        var sign = s.Root + "|" + string.Join("|", files.Select(f => $"{f}:{File.GetLastWriteTimeUtc(f).Ticks}"));
+        lock (gate)
+        {
+            if (sign == signature && index is not null) return index;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var pieces = new List<VaultPiece>();
+            foreach (var f in files)
+            {
+                try { pieces.AddRange(Pieces(Path.GetFileNameWithoutExtension(f), File.ReadAllText(f))); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Debug($"vault: a note not read {e.GetType().Name}"); }
+            }
+            index = new Index(pieces, files.Count);
+            signature = sign;
+            Log.Debug($"vault: read {files.Count} notes, {pieces.Count} pieces in {watch.ElapsedMilliseconds} ms");
+            return index;
+        }
+    }
+
+    /// The chosen folders' own .md notes, without the skipped ones and the export folder.
+    public static List<string> NoteFiles(VaultSource s)
+    {
+        var skip = s.Skip.Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var root = Path.GetFullPath(s.Root);
+        var exclude = s.Exclude is { Length: > 0 } ex ? Path.GetFullPath(ex) : null;
+        var files = new List<string>();
+        foreach (var folder in s.Folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            // A folder is a path inside the vault: "..\" can't reach out of it.
+            var dir = Path.GetFullPath(Path.Combine(root, folder.Replace('/', Path.DirectorySeparatorChar)));
+            if (!FolderExportFormat.Under(dir, root) || !Directory.Exists(dir)) continue;
+            if (exclude is not null && FolderExportFormat.Under(dir, exclude)) continue;
+            files.AddRange(Directory.GetFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
+                .Where(f => !skip.Contains(Path.GetFileNameWithoutExtension(f))).Order(StringComparer.Ordinal));
+        }
+        return files;
+    }
+
+    // MARK: Pieces
+
+    static readonly Regex Front = new(@"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(\r?\n|\z)", RegexOptions.Singleline);
+    static readonly Regex Fence = new(@"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", RegexOptions.Singleline | RegexOptions.Multiline);
+    static readonly Regex Comment = new(@"<!--.*?-->|%%.*?%%", RegexOptions.Singleline);
+    static readonly Regex Embed = new(@"!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)");
+    static readonly Regex WikiLink = new(@"\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]");
+    static readonly Regex MdLink = new(@"\[([^\]]+)\]\([^)]*\)");
+    static readonly Regex Heading = new(@"^#{1,6}[ \t]+(.+?)[ \t#]*$");
+
+    /// A note cut at its headings, cleaned; pieces under 40 characters are left out and longer
+    /// ones than PieceSize are cut at their paragraphs.
+    public static List<VaultPiece> Pieces(string note, string text)
+    {
+        text = Front.Replace(text, "", 1);
+        text = Fence.Replace(text, "");
+        text = Comment.Replace(text, "");
+        text = Embed.Replace(text, "");
+        text = WikiLink.Replace(text, m => m.Groups[2].Success && m.Groups[2].Value.Trim().Length > 0 ? m.Groups[2].Value : m.Groups[1].Value);
+        text = MdLink.Replace(text, "$1");
+        text = Clean(text);
+        var pieces = new List<VaultPiece>();
+        var heading = "";
+        var body = new StringBuilder();
+        void Close()
+        {
+            foreach (var part in Split(body.ToString())) pieces.Add(new VaultPiece(note, heading, part));
+            body.Clear();
+        }
+        foreach (var raw in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            var h = Heading.Match(raw.Trim());
+            if (h.Success) { Close(); heading = h.Groups[1].Value.Replace("**", "").Trim(); continue; }
+            body.Append(raw.TrimEnd()).Append('\n');
+        }
+        Close();
+        return pieces;
+    }
+
+    static IEnumerable<string> Split(string body)
+    {
+        var paragraphs = Regex.Split(body.Trim(), @"\n[ \t]*\n+").Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        var b = new StringBuilder();
+        foreach (var p in paragraphs.SelectMany(Cut))
+        {
+            if (b.Length > 0 && b.Length + 1 + p.Length > PieceSize) { if (b.Length >= MinPiece) yield return b.ToString(); b.Clear(); }
+            if (b.Length > 0) b.Append('\n');
+            b.Append(p);
+        }
+        if (b.Length >= MinPiece) yield return b.ToString();
+    }
+
+    /// A paragraph longer than a piece, cut at the last space before PieceSize.
+    static IEnumerable<string> Cut(string p)
+    {
+        while (p.Length > PieceSize)
+        {
+            var at = p.LastIndexOf(' ', PieceSize);
+            if (at < PieceSize / 2) at = PieceSize;
+            yield return p[..at].Trim();
+            p = p[at..].Trim();
+        }
+        if (p.Length > 0) yield return p;
+    }
+
+    // MARK: Personal data
+
+    static readonly (Regex Pattern, string With)[] Private =
+    [
+        (new(@"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}"), "[chave]"),
+        (new(@"\beyJ[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*"), "[chave]"),
+        (new(@"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[chave]"),
+        (new(@"\bAKIA[A-Z0-9]{16}\b"), "[chave]"),
+        (new(@"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[chave]"),
+        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token|secret|senha|password|passwd|pwd)\b([ \t]*[:=][ \t]*)[""'`]?[^\s""'`]+[""'`]?"), "$1$2[removido]"),
+        (new(@"\b[A-Fa-f0-9]{32,}\b"), "[chave]"),
+        (new(@"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{32,}\b"), "[chave]"),
+        (new(@"(https?://[^\s?#)\]]+)\?[^\s)\]]*"), "$1"),
+        (new(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[e-mail]"),
+        (new(@"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"), "[CNPJ]"),
+        (new(@"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[CPF]"),
+        (new(@"(?:\+?55[ \t]?)?\(?\b\d{2}\)?[ \t.-]?9?\d{4}[ \t.-]?\d{4}\b"), "[telefone]"),
+    ];
+
+    /// Keys, e-mails, CNPJ, CPF and phones out; a link keeps its address without its query.
+    public static string Clean(string text)
+    {
+        foreach (var (pattern, with) in Private) text = pattern.Replace(text, with);
+        return text;
+    }
+
+    // MARK: Search
+
+    static readonly HashSet<string> Stop = new(StringComparer.Ordinal)
+    {
+        // Portuguese, folded
+        "a", "o", "e", "as", "os", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas", "um", "uma", "uns", "umas",
+        "para", "pra", "por", "com", "sem", "que", "se", "como", "mais", "mas", "ou", "ao", "aos", "foi", "ser", "ter", "tem",
+        "seu", "sua", "seus", "suas", "meu", "minha", "voce", "voces", "eu", "ele", "ela", "isso", "esse", "essa", "este", "esta",
+        "qual", "quais", "quando", "onde", "porque", "sobre", "ja", "nao", "sim", "muito", "ate", "tambem", "entre", "fale", "conte",
+        // English
+        "the", "an", "and", "or", "of", "to", "in", "on", "for", "with", "without", "what", "how", "why", "when", "where", "which",
+        "who", "is", "are", "was", "were", "do", "does", "did", "can", "could", "would", "will", "have", "has", "had", "you", "your",
+        "me", "my", "we", "our", "they", "their", "this", "that", "these", "those", "about", "tell", "describe", "explain", "give",
+        "some", "any", "it", "its", "be", "been", "from", "at", "by", "as", "so", "if", "not", "us", "please",
+        // Spanish
+        "el", "la", "los", "las", "una", "y", "del", "en", "con", "por", "como", "cual", "cuando", "donde", "tu", "su", "sus", "mi",
+        "es", "fue", "tiene", "tienes", "usted", "te", "lo", "le", "cuentame", "hablame",
+        // Words every interview question has, which say nothing about which note it is about.
+        "projeto", "project", "experiencia", "experience", "trabalho", "trabalhou", "trabalhar", "work", "worked", "working",
+        "usou", "usar", "uso", "use", "used", "using", "built", "build", "construiu", "construir", "fez", "fazer", "feito",
+        "done", "make", "made", "proyecto", "experiencia", "trabajo", "trabajaste", "usaste",
+    };
+
+    /// What a question names and what the notes say instead: "database" is "Supabase", "Postgres",
+    /// "RLS" in them. Each word of the question adds its tools at half weight.
+    static readonly Dictionary<string, string[]> Topics = Expand(new()
+    {
+        ["database db banco sql dados"] = "supabase postgres postgresql sql migração rls schema tabela índice query",
+        ["automation automação automatizar workflow automatización"] = "n8n workflow webhook cron robô fila evolution whatsapp",
+        ["frontend front interface ui ux tela"] = "react next.js tailwind shadcn componente tela",
+        ["backend back api servidor server"] = "api node hono fastapi rota endpoint supabase",
+        ["mobile aplicativo android ios"] = "expo react native eas android ios",
+        ["ai ia inteligência intelligence llm gpt"] = "openai gpt llm claude agente prompt",
+        ["test teste testing qa"] = "vitest playwright tdd teste e2e",
+        ["deploy infra infraestrutura cloud devops"] = "railway vercel docker github actions ci deploy",
+        ["payment pagamento pago"] = "stripe mercado pago pix asaas pagamento",
+        ["security segurança lgpd privacy privacidade seguridad"] = "rls lgpd auth segurança criptografia",
+        ["integration integração integración"] = "api webhook soc clickup piperun integração",
+        ["desktop windows"] = "c# .net wpf desktop",
+    });
+
+    static Dictionary<string, string[]> Expand(Dictionary<string, string> raw)
+    {
+        var topics = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var (keys, tools) in raw)
+        {
+            var with = Words(tools).Distinct().ToArray();
+            foreach (var k in Words(keys)) topics[k] = [.. topics.GetValueOrDefault(k, []).Concat(with).Distinct()];
+        }
+        return topics;
+    }
+
+    /// The question's words, weight 1, and the tools its topics name, weight 0.5.
+    static Dictionary<string, double> Terms(string question)
+    {
+        var terms = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var w in Words(question)) terms[w] = 1;
+        foreach (var w in terms.Keys.ToList())
+            foreach (var t in Topics.GetValueOrDefault(w, []))
+                if (!terms.ContainsKey(t)) terms[t] = 0.5;
+        return terms;
+    }
+
+    /// Lowercase words without accents; "C#" and ".NET" kept as words, plurals cut.
+    public static List<string> Words(string text)
+    {
+        var t = text.ToLowerInvariant().Replace("c#", " csharp ").Replace("f#", " fsharp ").Replace(".net", " dotnet ");
+        var folded = new StringBuilder(t.Length);
+        foreach (var ch in t.Normalize(NormalizationForm.FormD))
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark) folded.Append(ch);
+        var words = new List<string>();
+        foreach (var w in Regex.Split(folded.ToString(), "[^a-z0-9]+"))
+        {
+            if (w.Length < 2 || Stop.Contains(w)) continue;
+            var s = Stem(w);
+            if (!Stop.Contains(s)) words.Add(s);
+        }
+        return words;
+    }
+
+    /// The singular, roughly, in Portuguese and English: "automações" and "automação" are one word.
+    static string Stem(string w)
+    {
+        if (w.Length <= 3) return w;
+        if (w.EndsWith("oes") || w.EndsWith("aes")) return w[..^3] + "ao";
+        if (w.EndsWith("ais")) return w[..^3] + "al";
+        if (w.EndsWith("eis")) return w[..^3] + "el";
+        if (w.EndsWith("ns")) return w[..^2] + "m";
+        if (w.EndsWith("ies")) return w[..^3] + "y";
+        if (w.EndsWith("ss") || w.EndsWith("us")) return w;
+        return w.EndsWith('s') ? w[..^1] : w;
+    }
+
+    sealed class Index
+    {
+        public readonly List<VaultPiece> Pieces;
+        public readonly int Notes;
+        readonly List<Dictionary<string, int>> counts = [];
+        readonly List<int> lengths = [];
+        readonly Dictionary<string, int> docs = [];
+        readonly double average;
+
+        public Index(List<VaultPiece> pieces, int notes)
+        {
+            Pieces = pieces; Notes = notes;
+            foreach (var p in pieces)
+            {
+                // The note's name and the heading count twice: they say what the piece is about.
+                var title = Words(p.Note.Replace('-', ' ') + " " + p.Heading);
+                var words = title.Concat(title).Concat(Words(p.Text)).ToList();
+                var c = new Dictionary<string, int>();
+                foreach (var w in words) c[w] = c.GetValueOrDefault(w) + 1;
+                counts.Add(c); lengths.Add(words.Count);
+                foreach (var w in c.Keys) docs[w] = docs.GetValueOrDefault(w) + 1;
+            }
+            average = lengths.Count == 0 ? 1 : Math.Max(1, lengths.Average());
+        }
+
+        /// The best pieces (BM25), those at least a third as good as the best, at most PerNote
+        /// of one note, within Budget.
+        public List<VaultPiece> Find(string question)
+        {
+            var terms = Terms(question);
+            if (terms.Count == 0 || Pieces.Count == 0) return [];
+            const double k1 = 1.2, b = 0.75;
+            var n = Pieces.Count;
+            var scored = new List<(int i, double score)>();
+            for (int i = 0; i < n; i++)
+            {
+                double score = 0;
+                foreach (var (t, weight) in terms)
+                {
+                    if (!counts[i].TryGetValue(t, out var tf)) continue;
+                    var df = docs[t];
+                    var idf = Math.Log(1 + (n - df + 0.5) / (df + 0.5));
+                    score += weight * idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * lengths[i] / average));
+                }
+                if (score > 0) scored.Add((i, score));
+            }
+            if (scored.Count == 0) return [];
+            scored.Sort((x, y) => y.score.CompareTo(x.score));
+            var floor = scored[0].score / 3;
+            var picked = new List<VaultPiece>();
+            var perNote = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var used = 0;
+            foreach (var (i, score) in scored)
+            {
+                if (score < floor || picked.Count == MaxPieces) break;
+                var p = Pieces[i];
+                var size = p.Text.Length + p.Note.Length + p.Heading.Length + 8;
+                if (used + size > Budget || perNote.GetValueOrDefault(p.Note) == PerNote) continue;
+                picked.Add(p); used += size;
+                perNote[p.Note] = perNote.GetValueOrDefault(p.Note) + 1;
+            }
+            return picked;
+        }
+    }
+}

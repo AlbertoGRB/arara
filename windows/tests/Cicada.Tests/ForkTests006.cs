@@ -80,7 +80,7 @@ static partial class Tests
                 ("deepseek", "https://api.deepseek.com/chat/completions", true),
             })
             {
-                var svc = new Service((_, _) => Reply("{\"pontos\":[\"a\"]}"));
+                var svc = new Service((_, _) => Reply("{\"resposta\":\"a\"}"));
                 var c = Serving(svc, id);
                 await c.Chat("Responda só com JSON.", "Conversa.", Priority.Translate, json: true, maxTokens: 500);
                 Equal(url, svc.Sent[0].url, id + ": its address");
@@ -232,14 +232,14 @@ static partial class Tests
             var route = new AIRoute("sugestões", () =>
             [
                 Serving(new Service((_, _) => Status(500)), "openai"),
-                Serving(new Service((_, _) => Reply("{\"pergunta\":\"Por que esta vaga?\",\"pontos\":[\"um\",\"dois\",\"três\"],\"foraDoPerfil\":false}")), "claude"),
+                Serving(new Service((_, _) => Reply("{\"pergunta\":\"Por que esta vaga?\",\"resposta\":\"Porque quero levar o que fiz para um time maior.\",\"foraDoPerfil\":false}")), "claude"),
             ]);
             var engine = new SuggestEngine((prefix, conversation, cancel) => route.Run(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: 500, cancel: cancel), cancel), () => "perfil");
             engine.Heard(new TranscriptLine { Id = "1", Speaker = "1", Src = "Why do you want this job?", SrcLang = "en" });
             engine.SuggestNow();
             for (int i = 0; i < 100 && engine.Status != SuggestEngine.State.Ready && engine.Status != SuggestEngine.State.Failed; i++) await Task.Delay(20);
             Equal(SuggestEngine.State.Ready, engine.Status, "a suggestion, though the principal failed: " + engine.Problem);
-            Equal(3, engine.Current?.Points.Count, "the reserve's points");
+            Equal("Porque quero levar o que fiz para um time maior.", engine.Current?.Answer, "the reserve's answer");
             Equal("claude", route.InUse, "the window says who wrote it");
         }
         finally { LingClient.Spacing = old; }

@@ -533,10 +533,48 @@ sealed partial class SettingsWindow : Window
         yield return Group(hear, suggest, voice);
         var keys = app.FunctionServiceIds().Select(ServiceKeyRows).ToArray();
         if (keys.Length > 0) yield return Group(keys);
-        var note = Ui.Helper("Se a principal falhar (sem conexão, tempo esgotado, chave recusada ou sem crédito), a reserva assume sozinha e a principal volta a ser tentada depois de 1 minuto. Cada serviço recebe a conversa e o seu perfil; o DeepSeek fica na China.");
+        var note = Ui.Helper("Se a principal falhar (sem conexão, tempo esgotado, chave recusada ou sem crédito), a reserva assume sozinha e a principal volta a ser tentada depois de 1 minuto. O serviço das sugestões recebe a conversa, o seu perfil e os trechos das suas notas; o DeepSeek fica na China.");
         note.TextWrapping = TextWrapping.Wrap;
         note.Margin = new Thickness(6, -4, 0, 8);
         yield return note;
+        yield return Label("Base das respostas");
+        yield return Group(VaultCard());
+        var vaultNote = Ui.Helper($"Entram só as notas das pastas {string.Join(", ", s.VaultFolders)}, sem as subpastas e sem as reuniões exportadas. A cada pergunta, só os trechos que falam do assunto saem do PC, sem e-mails, telefones, CPF, CNPJ nem chaves.");
+        vaultNote.TextWrapping = TextWrapping.Wrap;
+        vaultNote.Margin = new Thickness(6, -4, 0, 8);
+        yield return vaultNote;
+    }
+
+    /// Spec 008: the Obsidian vault the answers come from, how much of it is in, and a way to
+    /// change or turn it off.
+    FrameworkElement VaultCard()
+    {
+        var s = app.Settings;
+        var root = VaultBase.Root(s.VaultFolder, s.ExportFolder);
+        string line;
+        if (!s.VaultOn) line = "Desligada: só o profile.md";
+        else if (root is null) line = "Nenhum cofre do Obsidian encontrado";
+        else
+        {
+            var (notes, pieces) = app.Vault.Size();
+            line = $"Cofre «{FolderExportFormat.LastName(root)}» · {notes} notas, {pieces} trechos";
+        }
+        var change = Ui.Button("Trocar…", ChooseVault, height: 32);
+        var toggle = Ui.Button(s.VaultOn ? "Desligar" : "Ligar", () => { s.VaultOn = !s.VaultOn; s.Save(); Render(); }, height: 32);
+        return Card(null, "Cofre do Obsidian", line, Ui.Row(8, change, toggle));
+    }
+
+    void ChooseVault()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "O cofre do Obsidian de onde saem as respostas" };
+        if (VaultBase.Root(app.Settings.VaultFolder, app.Settings.ExportFolder) is { } now) dialog.InitialDirectory = now;
+        if (dialog.ShowDialog(this) == true)
+        {
+            app.Settings.VaultFolder = dialog.FolderName;
+            app.Settings.VaultOn = true;
+            app.Settings.Save();
+        }
+        Render();
     }
 
     void Pick(string slot, string value)
