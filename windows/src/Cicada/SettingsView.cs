@@ -461,6 +461,8 @@ sealed partial class SettingsView : Border
         Controller.PreviewResult.NoVoice => (LF("这台电脑没有%@的声音，没放出来。", Ui.TargetName(target)), L("在 Windows 设置里添加这个语言的语音，或者换一个 AI 服务的声音。"), true),
         Controller.PreviewResult.NoSpeaker => (L("没放出声音：找不到扬声器。"), L("看看耳机或扬声器有没有连上。"), false),
         Controller.PreviewResult.FellBack => (LF("%@ 的声音没连上，刚才放的是 Windows 自带的。", app.Ling.Config.Name), L("开会时也会这样换过去，不会不出声。"), false),
+        // Fork (spec 006): the chosen voice failed and the reserve spoke instead.
+        Controller.PreviewResult.Reserve => ("A voz escolhida não respondeu. O que tocou foi a voz de reserva.", "Na chamada também passa para a reserva, sem ficar mudo.", false),
         Controller.PreviewResult.Failed => (L("没放出声音。"), L("再试一次，还不行就换一个声音。"), false),
         _ => null,
     };

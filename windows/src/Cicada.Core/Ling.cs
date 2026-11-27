@@ -917,8 +917,8 @@ public sealed class LingClient
         try { return Convert.FromBase64String(b64); } catch (FormatException) { return null; }
     }
 
-    /// What a voice-stream line without audio says, for the log: its type, code and error message,
-    /// never the rest (a reply could echo the sentence, and the log never holds meeting text).
+    /// What a voice-stream line without audio says, for the log: its type and code, never a message
+    /// (a service's message can echo the sentence, and the log never holds meeting text).
     public static string? SpeechNote(string line)
     {
         if (!line.StartsWith("data:")) return null;
@@ -926,11 +926,13 @@ public sealed class LingClient
         try { node = JsonNode.Parse(line[5..]); } catch (JsonException) { return "not JSON"; }
         if (node is not JsonObject o) return "not an object";
         var error = o["error"] as JsonObject;
-        var parts = new[] { Str(o["type"]), (error?["code"] ?? o["code"])?.ToJsonString(), Str(error?["message"]) ?? Str(o["error"]) ?? Str(o["message"]) }
-            .Where(p => !string.IsNullOrEmpty(p)).ToList();
-        var note = parts.Count > 0 ? string.Join(" / ", parts) : "keys " + string.Join(",", o.Select(kv => kv.Key));
-        return note.Length > 200 ? note[..200] : note;
+        var parts = new[] { Str(o["type"]), (error?["code"] ?? o["code"])?.ToJsonString(), error is not null || o["error"] is not null ? "error" : null }
+            .Where(p => !string.IsNullOrEmpty(p)).Select(Word).ToList();
+        return parts.Count > 0 ? string.Join(" / ", parts) : $"{o.Count} keys";
     }
+
+    /// A type or a code as the log may keep it: a short token, else only its length.
+    static string Word(string? s) => s is { Length: <= 40 } && s.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or '"') ? s : $"{s?.Length ?? 0} chars";
 
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 

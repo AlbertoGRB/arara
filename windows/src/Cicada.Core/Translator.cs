@@ -277,7 +277,15 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
               + string.Concat(new[] { "LANG", "ORIGINAL", "TRANSLATION" }.Where(w => l.Contains(w, StringComparison.OrdinalIgnoreCase)).Select(w => "+" + w[0]))
               + (l.Contains('|') ? "|" : "") + (l.Contains(':') ? ":" : "") + $"/{l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length}w"));
 
-    /// A JSON reply's field names, each only when it is a short word (never a phrase someone said).
+    // The field names a hearing reply is expected to use: any other name is logged as "?" (a model
+    // could answer {"Maria": "…"}, and the log never holds a name).
+    static readonly HashSet<string> KnownKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "lang", "language", "original", "translation", "translated", "text", "source", "target", "query", "result", "results",
+        "segments", "speaker", "voice", "type", "error", "message", "code", "content", "transcript", "detected",
+    };
+
+    /// A JSON reply's field names, each only when it is one of the expected ones (never a phrase or a name).
     static string Keys(string reply)
     {
         int open = reply.IndexOf('{'), close = reply.LastIndexOf('}');
@@ -287,7 +295,7 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
             using var doc = JsonDocument.Parse(reply[open..(close + 1)]);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return doc.RootElement.ValueKind.ToString();
             return string.Join(",", doc.RootElement.EnumerateObject().Select(p =>
-                (p.Name.Length <= 16 && p.Name.All(ch => ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or '_') ? p.Name : "?") + ":" + p.Value.ValueKind));
+                (KnownKeys.Contains(p.Name) ? p.Name : "?") + ":" + p.Value.ValueKind));
         }
         catch (JsonException) { return "not json " + new string(reply.Where(ch => !char.IsLetterOrDigit(ch) && !char.IsWhiteSpace(ch)).Take(60).ToArray()); }
     }

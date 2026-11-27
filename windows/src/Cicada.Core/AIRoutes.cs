@@ -93,12 +93,13 @@ public sealed class AIRoute
         {
             var o = await a;
             if (o.Error is null && good(o.Value)) return o.Value;
-            if (o.Error is { } e && !Switches(e)) throw e;
             Note(o);
         }
         else pending.Add(a);
         cancel.ThrowIfCancellationRequested();
-        var unreadable = a.IsCompleted && error is null;
+        // A reply in the wrong shape (Parse, Hijacked, or one `good` refuses) is the answer's fault:
+        // the principal is asked once more, with the reserve, and the first good answer is taken.
+        var unreadable = a.IsCompleted && (error is null || !Switches(error));
         var why = !a.IsCompleted ? $"not back in {after(first):0.#} s" : unreadable ? "unreadable, asked again" : "failed";
         Log.Debug($"ai route {Function}: {first.Provider.Id} {why}, asking {second.Provider.Id} too");
         pending.Add(Attempt(second, call));
@@ -208,6 +209,14 @@ public sealed class AIServices
             c.Changed += () => Changed?.Invoke();
             return c;
         }
+    }
+
+    /// The service in use, its key or its address changed: every client kept reads its key again.
+    public void KeysChanged()
+    {
+        List<LingClient> kept;
+        lock (others) kept = [.. others.Values];
+        foreach (var c in kept) c.KeyChanged();
     }
 
     /// The clients made so far, besides the main one (to check them at launch).

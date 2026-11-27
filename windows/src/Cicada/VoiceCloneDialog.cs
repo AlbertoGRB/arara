@@ -219,10 +219,12 @@ sealed class VoiceCloneDialog
         rows.Children.Add(Row(playingClone, accent: true, LF("用你的声音说%@", Ui.TargetName(target)), VoiceCatalog.Sample(target), L("对方会听到这个"), PlayClone));
         stack.Children.Add(Spaced(new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = rows }, 16));
         if (cloneNote is not null) stack.Children.Add(Spaced(Ui.Text(cloneNote, 12, Palette.Danger), 10));
-        if (!app.Ling.Clones) stack.Children.Add(Spaced(Ui.Text(L("需先在“AI 服务”中填入 Ling key，才能使用你自己的声音。"), 12, Palette.Danger), 10));
+        // The voice is cloned through Ling's own client (spec 006), whichever service is in use.
+        var clones = app.Services.Cloner.Clones;
+        if (!clones) stack.Children.Add(Spaced(Ui.Text(L("需先在“AI 服务”中填入 Ling key，才能使用你自己的声音。"), 12, Palette.Danger), 10));
         stack.Children.Add(Spaced(Ui.Text(L("听起来不像或有杂音？换个安静的地方重录一次。录音仅保存在本机，可随时删除。"), 12, Palette.Tertiary), 12));
         var use = Ui.Button(L("用这个声音"), Save, Ui.Kind.Primary);
-        use.IsEnabled = app.Ling.Clones;
+        use.IsEnabled = clones;
         stack.Children.Add(Spaced(Buttons(Ui.Button(L("重录"), () => { app.StopPreview(); Start(); }), use), 24));
         return stack;
     }

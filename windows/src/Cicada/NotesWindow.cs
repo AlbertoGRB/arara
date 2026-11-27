@@ -601,8 +601,11 @@ sealed class NotesWindow : Window
             parts.Add($"Pronta em {c.Seconds.ToString("0.0", Pt)} s");
             parts.Add(s.NotesUsed switch { 0 => "sem trechos das suas notas", 1 => "1 trecho das suas notas", var n => $"{n} trechos das suas notas" });
         }
+        // Who wrote the answer on screen (spec 006); before one, who the next question goes to.
         var route = app.Services.Suggest;
-        if (AIProvider.Find(route.InUse) is { } service) parts.Add($"{service.Name}{(route.OnReserve ? " (reserva)" : "")}");
+        var by = s.Status == SuggestEngine.State.Ready && c?.By is { } wrote ? wrote : route.InUse;
+        var reserve = route.Chain() is [var principal, ..] && by is not null && by != principal.Provider.Id;
+        if (AIProvider.Find(by) is { } service) parts.Add($"{service.Name}{(reserve ? " (reserva)" : "")}");
         if (app.Settings.Speak) parts.Add($"sua voz: {Ui.SpokenName(app.Speak.Target)}");
         return string.Join(" · ", parts);
     }

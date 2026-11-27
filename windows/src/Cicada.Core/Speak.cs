@@ -278,44 +278,62 @@ public sealed class SpeakEngine
     public string ChosenVoice(string language) =>
         VoiceCatalog.Chosen(settings, language, ling.Config, ling.Speaks, systemVoice.Has(language), CloneReady);
 
+    /// Fork (spec 006): the clock a failed voice rests by; tests move it.
+    public Func<DateTime> Now { get; set; } = () => DateTime.UtcNow;
+    // A voice that failed is asked after the reserve for AIRoute.Rest seconds, as the other
+    // functions do, so each sentence doesn't wait for it to fail again (up to 20 s).
+    readonly Dictionary<string, DateTime> resting = [];
+
     /// The chosen voice (one of the service's, or the user's own cloned through Ling), else the
     /// reserve voice, else Windows'. True once some sound went out. Windows' chosen by the user
-    /// is never replaced by the reserve.
+    /// is never replaced by the reserve. A voice that failed in the last minute goes after the reserve.
     public async Task<bool> Voice(string text, string language, ISpeechSink sink)
     {
         var config = ling.Config;
-        var id = ChosenVoice(language);
+        // The voice meant for the language, as if the service could speak: with its key refused
+        // the default falls to Windows' (ChosenVoice), and that isn't the user choosing Windows'.
+        var id = VoiceCatalog.Chosen(settings, language, config, true, systemVoice.Has(language), CloneReady);
         var prefix = config.IsLing ? VoiceCatalog.MingPrefix : VoiceCatalog.CloudPrefix;
+        var service = id != VoiceCatalog.CloneId && id.StartsWith(prefix);
         async Task<bool> Own() => Reference?.Reference() is { } reference && CloneClient is { Clones: true } cloner
                                   && await Through(cloner, text, null, VoiceCatalog.MingLanguage(language), reference, sink);
-        LingClient? tried = null;
-        if (id == VoiceCatalog.CloneId)
+        async Task<bool> Main()
         {
-            if (await Own()) { LastVoice = "clone"; return true; }
+            if (id == VoiceCatalog.CloneId)
+            {
+                var ok = await Own();
+                Rested("clone", ok);
+                if (ok) LastVoice = "clone";
+                return ok;
+            }
+            if (!service || !ling.Speaks) return false;
+            var spoke = await Through(ling, text, id[prefix.Length..], config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink);
+            Rested(ling.Provider.Id, spoke);
+            if (spoke) LastVoice = config.IsLing ? "ming" : "cloud";
+            return spoke;
         }
-        else if (id.StartsWith(prefix) && ling.Speaks)
+        // The reserve: the user's own voice (when it isn't the principal) or another service's; the
+        // principal's service isn't asked twice for its other voice.
+        async Task<bool> Reserve()
         {
-            tried = ling;
-            if (await Through(ling, text, id[prefix.Length..], config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) { LastVoice = config.IsLing ? "ming" : "cloud"; return true; }
-        }
-        // The reserve: the user's own voice (when it wasn't the one that failed) or another service's;
-        // the same service's voice that just failed isn't asked twice.
-        if (id != VoiceCatalog.SystemId)
-        {
+            if (id == VoiceCatalog.SystemId) return false;
             if (settings.VoiceBackup == VoiceCatalog.CloneId)
             {
-                if (id != VoiceCatalog.CloneId && CloneReady)
-                {
-                    Log.Debug("speak: the chosen voice didn't speak, reserve: own voice");
-                    if (await Own()) { LastVoice = "reserve"; return true; }
-                }
+                if (id == VoiceCatalog.CloneId || !CloneReady) return false;
+                Log.Debug("speak: reserve: own voice");
+                if (!await Own()) return false;
             }
-            else if (VoiceReserve?.Invoke() is { } r && r.Client.Speaks && r.Client != tried)
+            else if (VoiceReserve?.Invoke() is { } r && r.Client.Speaks && !(service && r.Client == ling))
             {
-                Log.Debug($"speak: the chosen voice didn't speak, reserve {r.Client.Provider.Id} {r.Voice}");
-                if (await Through(r.Client, text, r.Voice, r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) { LastVoice = "reserve"; return true; }
+                Log.Debug($"speak: reserve {r.Client.Provider.Id} {r.Voice}");
+                if (!await Through(r.Client, text, r.Voice, r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) return false;
             }
+            else return false;
+            LastVoice = "reserve";
+            return true;
         }
+        var rests = Resting(id == VoiceCatalog.CloneId ? "clone" : ling.Provider.Id);
+        if (rests ? await Reserve() || await Main() : await Main() || await Reserve()) return true;
         var own = await systemVoice.Speak(text, language);
         if (own is not { } v || v.pcm.Length == 0) { LastVoice = null; return false; }
         sink.Begin(v.rate);
@@ -325,7 +343,19 @@ public sealed class SpeakEngine
         return true;
     }
 
-    /// One sentence through one service's voice; true once some sound went out.
+    bool Resting(string who) { lock (resting) return resting.TryGetValue(who, out var until) && until > Now(); }
+
+    void Rested(string who, bool spoke)
+    {
+        lock (resting)
+        {
+            if (spoke) resting.Remove(who);
+            else resting[who] = Now().AddSeconds(AIRoute.Rest);
+        }
+    }
+
+    /// One sentence through one service's voice; true once some sound went out. A connection that
+    /// drops mid-answer is a failure like any other: the reserve and Windows' voice still get to speak.
     static async Task<bool> Through(LingClient client, string text, string? voice, string? languageId, (string Audio, string Text)? reference, ISpeechSink sink)
     {
         int chunks = 0;
@@ -337,7 +367,10 @@ public sealed class SpeakEngine
                 sink.Write(pcm);
             }
         }
-        catch (LingException e) { Log.Debug($"speak: {client.Provider.Id} {(reference is null ? "voice" : "cloned voice")} failed {e.Message}"); }
+        catch (Exception e) when (e is LingException or IOException or HttpRequestException)
+        {
+            Log.Debug($"speak: {client.Provider.Id} {(reference is null ? "voice" : "cloned voice")} failed {(e is LingException l ? l.Message : e.GetType().Name)}");
+        }
         client.VoiceSpoke(chunks > 0);
         if (chunks > 0) await sink.End();
         return chunks > 0;

@@ -16,7 +16,8 @@ public sealed class ReplyLanguage
     public bool Heard(string? lang, double seconds, string mine, out string? from)
     {
         from = Current;
-        if (string.IsNullOrEmpty(lang) || Same(lang, mine)) return false;
+        // A line in my language (or none) between two short ones breaks the pair: "two in a row".
+        if (string.IsNullOrEmpty(lang) || Same(lang, mine)) { candidate = null; return false; }
         if (Current is not null && Same(lang, Current)) { candidate = null; return false; }
         if (Current is null || seconds >= LongLine || (candidate is { } c && Same(c, lang))) { Current = lang; candidate = null; return true; }
         candidate = lang;

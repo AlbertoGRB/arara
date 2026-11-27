@@ -36,7 +36,7 @@ static partial class Tests
         Equal("agenda,context-completo", string.Join(",", r.Notes!), "the notes its pieces came from");
         Check(r.Seconds >= 0, "how long it took");
 
-        var failing = new SuggestEngine((_, _, _) => throw new InvalidOperationException("down"), () => "perfil") { CallId = () => "c" };
+        var failing = new SuggestEngine((_, _, _) => Task.FromException<string>(new InvalidOperationException("down")), () => "perfil") { CallId = () => "c" };
         var (_, failed) = await Kept009(failing, () => failing.Heard(Kubernetes009()));
         Equal("Não deu para sugerir agora.", failed.Problem, "a failed one is kept with why");
         Check(failed.Answer is null && failed.Question == "Você já usou Kubernetes em produção?", "the question, no answer");

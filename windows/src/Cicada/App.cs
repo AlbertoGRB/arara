@@ -200,8 +200,8 @@ sealed class Controller
         Vault = new VaultBase(() => Settings.VaultOn && VaultBase.Root(Settings.VaultFolder, Settings.ExportFolder) is { } root
             ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder) : null);
         Suggest = new SuggestEngine(
-            (prefix, conversation, cancel) => Services.Suggest.Race(c => c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel),
-                _ => SuggestEngine.Hedge, json => SuggestPrompt.Parse(json, 0) is not null, cancel),
+            (prefix, conversation, cancel) => Services.Suggest.Race(async c => (Json: await c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), By: (string?)c.Provider.Id),
+                _ => SuggestEngine.Hedge, r => SuggestPrompt.Parse(r.Json, 0) is not null, cancel),
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
             notes: Vault.Notes);
         _ = Task.Run(() => { try { Vault.Size(); } catch (Exception e) { Log.Debug($"vault: not read {e.GetType().Name}"); } });
@@ -1228,7 +1228,7 @@ sealed class Controller
         _ = Speak.Speak(Wav.Bytes(pcm), new DeviceSpeaker(VoiceOut), echoCancelled);
     }
 
-    public enum PreviewResult { Played, Stopped, NoSpeaker, NoVoice, FellBack, Failed }
+    public enum PreviewResult { Played, Stopped, NoSpeaker, NoVoice, FellBack, Reserve, Failed }
     DeviceSpeaker? previewing;
     public bool Previewing => previewing is not null;
     public void StopPreview() => previewing?.Stop();
@@ -1252,6 +1252,7 @@ sealed class Controller
                 result = speaker.Stopped ? PreviewResult.Stopped
                     : !voiced ? (WindowsVoice.Has(language) ? PreviewResult.Failed : PreviewResult.NoVoice)
                     : speaker.Failed ? PreviewResult.NoSpeaker
+                    : Speak.LastVoice == "reserve" ? PreviewResult.Reserve
                     : chosen != VoiceCatalog.SystemId && Speak.LastVoice == "system" ? PreviewResult.FellBack
                     : PreviewResult.Played;
             }
@@ -1322,7 +1323,8 @@ sealed class Controller
     public void SaveOwnVoice(byte[] wav, string text, string language)
     {
         OwnVoice.Save(wav, text);
-        Settings.SpeakVoices[VoiceCatalog.Key(language)] = VoiceCatalog.CloneId;
+        // Spec 007: while the user's own voice is the reserve, a new recording stays the reserve.
+        if (Settings.VoiceBackup != VoiceCatalog.CloneId) Settings.SpeakVoices[VoiceCatalog.Key(language)] = VoiceCatalog.CloneId;
         Settings.Save();
         Log.Debug($"voice clone saved {(wav.Length - 44) / 32000.0:F0} s");
         Changed();
@@ -1538,6 +1540,8 @@ sealed class Controller
     public void SetAIProvider(string provider)
     {
         if (AIProvider.Named(provider).Id != provider || provider == Settings.AiProvider) return;
+        // Spec 006: from any menu, the reserve that becomes the one in use hands its place to the old one.
+        if (Settings.HearBackup == provider) Settings.HearBackup = Settings.AiProvider;
         Settings.AiProvider = provider;
         Settings.Save();
         AIChanged();
@@ -1665,6 +1669,9 @@ sealed class Controller
         Translator.GoogleOff = Settings.GoogleOff;
         Ling.KeyChanged();
         if (Ling.HasKey) _ = Ling.Check();
+        // A key typed while a service was the one in use is in its file: the clients kept for the
+        // functions read it again (they cached "no key").
+        Services.KeysChanged();
         Services.Hear.Reset();
         Services.Suggest.Reset();
         CheckFunctionServices();
@@ -1696,8 +1703,6 @@ sealed class Controller
         {
             case "hearMain":
                 if (value == s.AiProvider || AIProvider.Named(value).Id != value) return;
-                if (s.HearBackup == value) s.HearBackup = s.AiProvider;
-                s.Save();
                 SetAIProvider(value);
                 return;
             case "hearBackup": s.HearBackup = value == s.AiProvider ? "" : value; break;
@@ -2198,7 +2203,7 @@ static class DebugServer
                 return new JsonObject
                 {
                     ["status"] = app.Suggest.Status.ToString(), ["problem"] = app.Suggest.Problem, ["seconds"] = now?.Seconds, ["notes"] = app.Suggest.NotesUsed,
-                    ["outside"] = now?.OutsideProfile, ["by"] = app.Services.Suggest.InUse, ["question"] = now?.QuestionPt, ["answer"] = now?.Answer,
+                    ["outside"] = now?.OutsideProfile, ["by"] = now?.By ?? app.Services.Suggest.InUse, ["question"] = now?.QuestionPt, ["answer"] = now?.Answer,
                 };
             }
             case "tts":

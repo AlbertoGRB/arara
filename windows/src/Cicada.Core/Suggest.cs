@@ -9,7 +9,8 @@ namespace Cicada;
 /// Portuguese made only of the profile's and the notes' facts (spec 008, Alberto's choice: "Só a
 /// resposta completa", in place of the points), and whether they cover the question at all.
 /// `Line` (spec 012): the line the question was said in, so the window can say who asked.
-public sealed record Suggestion(string QuestionPt, string Answer, bool OutsideProfile, double Seconds, string? Line = null);
+/// `By`: the provider id of the service that wrote it (spec 006), null when unknown.
+public sealed record Suggestion(string QuestionPt, string Answer, bool OutsideProfile, double Seconds, string? Line = null, string? By = null);
 
 /// When the other side has finished a question. A line knows when it started, not when it ended,
 /// so the engine counts the silence from when the line arrived; it arrives after the segmenter
@@ -189,7 +190,7 @@ public sealed class SuggestEngine
     /// Spec 014: the interview prepared for, as the prompt takes it; "" when none is on.
     public Func<string> Job { get; set; } = () => "";
 
-    readonly Func<string, string, CancellationToken, Task<string>> ask;
+    readonly Func<string, string, CancellationToken, Task<(string Json, string? By)>> ask;
     readonly Func<string?> profile;
     readonly Func<string, (string Text, int Count, IReadOnlyList<string> Notes)?>? notes;
     readonly Func<double> now;
@@ -210,6 +211,12 @@ public sealed class SuggestEngine
     /// vault. `now` is seconds on any clock; `pause` the silence a question waits (0 in the app:
     /// the line already comes after the pause).
     public SuggestEngine(Func<string, string, CancellationToken, Task<string>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout,
+        Func<string, (string Text, int Count, IReadOnlyList<string> Notes)?>? notes = null)
+        : this(async (p, c, t) => (await ask(p, c, t), (string?)null), profile, now, pause, timeout, notes) { }
+
+    /// The same, with `ask` also saying which service wrote the answer (its provider id), so the
+    /// call window names the one that wrote it, not the one the next question goes to.
+    public SuggestEngine(Func<string, string, CancellationToken, Task<(string Json, string? By)>> ask, Func<string?> profile, Func<double>? now = null, double pause = 0, double timeout = Timeout,
         Func<string, (string Text, int Count, IReadOnlyList<string> Notes)?>? notes = null)
     {
         this.ask = ask; this.profile = profile; this.pause = pause; this.timeout = timeout; this.notes = notes;
@@ -322,10 +329,10 @@ public sealed class SuggestEngine
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
         try
         {
-            var json = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
+            var (json, by) = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
             if (SuggestPrompt.Parse(json, seconds) is not { } parsed) { Failed("A resposta veio num formato errado."); return; }
-            var s = parsed with { Line = line };
+            var s = parsed with { Line = line, By = by };
             if (Finish(mine, State.Ready, s, null, found?.Count ?? 0))
             {
                 LatencyLog.Write("suggest", seconds * 1000, lang);
