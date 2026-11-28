@@ -212,6 +212,8 @@ static partial class Tests
         Equal("Maria Silva|So what is your stack today;Maria Silva|we use dotnet and React",
             Said(MeetingPeople.Pairs(["Maria Silva", "So what is your stack today", "Yes", "we use dotnet and React"], [])),
             "without a list, \"Yes\" isn't a person");
+        foreach (var word in new[] { "Correct", "Verdade", "Fechado", "Uhum", "Agreed", "Sorry", "Thank You", "Atenção: o deploy é amanhã" })
+            Equal("Maria Silva", MeetingPeople.Pairs(["Maria Silva", "So what is your stack today", word, "we use dotnet and React"], []).LastOrDefault().Name, $"nor \"{word}\"");
     }
 
     public static void TheWordHandedByNameSkipsThanks()
@@ -234,6 +236,9 @@ static partial class Tests
         Equal("Maria Silva", MeetingPeople.Addressed("Maria, tell us about the team.", People013), "a request with no question mark");
         Equal("Maria Silva", MeetingPeople.Addressed("Maria, conta pra gente como foi o projeto.", People013), "in Portuguese too");
         Equal(null, MeetingPeople.Addressed("Maria, I will go ahead and share my screen.", People013), "telling her what one is about to do");
+        foreach (var line in new[] { "Maria, como eu disse, o projeto atrasou.", "Maria, quando a gente fechou o contrato, foi caro.", "Maria, what I meant was the API.", "João, fala comigo depois da reunião.", "Maria, show!" })
+            Equal(null, MeetingPeople.Addressed(line, People013), $"no request: {line}");
+        Equal("João Souza", MeetingPeople.Addressed("João, fala um pouco do time.", People013), "\"fala um pouco\" is one");
     }
 
     public static void ABrowserOnTheMicDoesntHoldZoomOn()
@@ -278,12 +283,27 @@ static partial class Tests
 
     public static void AWhatsAppCallWithABrowserNearbyIsACall()
     {
+        var whatsapp = new Dictionary<string, string> { ["5319275a.whatsappdesktop"] = "WhatsApp" };
         var both = new Dictionary<string, string> { ["chrome.exe"] = "Chrome", ["5319275a.whatsappdesktop"] = "WhatsApp" };
         var w = Watch();
-        w.Tick(At(10), both, true);
+        w.Tick(At(10), whatsapp, true);
+        w.Tick(At(15), both, true);
         w.Tick(At(20), Chrome, true);
-        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), w.Waiting?.Reason, "a call on WhatsApp with a tab holding the mic: WhatsApp's hang-up ends it");
+        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), w.Waiting?.Reason, "a call on WhatsApp, then a tab takes the mic: WhatsApp's hang-up ends it");
         Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), w.Tick(At(50), Chrome, true), "after the grace");
+
+        var together = Watch();
+        together.Tick(At(10), both, true);
+        together.Tick(At(20), Chrome, true);
+        Equal(null, together.Tick(At(60), Chrome, true), "both at once can't be told apart: a voice message in a Meet call doesn't end it");
+
+        var muted = Watch();
+        muted.Tick(At(0), Chrome, false);
+        muted.Tick(At(5), NoCalls, false);
+        muted.Tick(At(8), whatsapp, false);
+        muted.Tick(At(10), both, true);
+        muted.Tick(At(20), Chrome, true);
+        Equal(null, muted.Tick(At(60), Chrome, true), "Meet let go of the mic for a moment before the message: still the Meet call");
 
         var after = Watch();
         after.Tick(At(10), Chrome, true);
@@ -318,9 +338,31 @@ static partial class Tests
         foreach (var gone in new[] { "3241", "abc 123", "xyz789", "supersecretvalue" })
             Check(!c.Contains(gone), $"{gone} is gone: {c}");
         Check(c.Contains("Senha do banco de produção: [removido]. DB_PASSWORD=[removido]. Depois api_key=[removido]"), $"each says what was there: {c}");
-        const string work = "Hash de senha: bcrypt com custo 12. Fluxo de login com senha e Google: Supabase Auth com RLS por clínica. " +
-            "Password reset flow: email link with 15 min expiry. Senha forte: mínimo 12 caracteres. Resetamos a senha e o login caiu: causa era cache do CDN.";
+        const string work = "Hash de senha: bcrypt com custo 12. Armazenamento de senha: argon2. " +
+            "Password reset flow: email link with 15 min expiry. Senha forte: mínimo 12 caracteres. Senha mínima: 8 caracteres.";
         Equal(work, VaultBase.Clean(work), "how passwords are handled is work, and stays");
+    }
+
+    public static void APasswordLabeledAnyWayIsCleaned()
+    {
+        foreach (var line in new[]
+        {
+            "Senha Wi-Fi: casa azul de praia", "Senha padrão: 123456", "Senha admin: Mudar@123", "Senha root: toor", "Senha provisória: Abc@2026",
+            "Senha Supabase: zz9900", "SENHA FTP: ftp1234", "Password Wi-Fi: blue house", "Password (staging): hunter2", "Senha (produção): abc123",
+            "Senha do Wi-Fi do escritório novo: casa azul", "Senha do servidor de produção nova: abc 123", "Esqueci a senha do banco: abc123",
+        })
+        {
+            var c = VaultBase.Clean(line + ". Fim.");
+            Check(c.EndsWith(": [removido]. Fim."), $"the value is gone, whatever its label: {c}");
+        }
+    }
+
+    public static void PhonesInAListAreCleaned()
+    {
+        var c = VaultBase.Clean("Telefones: 3241-5566/5567. Recepção 3241-5566/3241-5567. Fone 3241-5566,3241-5567. Cel 91234-5678/91234-5679. Dra. Ana 3241-5566/67.");
+        Equal("Telefones: [telefone]. Recepção [telefone]/[telefone]. Fone [telefone],[telefone]. Cel [telefone]/[telefone]. Dra. Ana [telefone].", c, "each phone of a list");
+        const string work = "Portas 5432 5433, resolução 2560 1440, de 2500-3000 reais por mês.";
+        Equal(work, VaultBase.Clean(work), "ports, screen sizes and amounts stay");
     }
 
     public static async Task AnAnswerWithNoBaseIsOutside()
@@ -411,6 +453,15 @@ static partial class Tests
         Equal("forte:RLS.:agenda,forte:App Router.:agenda,nenhuma::", string.Join(",", p.Requirements.Select(r => $"{r.Fit}:{r.How}:{string.Join("+", r.Notes)}")),
             "a real note as a link or a file is that note; a made-up one given as text, not a list, backs nothing");
         Equal("Uso RLS.", p.Questions[0].Draft, "a heading of a real note backs the draft");
+
+        var q = new InterviewPrep();
+        Check(PrepWork.Fill(q, "{\"cargo\":\"Dev\",\"requisitos\":[" +
+            "{\"requisito\":\"Postgres\",\"base\":\"forte\",\"como\":\"RLS.\",\"notas\":[\"agenda.md#Banco\"]}," +
+            "{\"requisito\":\"Next\",\"base\":\"forte\",\"como\":\"App Router.\",\"notas\":\"agenda, kafka\"}," +
+            "{\"requisito\":\"Kafka\",\"base\":\"forte\",\"como\":\"Usei Kafka.\",\"notas\":[{\"nota\":\"kafka-em-producao\"}]}," +
+            "{\"requisito\":\"Redis\",\"base\":\"forte\",\"como\":\"Cache.\",\"notas\":[5]}]}", ["agenda"]), "read");
+        Equal("forte:RLS.,forte:App Router.,nenhuma:,nenhuma:", string.Join(",", q.Requirements.Select(r => $"{r.Fit}:{r.How}")),
+            "a file with a heading, or several names in one text, are real notes; something else in their place backs nothing");
     }
 
     // MARK: Interface

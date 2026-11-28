@@ -83,9 +83,12 @@ public static class MeetingPeople
     // Lower case, no accents (Key): thanking, which comes after someone spoke; what asks someone to
     // speak, right after their name.
     const string Thanks = @"\b(?:thank you|thanks|thank|obrigad[oa]s?|valeu|gracias|merci|danke)";
-    const string Asks = @"can|could|would|will you|do you|did you|are you|have you|what|how|why|when|where|which|who|tell|walk|share|explain|describe|talk|give|show|introduce"
-        + @"|go ahead|your turn|over to you|the floor is yours|pode|poderia|voce pode|voce poderia|conta|conte|fala|fale|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|diz|qual|quais|como|por que|o que|quando|onde|sua vez|fique a vontade"
-        + @"|puedes|podrias|cuentanos|cuenta|adelante|tu peux|pourrais|a toi|a vous";
+    // Only requests: a question word without the question mark ("Maria, como eu disse…") or "fala"
+    // alone ("João, fala comigo depois") doesn't hand the word over.
+    const string Asks = @"can you|could you|would you|will you|can we|could we|do you|did you|are you|have you|tell us|tell me|walk us|share|explain|describe|talk about|give us|introduce"
+        + @"|go ahead|your turn|over to you|the floor is yours|pode|poderia|voce pode|voce poderia|conta pra|conta para|conte|fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente)"
+        + @"|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|sua vez|fique a vontade"
+        + @"|puedes|podrias|cuentanos|adelante|tu peux|pourrais|a toi|a vous";
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
@@ -122,19 +125,23 @@ public static class MeetingPeople
         people.Count > 0 ? Clean(text) is { } c ? Match(c, people) : null : Shaped(text);
 
     /// A line shaped like a name ("Priya Nair", "Carlos"): capitalised words, at most four, with no
-    /// ending mark. One common word ("Yes", "Resumindo: …") isn't one: it stays in the turn it is in.
+    /// ending mark. A common word or phrase ("Yes", "Thank You", "Resumindo: …") isn't one: it stays
+    /// in the turn it is in.
     static string? Shaped(string text) =>
-        Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ') is { Length: <= 4 } w && !(w.Length == 1 && Common.Contains(Key(n))) ? n : null;
+        Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ').Length <= 4 && !Common.Contains(Key(n)) ? n : null;
 
-    // Lower case, no accents (Key): words a caption line may be on its own that no one is called.
+    // Lower case, no accents (Key): what a caption line may say on its own that no one is called.
     static readonly HashSet<string> Common = new(StringComparer.Ordinal)
     {
         "yes", "yeah", "yep", "no", "nope", "ok", "okay", "right", "sure", "great", "cool", "nice", "perfect", "exactly", "absolutely",
+        "correct", "agreed", "sorry", "true", "indeed", "totally", "definitely", "awesome", "thank you", "of course", "no problem", "got it",
         "thanks", "so", "well", "hello", "hi", "hey", "alright", "anyway", "basically", "summary", "note", "question", "answer", "important",
-        "nota", "obs", "pergunta", "resposta", "importante",
+        "nota", "obs", "pergunta", "resposta", "importante", "atencao", "cuidado", "aviso", "dica", "exemplo", "observacao", "resumo", "conclusao",
         "sim", "nao", "isso", "certo", "beleza", "claro", "exato", "exatamente", "resumindo", "enfim", "entao", "bom", "otimo", "perfeito",
-        "legal", "ta", "oi", "ola", "obrigado", "obrigada", "valeu", "pois", "tipo", "olha",
-        "si", "vale", "bueno", "gracias", "oui", "non", "merci", "ja", "nein", "danke", "also", "gut",
+        "legal", "ta", "oi", "ola", "obrigado", "obrigada", "valeu", "pois", "tipo", "olha", "verdade", "fechado", "uhum", "aham", "combinado",
+        "tranquilo", "show", "massa", "opa", "desculpa", "desculpe", "com certeza", "tudo bem", "tudo certo", "pois e", "por favor", "muito obrigado",
+        "muito obrigada", "muito bem", "bom dia", "boa tarde", "boa noite",
+        "si", "vale", "bueno", "gracias", "claro que si", "oui", "non", "merci", "ja", "nein", "danke", "also", "gut",
     };
 
     // The label a meeting app gives the user's own captions.

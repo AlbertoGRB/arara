@@ -218,7 +218,6 @@ public static class PrepWork
         List<string> Links(JsonNode? n) =>
             Cites(n).Select(s => known.FirstOrDefault(k => k.Equals(s, StringComparison.OrdinalIgnoreCase))).OfType<string>().Distinct().ToList();
         prep.Role = Str(o["cargo"])?.Trim() ?? "";
-        bool Cited(JsonNode? n) => Cites(n).Count > 0;
         prep.Requirements = Items(o["requisitos"]).Select(r =>
         {
             var links = Links(r["notas"]);
@@ -243,12 +242,26 @@ public static class PrepWork
 
     static IEnumerable<JsonObject> Items(JsonNode? n) => n is JsonArray a ? a.OfType<JsonObject>() : [];
 
-    /// The notes an item cites, by name: a list or a single one; "[[agenda|Agenda]]", "agenda.md",
-    /// "agenda#Banco" and "agenda › Banco" all cite "agenda".
+    /// The notes an item cites, by name: a list, or one text with them separated by commas;
+    /// "[[agenda|Agenda]]", "agenda.md", "agenda.md#Banco" and "agenda › Banco" all cite "agenda".
     static List<string> Cites(JsonNode? n) =>
         (n is JsonArray a ? a.Select(Str) : new[] { Str(n) }).OfType<string>()
-            .Select(s => Regex.Replace(Regex.Replace(s.Split(" › ")[0].Trim(), @"^\[\[|\]\]$", ""), @"\|.*$|#(?=[^\s.]).*$|\.md$", "", RegexOptions.IgnoreCase).Trim())
+            .SelectMany(s => n is JsonArray ? [s] : s.Split([',', ';']))
+            .Select(s => s.Split(" › ")[0].Trim())
+            .Select(s => Regex.Replace(s, @"^\[\[|\]\]$", ""))
+            .Select(s => Regex.Replace(s, @"\|.*$|#(?=[^\s.]).*$", ""))
+            .Select(s => Regex.Replace(s, @"\.md$", "", RegexOptions.IgnoreCase).Trim())
             .Where(s => s.Length > 0).ToList();
+
+    /// It cited something: names, or anything in their place ([{"nota": …}], 5). Whatever isn't a
+    /// note it was given backs nothing.
+    static bool Cited(JsonNode? n) => n switch
+    {
+        JsonArray a => a.Any(x => x is not null && (Str(x) is not { } t || t.Trim().Length > 0)),
+        JsonValue v => Str(v) is not { } t || t.Trim().Length > 0,
+        JsonObject => true,
+        _ => false,
+    };
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// The note in the vault: the company with its sources, the job's map, the questions with

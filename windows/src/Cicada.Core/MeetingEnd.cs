@@ -38,18 +38,28 @@ public sealed class MeetingEndWatch
     public DateTimeOffset LastSpeech { get; private set; }
     /// Meeting apps seen in a call during this meeting (id → name).
     public Dictionary<string, string> InCall { get; private set; } = [];
-    // Messengers that took the mic with a browser already in the call (fork, 010): a voice message
-    // or a clip in the middle of a Meet call, not the call. One that took it on its own is a call.
+    // Messengers that took the mic once a browser had been on it in this meeting, or with it (fork,
+    // 010): a voice message or a clip in the middle of a Meet call, not the call. One that took it
+    // before any browser is a call. When it can't be told, it is a clip: ending a Meet call in the
+    // middle is worse than a WhatsApp call ending by silence.
     readonly HashSet<string> clips = [];
+    bool browserSeen;
 
     void Add(IReadOnlyDictionary<string, string> calls)
     {
-        var browser = InCall.Keys.Any(MicUse.IsBrowser);
+        browserSeen |= calls.Keys.Any(MicUse.IsBrowser);
         foreach (var (id, name) in calls)
         {
-            if (browser && MicUse.IsMessenger(id) && !InCall.ContainsKey(id)) clips.Add(id);
+            if (browserSeen && MicUse.IsMessenger(id) && !InCall.ContainsKey(id)) clips.Add(id);
             InCall[id] = name;
         }
+    }
+
+    void ForgetBrowsers()
+    {
+        InCall = InCall.Where(c => App(c.Key)).ToDictionary();
+        clips.Clear();
+        browserSeen = false;
     }
 
     bool App(string id) => !MicUse.IsBrowser(id) && !clips.Contains(id);
@@ -70,8 +80,7 @@ public sealed class MeetingEndWatch
         else if (Waiting is { Reason.Kind: "browser" } p && now >= p.Deadline.AddSeconds(Settings.LateWords - Settings.AppGrace))
         {
             Waiting = null;
-            InCall = InCall.Where(c => App(c.Key)).ToDictionary();
-            clips.Clear();
+            ForgetBrowsers();
         }
     }
 
@@ -82,6 +91,7 @@ public sealed class MeetingEndWatch
         LastSpeech = now;
         InCall = [];
         clips.Clear();
+        browserSeen = false;
     }
 
     /// `calls`: meeting apps reading a microphone now. `said`: the meeting has lines. One without
