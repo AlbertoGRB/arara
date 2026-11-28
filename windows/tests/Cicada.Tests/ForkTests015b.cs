@@ -110,14 +110,14 @@ static partial class Tests
     public static void TheHomeSaysWhereThingsStand()
     {
         var ok = Rows015();
-        Equal("Pronto para a chamada", HomeState.Title(false, 0, ok), "all green");
+        Equal("Pronto para a chamada", HomeState.Title(false, ok), "all green");
         Equal("As 8 conexões estão em verde.", HomeState.Line(ok), "all green, the line");
         Equal("Pronto", HomeState.Status(ok), "all green, the menu's status");
         Equal(Connections.State.Ok, HomeState.Worst(ok), "green dot");
         Equal(0, HomeState.Attention(ok).Count, "nothing needs attention");
 
         var warn = Rows015(("Voz traduzida", Connections.State.Warn), ("Saída da voz", Connections.State.Warn));
-        Equal("Pronto para a chamada", HomeState.Title(false, 0, warn), "warnings don't stop the call");
+        Equal("Pronto para a chamada", HomeState.Title(false, warn), "warnings don't stop the call");
         Equal("6 de 8 conexões em verde. Os 2 avisos não impedem a chamada.", HomeState.Line(warn), "two warnings");
         Equal("Pronto · 2 avisos", HomeState.Status(warn), "two warnings, the menu");
         Equal(Connections.State.Warn, HomeState.Worst(warn), "amber dot");
@@ -128,7 +128,7 @@ static partial class Tests
         Equal("Pronto · 1 aviso", HomeState.Status(one), "one warning, the menu");
 
         var fail = Rows015(("Voz traduzida", Connections.State.Warn), ("Ouvir e traduzir", Connections.State.Fail));
-        Equal("Falta configurar", HomeState.Title(false, 0, fail), "a red one");
+        Equal("Falta configurar", HomeState.Title(false, fail), "a red one");
         Equal("Ouvir e traduzir está em vermelho e impede a chamada.", HomeState.Line(fail), "one red");
         Equal("Falta configurar · 1 conexão", HomeState.Status(fail), "one red, the menu");
         Equal(Connections.State.Fail, HomeState.Worst(fail), "red dot");
@@ -138,9 +138,8 @@ static partial class Tests
         Equal("2 conexões em vermelho impedem a chamada: Ouvir e traduzir, Seu microfone.", HomeState.Line(two), "two red");
         Equal("Falta configurar · 2 conexões", HomeState.Status(two), "two red, the menu");
 
-        Equal("Ouvindo agora", HomeState.Title(true, 0, fail), "listening wins");
-        Equal("Ouvindo agora", HomeState.Title(true, 2, ok), "listening wins over the first steps too");
-        Equal("Falta configurar", HomeState.Title(false, 2, ok), "first steps left");
+        Equal("Ouvindo agora", HomeState.Title(true, fail), "listening wins");
+        Equal("Ouvindo agora", HomeState.Title(true, ok), "listening, all green");
 
         var prep = new InterviewPrep
         {

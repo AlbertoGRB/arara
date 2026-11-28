@@ -176,7 +176,7 @@ sealed partial class SettingsView : Border
 
     FrameworkElement UpdateControl()
     {
-        if (app.Updates.Feed is null) return Ui.Helper("Automatic updates are off in this build.");
+        if (app.Updates.Feed is null) return Ui.Helper("Esta versão não se atualiza sozinha.");
         if (app.Updates.Available is not null)
         {
             var install = Ui.Button(app.Updates.Available.Setup is null ? L("下载") : L("安装并重新打开"), app.InstallUpdate, Ui.Kind.Primary, height: 32);

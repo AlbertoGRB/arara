@@ -286,4 +286,17 @@ static partial class Tests
         Equal("nenhuma,forte,parcial", string.Join(",", p.Requirements.Select(r => r.Fit)), "a fit whose notes were all made up is none; one from the profile stays");
         Equal("agenda", string.Join(",", p.Requirements[1].Notes), "the note it was given");
     }
+
+    // MARK: Interface
+
+    public static void TheThreeStatusesAgree()
+    {
+        var warn = Rows015(("Voz traduzida", Connections.State.Warn), ("Saída da voz", Connections.State.Warn));
+        Check(!HomeState.Blocked(warn), "yellow ones don't stop the call");
+        Equal("Pronto para a chamada", HomeState.Title(false, warn), "the Início");
+        Check(HomeState.Status(warn).StartsWith("Pronto") && TrayText.Status(null, false, warn).StartsWith("Pronto"), "the menu's foot and the tray say the same");
+        var red = Rows015(("Ouvir e traduzir", Connections.State.Fail));
+        Check(HomeState.Blocked(red), "a red one does");
+        Check(HomeState.Title(false, red) == "Falta configurar" && HomeState.Status(red).StartsWith("Falta configurar") && TrayText.Status(null, false, red).StartsWith("Falta configurar"), "and all three say so");
+    }
 }

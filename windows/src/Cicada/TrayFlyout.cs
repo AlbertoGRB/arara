@@ -96,7 +96,7 @@ sealed class TrayFlyout : Window
     /// The time under the name and the meeting's countdown, without a rebuild.
     void Tick()
     {
-        if (statusText is not null) statusText.Text = TrayText.Status(ListeningFor(), app.AutoEnded, app.SetupLeft, Rows());
+        if (statusText is not null) statusText.Text = TrayText.Status(ListeningFor(), app.AutoEnded, Rows());
         if (endingText is not null && app.Ending is { } p) endingText.Text = LF("%lld 秒后结束会议并整理纪要", Controller.EndingLeft(p));
     }
 
@@ -117,9 +117,9 @@ sealed class TrayFlyout : Window
         endingText = null;
 
         var listening = ListeningFor() is not null;
-        statusText = Ui.Text(TrayText.Status(ListeningFor(), app.AutoEnded, app.SetupLeft, r), 13, Palette.Secondary, wrap: false);
+        statusText = Ui.Text(TrayText.Status(ListeningFor(), app.AutoEnded, r), 13, Palette.Secondary, wrap: false);
         System.Windows.Documents.Typography.SetNumeralAlignment(statusText, FontNumeralAlignment.Tabular);
-        var worst = app.SetupLeft > 0 ? Connections.State.Fail : HomeState.Worst(r);
+        var worst = HomeState.Worst(r);
         var status = Ui.Row(6, listening ? Ui.LiveDot(6) : Ui.Dot(SettingsView.StateColor(worst), 6), statusText);
         stack.Children.Add(Ui.Row(12, AppIcon.Small(40), Ui.Stack(1, Ui.Text(L("知了"), 17, Palette.Ink, Palette.Strong, wrap: false), status)));
 

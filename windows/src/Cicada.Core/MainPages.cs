@@ -137,10 +137,13 @@ public static class HomeState
 {
     static int Count(IReadOnlyList<Connections.Row> rows, Connections.State s) => rows.Count(r => r.State == s);
 
-    public static string Title(bool listening, int setupLeft, IReadOnlyList<Connections.Row> rows) =>
-        listening ? "Ouvindo agora"
-        : setupLeft > 0 || Count(rows, Connections.State.Fail) > 0 ? "Falta configurar"
-        : "Pronto para a chamada";
+    /// The one answer the Início's title, the menu's foot and the tray give: a red connection (the
+    /// AI key among them) stops the call; yellow ones and the first run's tour (the test sound, the
+    /// sample) don't.
+    public static bool Blocked(IReadOnlyList<Connections.Row> rows) => Count(rows, Connections.State.Fail) > 0;
+
+    public static string Title(bool listening, IReadOnlyList<Connections.Row> rows) =>
+        listening ? "Ouvindo agora" : Blocked(rows) ? "Falta configurar" : "Pronto para a chamada";
 
     /// The line under the title: the Conexões in a sentence.
     public static string Line(IReadOnlyList<Connections.Row> rows)
@@ -174,10 +177,10 @@ public static class HomeState
 public static class TrayText
 {
     /// Under the name: "Pronto · não está ouvindo", or "Ouvindo · 01:48" with the seconds heard.
-    public static string Status(double? listeningFor, bool autoEnded, int setupLeft, IReadOnlyList<Connections.Row> rows)
+    public static string Status(double? listeningFor, bool autoEnded, IReadOnlyList<Connections.Row> rows)
     {
         if (listeningFor is { } t) return "Ouvindo · " + Languages.Clock(t);
-        var head = setupLeft > 0 || rows.Any(r => r.State == Connections.State.Fail) ? "Falta configurar" : "Pronto";
+        var head = HomeState.Blocked(rows) ? "Falta configurar" : "Pronto";
         return head + (autoEnded ? " · a reunião encerrou sozinha" : " · não está ouvindo");
     }
 

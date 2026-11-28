@@ -429,6 +429,7 @@ sealed class NotesWindow : Window
         var session = listen.SessionId is { } id ? app.Store.Get(id) : null;
         var lines = session?.Lines ?? [];
         var stack = new StackPanel();
+        FrameworkElement? head = null;
         if (lines.Count == 0)
         {
             stack.Children.Add(Ui.Text(listen.Listening ? L("等有人说话") : "Clique em \"Começar a ouvir\": a fala da chamada aparece aqui, traduzida", 15, Brushes.White, listen.Listening ? FontWeights.Bold : FontWeights.Normal));
@@ -445,7 +446,7 @@ sealed class NotesWindow : Window
             if (!turn.Mine && voices && turn.Voice is { } v) Renamable(who, () => app.RenameVoice(this, session!.Id, v));
             var whoRow = Ui.Row(8, who);
             whoRow.Children.Add(Gap(Ui.Text(listen.Listening && listen.Pending > 0 ? L("正在说") : Languages.Clock(line.T), 13, Palette.NightText, wrap: false), 8));
-            stack.Children.Add(whoRow);
+            head = whoRow;
             foreach (var earlier in turn.Lines.Take(turn.Lines.Count - 1))
             {
                 var said = Ui.Text(earlier.Dst ?? earlier.Shown, 15, Brushes.White);
@@ -457,8 +458,24 @@ sealed class NotesWindow : Window
             big.LineHeight = 25;
             stack.Children.Add(Gap(big, 6, top: true));
         }
-        return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 16), Child = stack, MinHeight = 96 };
+        // A long turn doesn't push the suggestion out of the window: the card stops at LiveMost and
+        // keeps who speaks and the newest sentence in view; the wheel goes back to the earlier ones.
+        var view = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Content = stack };
+        stack.SizeChanged += (_, _) => view.ScrollToEnd();
+        view.Loaded += (_, _) => view.ScrollToEnd();
+        UIElement card = view;
+        if (head is not null)
+        {
+            var dock = new DockPanel();
+            DockPanel.SetDock(head, Dock.Top);
+            dock.Children.Add(head); dock.Children.Add(view);
+            card = dock;
+        }
+        return new Border { Background = Palette.Night, CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 14, 18, 16), Child = card, MinHeight = 96, MaxHeight = LiveMost };
     }
+
+    /// The live card's most height: the suggestion under it keeps its room (PanelFrame).
+    const double LiveMost = 230;
 
     /// Fork (spec 012): who speaks is a link that asks for their name, or corrects the AI's.
     internal static void Renamable(TextBlock who, Action rename)

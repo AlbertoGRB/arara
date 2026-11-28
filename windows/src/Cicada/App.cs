@@ -503,7 +503,10 @@ sealed class Controller
         var micItem = Item(L("麦克风"), () => SetMic(!MicOn));
         micItem.IsCheckable = true; micItem.IsChecked = MicOn;
         menu.Items.Add(micItem);
-        menu.Items.Add(Settings.View == "subtitles" ? Item("Esconder a barra de legendas", () => SetView("notes")) : Item("Mostrar a barra de legendas", () => SetView("subtitles")));
+        // A setting, shown as one (the bar only shows while listening): checked when it is on.
+        var barItem = Item("Barra de legendas ao ouvir", () => SetView(Settings.View == "subtitles" ? "notes" : "subtitles"));
+        barItem.IsCheckable = true; barItem.IsChecked = Settings.View == "subtitles";
+        menu.Items.Add(barItem);
         menu.Items.Add(new Separator());
         if (Updates.Available is { } update) menu.Items.Add(Item(LF("有新版本 %@", update.Version), InstallUpdate, ink: Palette.AccentText));
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
@@ -1061,7 +1064,8 @@ sealed class Controller
     {
         if (!Listen.Listening || Settings.ToldStillListening) return;
         Settings.ToldStillListening = true; Settings.Save();
-        Toast(L("知了还在听"), L("点任务栏右下角的知了图标再打开纪要。"), ShowNotes);
+        // Fork: the window it reopens is the call window, not the notes.
+        Toast(L("知了还在听"), "Clique no ícone do Copiloto na bandeja para abrir a janela da chamada de novo.", ShowNotes);
     }
 
     /// The onboarding sample: heard straight from the file (Cicada's own sound is left out of

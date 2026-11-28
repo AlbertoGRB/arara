@@ -215,19 +215,30 @@ sealed partial class MainWindow
         var now = DateTimeOffset.Now;
         var recent = app.Store.All().Take(3).ToList();
         var voices = app.Settings.SpeakerVoices;
-        var key = string.Join("|", listening, app.SetupLeft, prep?.Id, app.Settings.Target, app.MicOn,
+        // The call line of the card while listening ("Zoom · som chegando"): it changes seldom.
+        var call = "";
+        if (listening) { var heard = app.LiveLine(); call = $"{heard.State}:{heard.Text}"; }
+        var key = string.Join("|", listening, call, app.SetupLeft, prep?.Id, app.Settings.Target, app.MicOn,
             string.Join(",", r.Select(x => $"{x.Id}:{x.State}:{x.Detail}")),
             string.Join(",", recent.Select(s => $"{s.Id}:{SessionStore.DisplayTitle(s)}:{MeetingList.Company(s)}:{MeetingList.Line(s, now, IsLive(s), voices, day: true)}")));
         if (key == homeKey && homeView is not null && pageHost.Content == homeView) return;
         homeKey = key;
         homeClock = null;
         var body = new StackPanel { MaxWidth = 960, Margin = new Thickness(48, 44, 48, 48) };
-        body.Children.Add(Ui.Text(HomeState.Title(listening, app.SetupLeft, r), 30, Palette.Ink, FontWeights.Bold));
+        body.Children.Add(Ui.Text(HomeState.Title(listening, r), 30, Palette.Ink, FontWeights.Bold));
         var line = new TextBlock { FontSize = 15, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap, FontFamily = Palette.Font, Margin = new Thickness(0, 6, 0, 0) };
         line.Inlines.Add(new Run(HomeState.Line(r) + " "));
         line.Inlines.Add(Link("Ver conexões", OpenConnections));
         body.Children.Add(line);
-        body.Children.Add(Spaced(app.SetupLeft > 0 && !listening ? Checklist() : StartCard(listening), 24, top: true));
+        // The first run with a red step (the AI key): its checklist in place of the button. With
+        // only the tour left (the test sound, the sample), the button, and the steps under it.
+        var firstRun = !listening && app.SetupLeft > 0;
+        if (firstRun && HomeState.Blocked(r)) body.Children.Add(Spaced(Checklist(), 24, top: true));
+        else
+        {
+            body.Children.Add(Spaced(StartCard(listening), 24, top: true));
+            if (firstRun) body.Children.Add(Spaced(Checklist(), 16, top: true));
+        }
         var pair = new Grid { Margin = new Thickness(0, 24, 0, 0) };
         pair.ColumnDefinitions.Add(new ColumnDefinition());
         pair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
