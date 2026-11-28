@@ -88,6 +88,16 @@ static partial class Tests
         Check(service.Sent.Count > asked, "after the minute the principal is asked again");
     }, () => new HttpResponseMessage(HttpStatusCode.InternalServerError));
 
+    public static Task ANewKeyOrTestEndsTheRest() => WithOwnVoice(async (service, _, _, engine) =>
+    {
+        engine.Now = () => new DateTime(2026, 11, 27, 12, 0, 0, DateTimeKind.Utc);
+        await engine.Voice("Good morning.", "en", new Sink());
+        var asked = service.Sent.Count;
+        engine.Fresh();
+        await engine.Voice("Next one.", "en", new Sink());
+        Check(service.Sent.Count > asked, "after a key change or a test, the principal is asked at once");
+    }, () => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
     public static void AWordInMyLanguageBreaksThePairOfShortOnes()
     {
         var r = new ReplyLanguage();
@@ -172,11 +182,18 @@ static partial class Tests
         Equal("Priya Nair|We use Kotlin mostly.",
             Said(MeetingPeople.Pairs(["Priya Nair", "We use Kotlin mostly.", "Alberto Gabriel (Você)", "I work with dotnet mostly."], [])),
             "without a list, the user's own tile");
+        Equal("Maria Silva|So what is your main stack today;Maria Silva|Resumindo: we need dotnet and React",
+            Said(MeetingPeople.Pairs(["Maria Silva", "So what is your main stack today", "Yes", "Resumindo: we need dotnet and React"], People013)),
+            "a short line in her captions stays hers");
     }
 
     public static void TheWordHandedByNameSkipsThanks()
     {
         Equal(null, MeetingPeople.Addressed("Maria, thanks for that.", People013), "thanking her after she spoke");
+        Equal(null, MeetingPeople.Addressed("Maria, muito obrigado.", People013), "in Portuguese too");
+        Equal(null, MeetingPeople.Addressed("Maria, that was great.", People013), "nor praising her");
+        Equal("Maria Silva", MeetingPeople.Addressed("Maria, what do you think?", People013), "asking her is handing her the word");
+        Equal("Maria Silva", MeetingPeople.Addressed("Maria, go ahead please.", People013), "and so is a hand-over");
         Equal("João Souza", MeetingPeople.Addressed("joao, can you share your screen?", People013), "without the accent nor a capital");
         Equal("João Souza", MeetingPeople.Addressed("Over to you, Joao.", People013), "handing over without the accent");
     }
@@ -209,17 +226,31 @@ static partial class Tests
         Equal("WhatsApp", w.Waiting?.Reason.Name, "a WhatsApp call on still ends when it hangs up");
     }
 
+    public static void AVoiceMessageDoesntEndABrowsersCall()
+    {
+        var both = new Dictionary<string, string> { ["chrome.exe"] = "Chrome", ["5319275a.whatsappdesktop"] = "WhatsApp" };
+        var w = Watch();
+        w.Tick(At(10), Chrome, true);
+        Equal(null, w.Tick(At(20), both, true), "a voice message in the middle of a Meet call");
+        Equal(null, w.Tick(At(30), Chrome, true), "the message is sent");
+        Equal(null, w.Waiting, "the call goes on");
+        w.Tick(At(40), NoCalls, true);
+        Equal(MeetingEndWatch.Reason.BrowserLeft("Chrome"), w.Waiting?.Reason, "Meet hangs up: a browser's end, so talk going on keeps it");
+    }
+
     // MARK: Base, registro e preparação
 
     public static void PersonalDataInOtherShapesIsCleaned()
     {
-        var c = VaultBase.Clean("CPF 12345678909 e 123456789-09. Ligar 91234-5678 ou 3123 4567. " +
+        var c = VaultBase.Clean("CPF 12345678909 e 123456789-09. Ligar 91234-5678, Tel 3123 4567. " +
             "Supabase sbp_" + "0123456789abcdef0123456789abcdef01234567, Google AIza" + "SyA1234567890abcdefghijklmnopqrstuv, " +
-            "projeto 3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f. Senha do banco: \"minha senha forte\".");
-        foreach (var gone in new[] { "12345678909", "123456789-09", "91234", "3123 4567", "sbp_", "AIzaSy", "3f2b8c1e", "minha senha forte" })
+            "projeto 3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f. Senha do banco: \"minha senha forte\".\n" +
+            "Wi-Fi do escritório, senha: casa azul de praia. Depois ligar.");
+        foreach (var gone in new[] { "12345678909", "123456789-09", "91234", "3123 4567", "sbp_", "AIzaSy", "3f2b8c1e", "minha senha forte", "casa azul de praia" })
             Check(!c.Contains(gone), $"{gone} is gone: {c}");
-        Check(c.Contains("Senha do banco: [removido]"), $"says what was there: {c}");
-        const string work = "Entre 2025-2026 a agenda teve 1.200 clientes, na versão 10.0.404, de 26/11/2026; o plano vai de 2019 a 2026, com 40 migrações.";
+        Check(c.Contains("Senha do banco: [removido]") && c.Contains("senha: [removido]. Depois ligar."), $"says what was there, and the next sentence stays: {c}");
+        const string work = "Entre 2025-2026 a agenda teve 1.200 clientes, na versão 10.0.404, de 26/11/2026; o plano vai de 2019 a 2026, com 40 migrações. " +
+            "Atende de 2000-5000 pacientes, com chaves de 2048 4096 bits e token: JWT em cookie.";
         Equal(work, VaultBase.Clean(work), "the numbers of the work stay");
     }
 
@@ -285,6 +316,18 @@ static partial class Tests
         Check(PrepWork.Fill(p, json, ["agenda"]), "read");
         Equal("nenhuma,forte,parcial", string.Join(",", p.Requirements.Select(r => r.Fit)), "a fit whose notes were all made up is none; one from the profile stays");
         Equal("agenda", string.Join(",", p.Requirements[1].Notes), "the note it was given");
+    }
+
+    public static void WhatMadeUpNotesBackIsntShown()
+    {
+        var p = new InterviewPrep();
+        var json = "{\"cargo\":\"Dev\",\"requisitos\":[{\"requisito\":\"Kafka\",\"base\":\"forte\",\"como\":\"Usei Kafka por 3 anos.\",\"notas\":[\"kafka-em-producao\"]}]," +
+            "\"perguntas\":[{\"pergunta\":\"Como você usa Kafka?\",\"rascunho\":\"Uso Kafka há 3 anos.\",\"notas\":[\"kafka-em-producao\"]}," +
+            "{\"pergunta\":\"Como é o seu banco?\",\"rascunho\":\"Uso RLS.\",\"notas\":[\"agenda › Banco\"]}," +
+            "{\"pergunta\":\"Por que esta empresa?\",\"rascunho\":\"Gosto do produto.\",\"notas\":[]}]}";
+        Check(PrepWork.Fill(p, json, ["agenda"]), "read");
+        Equal("", p.Requirements[0].How, "no \"como\" from notes that don't exist");
+        Equal("|Uso RLS.|Gosto do produto.", string.Join("|", p.Questions.Select(q => q.Draft)), "nor a draft; one backed by a real note, or citing none, stays");
     }
 
     // MARK: Interface

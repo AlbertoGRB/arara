@@ -274,7 +274,7 @@ sealed partial class MainWindow
         // The services that write it, as they are now: the suggestions' principal and reserve.
         var writes = app.Services.Suggest.Chain().Select(c => c.Provider.Id == "custom" ? Strings.L(c.Provider.Name) : c.Provider.Name).ToList();
         var where = writes switch { [] => "o serviço de IA das sugestões", [var one] => one, [var main, var reserve, ..] => $"{main} (reserva: {reserve})" };
-        var research = app.Services.For("openai").Usable ? " A pesquisa da empresa vai para a OpenAI." : "";
+        var research = app.Services.For("openai").Usable ? " Para a pesquisa, a empresa e o começo do texto da vaga vão para a OpenAI." : "";
         body.Children.Add(Spaced(Ui.Text($"O texto da vaga, a empresa, o seu perfil e os trechos das notas que combinam com a vaga vão para {where}, como nas sugestões.{research}", 13, Palette.Secondary), 8, top: true));
         var go = Ui.Button(prepWorking ? "Preparando…" : "Preparar", () => _ = Prepare(), Ui.Kind.Primary, height: 40);
         // Nothing is looked up during a call (spec 014): preparing waits for the call to end.

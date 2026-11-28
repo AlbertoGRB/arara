@@ -224,15 +224,18 @@ public static class PrepWork
         {
             var links = Links(r["notas"]);
             var fit = Str(r["base"])?.Trim().ToLowerInvariant() is "forte" or "parcial" ? Str(r["base"])!.Trim().ToLowerInvariant() : "nenhuma";
-            // It cited notes, and none of them is among those it was given: nothing backs the fit.
-            if (links.Count == 0 && Cited(r["notas"])) fit = "nenhuma";
-            return new PrepRequirement { Text = Str(r["requisito"])?.Trim() ?? "", Fit = fit, How = Str(r["como"])?.Trim() ?? "", Notes = links };
+            var how = Str(r["como"])?.Trim() ?? "";
+            // It cited notes, and none of them is among those it was given: nothing backs the fit,
+            // nor what it says the user has.
+            if (links.Count == 0 && Cited(r["notas"])) { fit = "nenhuma"; how = ""; }
+            return new PrepRequirement { Text = Str(r["requisito"])?.Trim() ?? "", Fit = fit, How = how, Notes = links };
         }).Where(r => r.Text.Length > 0).Take(12).ToList();
-        prep.Questions = Items(o["perguntas"]).Select(q => new PrepQuestion
+        prep.Questions = Items(o["perguntas"]).Select(q =>
         {
-            Question = Str(q["pergunta"])?.Trim() ?? "",
-            Draft = Str(q["rascunho"])?.Trim() ?? "",
-            Notes = Links(q["notas"]),
+            var links = Links(q["notas"]);
+            // The same for a draft: notes made up, no draft ("Sem base nas suas notas: veja Lacunas").
+            var draft = links.Count == 0 && Cited(q["notas"]) ? "" : Str(q["rascunho"])?.Trim() ?? "";
+            return new PrepQuestion { Question = Str(q["pergunta"])?.Trim() ?? "", Draft = draft, Notes = links };
         }).Where(q => q.Question.Length > 0).Take(12).ToList();
         prep.Gaps = Items(o["lacunas"]).Select(g => new PrepGap { Topic = Str(g["tema"])?.Trim() ?? "", Study = Str(g["estudar"])?.Trim() ?? "" })
             .Where(g => g.Topic.Length > 0).Take(15).ToList();

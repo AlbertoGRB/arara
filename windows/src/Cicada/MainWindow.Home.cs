@@ -23,7 +23,7 @@ sealed partial class MainWindow
     readonly ContentControl navFoot = new();
     // Rebuilt only when what they say changes: a rebuild between press and release loses the click.
     string? navKey, footKey, homeKey;
-    TextBlock? footClock, homeClock;
+    TextBlock? footClock, homeClock, homeCall;
     FrameworkElement? homeView;
     // Made the first time Configurações opens; it keeps its section and what is being typed.
     SettingsView? settingsView;
@@ -80,6 +80,8 @@ sealed partial class MainWindow
         var clock = listening is null ? null : "Ouvindo · " + Languages.Clock((DateTimeOffset.Now - listening.StartedAt).TotalSeconds);
         if (clock is not null && footClock is not null) footClock.Text = clock;
         if (clock is not null && homeClock is not null) homeClock.Text = clock;
+        // The call line's words ("sem som da chamada há 12 s") change every second: set in place.
+        if (listening is not null && homeCall is not null) homeCall.Text = CallWindowText.CallLabel(app.LiveLine().Text);
         // A device or a key that changed shows within a few seconds, without a store change.
         if ((DateTime.UtcNow - rowsAt).TotalSeconds >= 5) { Rows(fresh: true); Nav(); if (page == "inicio") ShowHome(); }
     }
@@ -215,15 +217,14 @@ sealed partial class MainWindow
         var now = DateTimeOffset.Now;
         var recent = app.Store.All().Take(3).ToList();
         var voices = app.Settings.SpeakerVoices;
-        // The call line of the card while listening ("Zoom · som chegando"): it changes seldom.
-        var call = "";
-        if (listening) { var heard = app.LiveLine(); call = $"{heard.State}:{heard.Text}"; }
+        // The call line's colour while listening; its words are set by Tick, they change every second.
+        var call = listening ? app.LiveLine().State.ToString() : "";
         var key = string.Join("|", listening, call, app.SetupLeft, prep?.Id, app.Settings.Target, app.MicOn,
             string.Join(",", r.Select(x => $"{x.Id}:{x.State}:{x.Detail}")),
             string.Join(",", recent.Select(s => $"{s.Id}:{SessionStore.DisplayTitle(s)}:{MeetingList.Company(s)}:{MeetingList.Line(s, now, IsLive(s), voices, day: true)}")));
         if (key == homeKey && homeView is not null && pageHost.Content == homeView) return;
         homeKey = key;
-        homeClock = null;
+        homeClock = homeCall = null;
         var body = new StackPanel { MaxWidth = 960, Margin = new Thickness(48, 44, 48, 48) };
         body.Children.Add(Ui.Text(HomeState.Title(listening, r), 30, Palette.Ink, FontWeights.Bold));
         var line = new TextBlock { FontSize = 15, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap, FontFamily = Palette.Font, Margin = new Thickness(0, 6, 0, 0) };
@@ -274,7 +275,8 @@ sealed partial class MainWindow
             var end = Ui.Button("Encerrar", app.RequestStop, Ui.Kind.Pale, Icons.Stop, 44);
             end.Margin = new Thickness(12, 0, 0, 0); end.VerticalAlignment = VerticalAlignment.Center;
             var said = app.LiveLine();
-            var call = Ui.Row(8, Ui.Dot(SettingsView.StateColor(said.State), 8), Ui.Text(CallWindowText.CallLabel(said.Text), 14, Palette.Body));
+            homeCall = Ui.Text(CallWindowText.CallLabel(said.Text), 14, Palette.Body);
+            var call = Ui.Row(8, Ui.Dot(SettingsView.StateColor(said.State), 8), homeCall);
             var hint = Ui.Text("A janela da chamada mostra o que a outra pessoa diz e a sugestão de resposta.", 13, Palette.Tertiary);
             var words = Ui.Stack(4, call, hint);
             words.Margin = new Thickness(20, 0, 0, 0); words.VerticalAlignment = VerticalAlignment.Center;

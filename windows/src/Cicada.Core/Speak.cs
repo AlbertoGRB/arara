@@ -345,6 +345,10 @@ public sealed class SpeakEngine
 
     bool Resting(string who) { lock (resting) return resting.TryGetValue(who, out var until) && until > Now(); }
 
+    /// The services or the voice changed, or the user tests the voice: every voice is tried in its
+    /// order again, none still resting from a failure before.
+    public void Fresh() { lock (resting) resting.Clear(); }
+
     void Rested(string who, bool spoke)
     {
         lock (resting)

@@ -168,11 +168,14 @@ public static class SpeakerLabels
     {
         var outp = new Dictionary<int, string>();
         if (s.VoiceNames is null && s.VoiceGuesses is null) return outp;
+        // Copies first: the namer may add to a live meeting's names on another thread.
+        var names = s.VoiceNames?.ToDictionary();
+        var guesses = s.VoiceGuesses?.ToDictionary();
         foreach (var (v, n) in VoiceNumbers(s.Lines))
         {
             var key = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (s.VoiceNames?.TryGetValue(key, out var mine) == true) { if (mine.Length > 0) outp[n] = mine; }
-            else if (s.VoiceGuesses?.TryGetValue(key, out var g) == true && (ai ? g.ForAi : g.Name) is { Length: > 0 } guess) outp[n] = guess;
+            if (names?.TryGetValue(key, out var mine) == true) { if (mine.Length > 0) outp[n] = mine; }
+            else if (guesses?.TryGetValue(key, out var g) == true && (ai ? g.ForAi : g.Name) is { Length: > 0 } guess) outp[n] = guess;
         }
         return outp;
     }

@@ -1241,6 +1241,8 @@ sealed class Controller
     public async Task<PreviewResult> Preview(string language)
     {
         previewing?.Stop();
+        // "Testar voz" tries the chosen voice first, whatever failed a minute ago.
+        Speak.Fresh();
         var speaker = new DeviceSpeaker(PreviewOut);
         PreviewResult result;
         if (!speaker.Ready) result = PreviewResult.NoSpeaker;
@@ -1677,6 +1679,7 @@ sealed class Controller
         Services.KeysChanged();
         Services.Hear.Reset();
         Services.Suggest.Reset();
+        Speak.Fresh();
         CheckFunctionServices();
         Changed();
     }

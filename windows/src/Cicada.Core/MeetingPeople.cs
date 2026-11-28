@@ -59,14 +59,16 @@ public static class MeetingPeople
 
     /// The participant someone hands the word to by name: "Maria, what do you think?", "Over to
     /// you, João", "Any questions, Ana?" Only names on the list count, by their first name, with or
-    /// without accents. "Thanks, Maria" and "Maria, thanks" don't: they come after Maria spoke.
+    /// without accents. "Thanks, Maria", "Maria, muito obrigado" and "Maria, that was great" don't:
+    /// they come after Maria spoke. A name first counts with a question or a hand-over ("go ahead").
     public static string? Addressed(string text, IReadOnlyList<string> people)
     {
         var t = Key(text);
+        if (Thanks.IsMatch(t)) return null;
         foreach (var p in people)
         {
             var first = Regex.Escape(Key(p).Split(' ')[0]);
-            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?](?!\s*(?:thanks|thank|obrigad|valeu|gracias|merci|danke))"
+            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?](?=.*(?:\?\s*$|go ahead|your turn|pode falar|sua vez|fique a vontade|adelante|a toi))"
                 + @"|\b(?:to you|with you|over to|com voce|para voce|contigo|a vous)[,\s]+" + first + @"\s*[.?!]*$"
                 + @"|,\s*" + first + @"\s*\?$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -74,6 +76,9 @@ public static class MeetingPeople
         }
         return null;
     }
+
+    // Thanking, anywhere in the line (lower case, no accents): said after someone spoke.
+    static readonly Regex Thanks = new(@"\b(?:thank|thanks|obrigad|valeu|gracias|merci|danke)", RegexOptions.CultureInvariant);
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
@@ -97,10 +102,10 @@ public static class MeetingPeople
                 outp.Add((said, colon.Groups[2].Value));
                 continue;
             }
-            if (colon.Success && Shaped(colon.Groups[1].Value) is not null) { who = null; continue; }
+            if (colon.Success && FullName(colon.Groups[1].Value)) { who = null; continue; }
             if (Me(t)) { who = null; continue; }
             if (Named(t, people) is { } name) { who = name; continue; }
-            if (people.Count > 0 && Shaped(t) is not null) { who = null; continue; }
+            if (people.Count > 0 && FullName(t)) { who = null; continue; }
             if (who is not null && Words(t).Count >= 2) outp.Add((who, t));
         }
         return outp;
@@ -112,6 +117,10 @@ public static class MeetingPeople
     /// A line shaped like a name: capitalised words, at most four, with no ending mark.
     static string? Shaped(string text) =>
         Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ').Length <= 4 ? n : null;
+
+    /// Someone else's name off the list, which ends the turn before it: two words at least ("Priya
+    /// Nair"), so a short line ("Yes", "Resumindo: …") stays in the turn it is in.
+    static bool FullName(string text) => Shaped(text) is { } n && n.Split(' ').Length >= 2;
 
     // The label a meeting app gives the user's own captions.
     static readonly HashSet<string> MeLabels = new(StringComparer.OrdinalIgnoreCase) { "you", "você", "voce", "eu", "me", "yo", "tú", "vous", "moi", "ich", "du" };

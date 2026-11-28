@@ -197,8 +197,12 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // "senha: x", "token = 'x'", and "Senha do banco: "minha senha forte"" (a few words before the colon, a quoted value with spaces).
-        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token|secret|senha|password|passwd|pwd)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
+        // A password, a few words before the colon allowed ("Senha do banco: minha senha forte"): the
+        // quoted value, or the rest of the sentence, spaces and all.
+        (new(@"(?im)\b(secret|senha|password|passwd|pwd)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`][^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
+        // A token or key: the value when it looks like one (8+ characters with a digit) or is quoted;
+        // "token: JWT em cookie" is how the work is done and stays.
+        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|(?=[^\s""'`]{8,})(?=[^\s""'`]*\d)[^\s""'`]+)"), "$1$2[removido]"),
         (new(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "[chave]"),
         (new(@"\b[A-Fa-f0-9]{32,}\b"), "[chave]"),
         (new(@"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{32,}\b"), "[chave]"),
@@ -207,8 +211,10 @@ public sealed class VaultBase
         (new(@"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"), "[CNPJ]"),
         (new(@"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"), "[CPF]"),
         (new(@"(?:\+?55[ \t]?)?\(?\b\d{2}\)?[ \t.-]?9?\d{4}[ \t.-]?\d{4}\b"), "[telefone]"),
-        // Without the area code ("91234-5678", "3123 4567"), but not a span of years ("2025-2026").
-        (new(@"(?<![\w.,/-])(?!(?:19|20)\d{2}[ \t.-](?:19|20)\d{2}\b)(?:9\d{4}|[2-5]\d{3})[ \t.-]\d{4}\b(?![.,/-]\d)"), "[telefone]"),
+        // Without the area code: a mobile ("91234-5678") anywhere; a landline ("3123 4567") only after
+        // a word that says it is a phone, so "2000-5000 pacientes" and "2048 4096 bits" stay.
+        (new(@"(?<![\w.,/$-])9\d{4}[ \t.-]\d{4}\b(?![.,/-]\d)"), "[telefone]"),
+        (new(@"(?i)\b(tel|telefone|fone|cel|celular|whats|whatsapp|zap|contato|ligar)\b([^\d\n]{0,12})[2-5]\d{3}[ \t.-]\d{4}\b(?![.,/-]\d)"), "$1$2[telefone]"),
     ];
 
     /// Keys, e-mails, CNPJ, CPF and phones out; a link keeps its address without its query.
