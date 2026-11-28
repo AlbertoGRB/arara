@@ -194,14 +194,21 @@ public sealed class VaultBase
         (new(@"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAKIA[A-Z0-9]{16}\b"), "[chave]"),
         (new(@"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[chave]"),
-        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token|secret|senha|password|passwd|pwd)\b([ \t]*[:=][ \t]*)[""'`]?[^\s""'`]+[""'`]?"), "$1$2[removido]"),
+        // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
+        (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
+        (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
+        // "senha: x", "token = 'x'", and "Senha do banco: "minha senha forte"" (a few words before the colon, a quoted value with spaces).
+        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token|secret|senha|password|passwd|pwd)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
+        (new(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "[chave]"),
         (new(@"\b[A-Fa-f0-9]{32,}\b"), "[chave]"),
         (new(@"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{32,}\b"), "[chave]"),
         (new(@"(https?://[^\s?#)\]]+)\?[^\s)\]]*"), "$1"),
         (new(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[e-mail]"),
         (new(@"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"), "[CNPJ]"),
-        (new(@"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), "[CPF]"),
+        (new(@"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"), "[CPF]"),
         (new(@"(?:\+?55[ \t]?)?\(?\b\d{2}\)?[ \t.-]?9?\d{4}[ \t.-]?\d{4}\b"), "[telefone]"),
+        // Without the area code ("91234-5678", "3123 4567"), but not a span of years ("2025-2026").
+        (new(@"(?<![\w.,/-])(?!(?:19|20)\d{2}[ \t.-](?:19|20)\d{2}\b)(?:9\d{4}|[2-5]\d{3})[ \t.-]\d{4}\b(?![.,/-]\d)"), "[telefone]"),
     ];
 
     /// Keys, e-mails, CNPJ, CPF and phones out; a link keeps its address without its query.

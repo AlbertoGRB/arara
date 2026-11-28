@@ -438,11 +438,12 @@ public sealed class FolderExporter
 
     sealed record Job(string Id, string Stem, string? Old, string Text, List<(string Key, string Text)> Gaps);
 
-    /// `Gaps`: the keys of the questions added to GapsFile with it.
+    /// `Gaps`: the keys of the questions added to GapsFile with it; null when the note couldn't be
+    /// written, so the meeting stays waiting and the next try (Retry) adds them.
     abstract record Outcome
     {
-        public sealed record Wrote(string Id, string Name, List<string> Gaps) : Outcome;
-        public sealed record Unchanged(string Id, List<string> Gaps) : Outcome;
+        public sealed record Wrote(string Id, string Name, List<string>? Gaps) : Outcome;
+        public sealed record Unchanged(string Id, List<string>? Gaps) : Outcome;
         public sealed record Stopped(Problem Problem) : Outcome;
     }
 
@@ -483,12 +484,11 @@ public sealed class FolderExporter
                 {
                     case Outcome.Wrote w:
                         State.Files[w.Id] = w.Name;
-                        State.Pending.Remove(w.Id);
                         State.LastFile = w.Name;
                         State.LastAt = DateTimeOffset.Now;
-                        State.Gaps.AddRange(w.Gaps);
+                        Gapped(w.Id, w.Gaps);
                         break;
-                    case Outcome.Unchanged u: State.Pending.Remove(u.Id); State.Gaps.AddRange(u.Gaps); break;
+                    case Outcome.Unchanged u: Gapped(u.Id, u.Gaps); break;
                     case Outcome.Stopped p: stopped = p.Problem; break;
                 }
             }
@@ -514,6 +514,14 @@ public sealed class FolderExporter
         }
     }
 
+    /// The meeting is written; done, unless its questions didn't reach the gaps note.
+    void Gapped(string id, List<string>? gaps)
+    {
+        if (gaps is null) return;
+        State.Pending.Remove(id);
+        State.Gaps.AddRange(gaps);
+    }
+
     static bool Same(string? a, string? b) => a is not null && b is not null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     /// On the worker. Stops at the first problem: the rest would fail the same way.
@@ -522,8 +530,8 @@ public sealed class FolderExporter
         if (Ensure(folder) is { } p) return [new Outcome.Stopped(p)];
         var output = new List<Outcome>();
         // After its meeting's file, so the line can link it. A gaps note that can't be written now
-        // leaves the keys out: the next write of the meeting tries again.
-        List<string> Gapped(Job job, string name)
+        // (open in another program) gives null: the meeting stays waiting and is tried again.
+        List<string>? Gapped(Job job, string name)
         {
             if (job.Gaps.Count == 0) return [];
             try
@@ -531,7 +539,7 @@ public sealed class FolderExporter
                 AppendGaps(folder, job.Gaps.Select(g => FolderExportFormat.GapLine(g.Text, name)));
                 return job.Gaps.Select(g => g.Key).ToList();
             }
-            catch (Exception e) { Log.Debug($"folder export: gaps not written ({e.GetType().Name})"); return []; }
+            catch (Exception e) { Log.Debug($"folder export: gaps not written ({e.GetType().Name})"); return null; }
         }
         foreach (var job in jobs)
         {

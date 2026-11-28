@@ -42,7 +42,8 @@ sealed partial class MainWindow
         var all = PrepStore.All();
         var form = prepNew || prepWorking || all.Count == 0;
         var chosen = form ? null : all.FirstOrDefault(p => p.Id == prepChosen) ?? all.FirstOrDefault(p => p.Id == app.ActivePrep?.Id) ?? all[0];
-        var key = string.Join("|", form, chosen?.Id, prepTab, prepWorking, prepStep, prepProblem, app.ActivePrep?.Id, string.Join(",", all.Select(p => p.Id)));
+        var key = string.Join("|", form, chosen?.Id, prepTab, prepWorking, prepStep, prepProblem, app.ActivePrep?.Id, string.Join(",", all.Select(p => p.Id)),
+            form && app.Listen.Listening, form ? string.Join(",", app.Services.Suggest.Chain().Select(c => c.Provider.Id)) : "");
         if (key == prepKey && prepView is not null && pageHost.Content == prepView) return;
         prepKey = key;
         if (chosen is not null) prepChosen = chosen.Id;
@@ -270,12 +271,18 @@ sealed partial class MainWindow
         body.Children.Add(Spaced(Free(prepCompanyField!), 6, top: true));
         body.Children.Add(Spaced(Ui.Text("Vaga", 14, Palette.Ink, FontWeights.SemiBold), 16, top: true));
         body.Children.Add(Spaced(Free(prepJobField!), 6, top: true));
-        body.Children.Add(Spaced(Ui.Text("O texto da vaga, a empresa, o seu perfil e os trechos das notas que combinam com a vaga vão para a OpenAI, como nas sugestões.", 13, Palette.Secondary), 8, top: true));
+        // The services that write it, as they are now: the suggestions' principal and reserve.
+        var writes = app.Services.Suggest.Chain().Select(c => c.Provider.Id == "custom" ? Strings.L(c.Provider.Name) : c.Provider.Name).ToList();
+        var where = writes switch { [] => "o serviço de IA das sugestões", [var one] => one, [var main, var reserve, ..] => $"{main} (reserva: {reserve})" };
+        var research = app.Services.For("openai").Usable ? " A pesquisa da empresa vai para a OpenAI." : "";
+        body.Children.Add(Spaced(Ui.Text($"O texto da vaga, a empresa, o seu perfil e os trechos das notas que combinam com a vaga vão para {where}, como nas sugestões.{research}", 13, Palette.Secondary), 8, top: true));
         var go = Ui.Button(prepWorking ? "Preparando…" : "Preparar", () => _ = Prepare(), Ui.Kind.Primary, height: 40);
-        go.IsEnabled = !prepWorking;
+        // Nothing is looked up during a call (spec 014): preparing waits for the call to end.
+        go.IsEnabled = !prepWorking && !app.Listen.Listening;
         var buttons = new List<UIElement> { go };
         if (cancel && !prepWorking) buttons.Add(Ui.Button("Cancelar", () => { prepNew = false; prepProblem = null; ShowPrepPage(); }, height: 40));
         body.Children.Add(Spaced(Ui.Row(8, [.. buttons]), 18, top: true));
+        if (app.Listen.Listening && !prepWorking) body.Children.Add(Spaced(Ui.Text("Enquanto o app ouve uma chamada, nada é pesquisado. Prepare antes ou depois da chamada.", 13, Palette.Secondary), 12, top: true));
         if (prepStep is not null) body.Children.Add(Spaced(Ui.Text(prepStep, 13, Palette.Secondary), 12, top: true));
         if (prepProblem is not null) body.Children.Add(Spaced(Ui.Text(prepProblem, 14, Palette.Danger), 12, top: true));
     }

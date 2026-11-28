@@ -340,7 +340,7 @@ public sealed class SessionStore
             var facts = new List<string>();
             if (a.Outside) facts.Add("**Fora do perfil**");
             facts.Add(a.Seconds.ToString("0.0", pt) + " s");
-            facts.Add(a.Notes is { Count: > 0 } notes ? "base: " + string.Join(", ", notes.Select(FolderExportFormat.Link)) : "base: só o perfil");
+            facts.Add(a.Notes is { Count: > 0 } notes ? "base: " + string.Join(", ", notes.Select(FolderExportFormat.Link)) : a.NoProfile ? "base: nenhuma" : "base: só o perfil");
             b.AppendLine(string.Join(" · ", facts)).AppendLine();
         }
         return b.ToString();

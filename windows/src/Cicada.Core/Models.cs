@@ -63,6 +63,8 @@ public sealed class SuggestionRecord
     /// Spec 012: the line the question was said in, so the file names who asked (by the name the
     /// voice has when it is written). Absent in older records.
     [JsonPropertyName("line")] public string? Line { get; set; }
+    /// Fase 6: there was no profile.md when it was answered, so the file doesn't say "só o perfil".
+    [JsonPropertyName("noProfile")] public bool NoProfile { get; set; }
     [JsonPropertyName("notes")] public List<string>? Notes { get; set; }
     [JsonPropertyName("outside")] public bool Outside { get; set; }
     [JsonPropertyName("problem")] public string? Problem { get; set; }

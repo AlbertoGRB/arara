@@ -208,4 +208,82 @@ static partial class Tests
         w.Tick(At(20), NoCalls, true);
         Equal("WhatsApp", w.Waiting?.Reason.Name, "a WhatsApp call on still ends when it hangs up");
     }
+
+    // MARK: Base, registro e preparação
+
+    public static void PersonalDataInOtherShapesIsCleaned()
+    {
+        var c = VaultBase.Clean("CPF 12345678909 e 123456789-09. Ligar 91234-5678 ou 3123 4567. " +
+            "Supabase sbp_" + "0123456789abcdef0123456789abcdef01234567, Google AIza" + "SyA1234567890abcdefghijklmnopqrstuv, " +
+            "projeto 3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f. Senha do banco: \"minha senha forte\".");
+        foreach (var gone in new[] { "12345678909", "123456789-09", "91234", "3123 4567", "sbp_", "AIzaSy", "3f2b8c1e", "minha senha forte" })
+            Check(!c.Contains(gone), $"{gone} is gone: {c}");
+        Check(c.Contains("Senha do banco: [removido]"), $"says what was there: {c}");
+        const string work = "Entre 2025-2026 a agenda teve 1.200 clientes, na versão 10.0.404, de 26/11/2026; o plano vai de 2019 a 2026, com 40 migrações.";
+        Equal(work, VaultBase.Clean(work), "the numbers of the work stay");
+    }
+
+    public static async Task AnAnswerWithNoBaseIsOutside()
+    {
+        var e = new SuggestEngine((_, _, _) => Task.FromResult("{\"pergunta\":\"Você já usou Kafka?\",\"resposta\":\"Usei Kafka em produção por anos.\",\"foraDoPerfil\":false}"),
+            () => null, notes: _ => ("", 0, [])) { CallId = () => "c" };
+        var (_, r) = await Kept009(e, () => e.Heard(Kubernetes009()));
+        Check(e.Current!.OutsideProfile && r.Outside, "no profile and no note: outside, whatever the model said");
+        Check(r.NoProfile, "and the record knows there was no profile");
+        var s = Call009();
+        s.Suggestions = [r];
+        Check(SessionStore.Markdown(s).Contains("base: nenhuma") && !SessionStore.Markdown(s).Contains("só o perfil"), "the file doesn't say \"só o perfil\"");
+    }
+
+    public static async Task AGapsNoteThatCantBeWrittenIsTriedAgain()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cicada-gaps-retry-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(dir, "Cicada");
+        Directory.CreateDirectory(folder);
+        var store = new SessionStore();
+        var s = store.Begin(new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.FromHours(-3)));
+        var gaps = Path.Combine(folder, FolderExportFormat.GapsFile);
+        File.WriteAllText(gaps, FolderExportFormat.GapsHeader);
+        try
+        {
+            store.Append(s.Id, Kubernetes009());
+            store.AddSuggestion(s.Id, Call009().Suggestions![0]);
+            store.End(s.Id, s.StartedAt.AddMinutes(20));
+            store.Rename(s.Id, "Entrevista");
+            var index = Path.Combine(dir, "FolderExport.json");
+            var ex = new FolderExporter(store, new AppSettings(), index) { Delay = TimeSpan.FromMilliseconds(20) };
+            ex.Choose(folder);
+            await ex.Idle();
+            using (new FileStream(gaps, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                ex.WriteAll();
+                await ex.Idle();
+            }
+            Check(!File.ReadAllText(gaps).Contains("Kubernetes"), "open in another program: not written");
+            Check(Json.Read<FolderExporter.Index>(File.ReadAllText(index))!.Pending.Contains(s.Id), "the meeting stays waiting");
+            ex.Retry();
+            await Task.Delay(800);
+            await ex.Idle();
+            Check(File.ReadAllText(gaps).Contains("Você já usou Kubernetes em produção?"), "tried again, the question is there");
+            var after = Json.Read<FolderExporter.Index>(File.ReadAllText(index))!;
+            Check(after.Gaps.Count == 1 && !after.Pending.Contains(s.Id), "and nothing waits");
+        }
+        finally
+        {
+            store.Delete(s.Id);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    public static void AFitNoNoteBacksIsNone()
+    {
+        var p = new InterviewPrep();
+        var json = "{\"cargo\":\"Dev\",\"requisitos\":[" +
+            "{\"requisito\":\"Kafka\",\"base\":\"forte\",\"como\":\"Usei Kafka.\",\"notas\":[\"kafka-em-producao\"]}," +
+            "{\"requisito\":\"Postgres\",\"base\":\"forte\",\"como\":\"RLS em todas as tabelas.\",\"notas\":[\"agenda › Banco\"]}," +
+            "{\"requisito\":\"C#\",\"base\":\"parcial\",\"como\":\"Do perfil.\",\"notas\":[]}]}";
+        Check(PrepWork.Fill(p, json, ["agenda"]), "read");
+        Equal("nenhuma,forte,parcial", string.Join(",", p.Requirements.Select(r => r.Fit)), "a fit whose notes were all made up is none; one from the profile stays");
+        Equal("agenda", string.Join(",", p.Requirements[1].Notes), "the note it was given");
+    }
 }

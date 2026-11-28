@@ -219,12 +219,14 @@ public static class PrepWork
             ? a.Select(Str).OfType<string>().Select(s => s.Split(" › ")[0].Trim()).Select(s => known.FirstOrDefault(k => k.Equals(s, StringComparison.OrdinalIgnoreCase))).OfType<string>().Distinct().ToList()
             : [];
         prep.Role = Str(o["cargo"])?.Trim() ?? "";
-        prep.Requirements = Items(o["requisitos"]).Select(r => new PrepRequirement
+        bool Cited(JsonNode? n) => n is JsonArray a && a.Select(Str).Any(s => s?.Trim().Length > 0);
+        prep.Requirements = Items(o["requisitos"]).Select(r =>
         {
-            Text = Str(r["requisito"])?.Trim() ?? "",
-            Fit = Str(r["base"])?.Trim().ToLowerInvariant() is "forte" or "parcial" ? Str(r["base"])!.Trim().ToLowerInvariant() : "nenhuma",
-            How = Str(r["como"])?.Trim() ?? "",
-            Notes = Links(r["notas"]),
+            var links = Links(r["notas"]);
+            var fit = Str(r["base"])?.Trim().ToLowerInvariant() is "forte" or "parcial" ? Str(r["base"])!.Trim().ToLowerInvariant() : "nenhuma";
+            // It cited notes, and none of them is among those it was given: nothing backs the fit.
+            if (links.Count == 0 && Cited(r["notas"])) fit = "nenhuma";
+            return new PrepRequirement { Text = Str(r["requisito"])?.Trim() ?? "", Fit = fit, How = Str(r["como"])?.Trim() ?? "", Notes = links };
         }).Where(r => r.Text.Length > 0).Take(12).ToList();
         prep.Questions = Items(o["perguntas"]).Select(q => new PrepQuestion
         {
@@ -277,7 +279,7 @@ public static class PrepWork
     }
 
     static string Cell(string text) => Regex.Replace(text.Replace("|", "/"), @"\s+", " ").Trim();
-    static string Links(IReadOnlyList<string> notes, string before) => notes.Count == 0 ? "" : before + string.Join(", ", notes.Select(n => $"[[{n}]]"));
+    static string Links(IReadOnlyList<string> notes, string before) => notes.Count == 0 ? "" : before + string.Join(", ", notes.Select(FolderExportFormat.Link));
 
     /// The note's file name: "2026-11-27 Acme.md", without what Windows refuses.
     public static string FileName(InterviewPrep p)
@@ -383,7 +385,20 @@ public static class PrepStore
     public static void Save(InterviewPrep p)
     {
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(Path.Combine(Folder, p.Id + ".json"), Json.Write(p));
+        Atomically(Path.Combine(Folder, p.Id + ".json"), Json.Write(p));
+    }
+
+    /// A hidden temporary file beside it, then moved over: a crash, a vault or a sync client never
+    /// sees half a file.
+    static void Atomically(string path, string text)
+    {
+        var tmp = Path.Combine(Path.GetDirectoryName(path)!, $".cicada-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 
     public static InterviewPrep? Load(string id)
@@ -409,7 +424,7 @@ public static class PrepStore
         var name = PrepWork.FileName(p);
         var path = Path.Combine(folder, name);
         for (int n = 2; File.Exists(path) && p.Note != path; n++) path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}).md");
-        File.WriteAllText(path, PrepWork.Markdown(p));
+        Atomically(path, PrepWork.Markdown(p));
         return path;
     }
 }
