@@ -60,25 +60,32 @@ public static class MeetingPeople
     /// The participant someone hands the word to by name: "Maria, what do you think?", "Over to
     /// you, João", "Any questions, Ana?" Only names on the list count, by their first name, with or
     /// without accents. "Thanks, Maria", "Maria, muito obrigado" and "Maria, that was great" don't:
-    /// they come after Maria spoke. A name first counts with a question or a hand-over ("go ahead").
+    /// they come after Maria spoke. A name first counts with a question, a request ("Maria, tell
+    /// us…") or a hand-over ("go ahead"), at the start of a sentence; thanking someone else and
+    /// handing over ("Thanks. Over to you, Maria") counts.
     public static string? Addressed(string text, IReadOnlyList<string> people)
     {
         var t = Key(text);
-        if (Thanks.IsMatch(t)) return null;
         foreach (var p in people)
         {
             var first = Regex.Escape(Key(p).Split(' ')[0]);
-            var at = new Regex(@"^(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"\s*[,?](?=.*(?:\?\s*$|go ahead|your turn|pode falar|sua vez|fique a vontade|adelante|a toi))"
+            var thanked = new Regex(Thanks + @"(?:\s+(?:so much|a lot|muito|mesmo))?\s*[,!.]?\s*" + first + @"\b|\b" + first + @"\s*[,!.]?\s*(?:muito\s+)?" + Thanks, RegexOptions.CultureInvariant);
+            if (thanked.IsMatch(t)) continue;
+            var at = new Regex(@"(?:^|[.!?]\s+)(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"(?:\s*\?\s*$|\s*,\s*(?:" + Asks + @")\b|\s*,.*\?\s*$)"
                 + @"|\b(?:to you|with you|over to|com voce|para voce|contigo|a vous)[,\s]+" + first + @"\s*[.?!]*$"
                 + @"|,\s*" + first + @"\s*\?$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                RegexOptions.CultureInvariant);
             if (at.IsMatch(t)) return p;
         }
         return null;
     }
 
-    // Thanking, anywhere in the line (lower case, no accents): said after someone spoke.
-    static readonly Regex Thanks = new(@"\b(?:thank|thanks|obrigad|valeu|gracias|merci|danke)", RegexOptions.CultureInvariant);
+    // Lower case, no accents (Key): thanking, which comes after someone spoke; what asks someone to
+    // speak, right after their name.
+    const string Thanks = @"\b(?:thank you|thanks|thank|obrigad[oa]s?|valeu|gracias|merci|danke)";
+    const string Asks = @"can|could|would|will you|do you|did you|are you|have you|what|how|why|when|where|which|who|tell|walk|share|explain|describe|talk|give|show|introduce"
+        + @"|go ahead|your turn|over to you|the floor is yours|pode|poderia|voce pode|voce poderia|conta|conte|fala|fale|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|diz|qual|quais|como|por que|o que|quando|onde|sua vez|fique a vontade"
+        + @"|puedes|podrias|cuentanos|cuenta|adelante|tu peux|pourrais|a toi|a vous";
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
@@ -102,10 +109,10 @@ public static class MeetingPeople
                 outp.Add((said, colon.Groups[2].Value));
                 continue;
             }
-            if (colon.Success && FullName(colon.Groups[1].Value)) { who = null; continue; }
+            if (colon.Success && Shaped(colon.Groups[1].Value) is not null) { who = null; continue; }
             if (Me(t)) { who = null; continue; }
             if (Named(t, people) is { } name) { who = name; continue; }
-            if (people.Count > 0 && FullName(t)) { who = null; continue; }
+            if (people.Count > 0 && Shaped(t) is not null) { who = null; continue; }
             if (who is not null && Words(t).Count >= 2) outp.Add((who, t));
         }
         return outp;
@@ -114,13 +121,21 @@ public static class MeetingPeople
     static string? Named(string text, IReadOnlyList<string> people) =>
         people.Count > 0 ? Clean(text) is { } c ? Match(c, people) : null : Shaped(text);
 
-    /// A line shaped like a name: capitalised words, at most four, with no ending mark.
+    /// A line shaped like a name ("Priya Nair", "Carlos"): capitalised words, at most four, with no
+    /// ending mark. One common word ("Yes", "Resumindo: …") isn't one: it stays in the turn it is in.
     static string? Shaped(string text) =>
-        Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ').Length <= 4 ? n : null;
+        Clean(text) is { } n && !Regex.IsMatch(text.TrimEnd(), @"[.?!,;…]$") && n.Split(' ') is { Length: <= 4 } w && !(w.Length == 1 && Common.Contains(Key(n))) ? n : null;
 
-    /// Someone else's name off the list, which ends the turn before it: two words at least ("Priya
-    /// Nair"), so a short line ("Yes", "Resumindo: …") stays in the turn it is in.
-    static bool FullName(string text) => Shaped(text) is { } n && n.Split(' ').Length >= 2;
+    // Lower case, no accents (Key): words a caption line may be on its own that no one is called.
+    static readonly HashSet<string> Common = new(StringComparer.Ordinal)
+    {
+        "yes", "yeah", "yep", "no", "nope", "ok", "okay", "right", "sure", "great", "cool", "nice", "perfect", "exactly", "absolutely",
+        "thanks", "so", "well", "hello", "hi", "hey", "alright", "anyway", "basically", "summary", "note", "question", "answer", "important",
+        "nota", "obs", "pergunta", "resposta", "importante",
+        "sim", "nao", "isso", "certo", "beleza", "claro", "exato", "exatamente", "resumindo", "enfim", "entao", "bom", "otimo", "perfeito",
+        "legal", "ta", "oi", "ola", "obrigado", "obrigada", "valeu", "pois", "tipo", "olha",
+        "si", "vale", "bueno", "gracias", "oui", "non", "merci", "ja", "nein", "danke", "also", "gut",
+    };
 
     // The label a meeting app gives the user's own captions.
     static readonly HashSet<string> MeLabels = new(StringComparer.OrdinalIgnoreCase) { "you", "você", "voce", "eu", "me", "yo", "tú", "vous", "moi", "ich", "du" };

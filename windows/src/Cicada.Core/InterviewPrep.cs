@@ -215,11 +215,10 @@ public static class PrepWork
         try { if (JsonNode.Parse(json[start..(end + 1)]) is not JsonObject parsed) return false; o = parsed; }
         catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException) { return false; }
         var known = notes.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        List<string> Links(JsonNode? n) => n is JsonArray a
-            ? a.Select(Str).OfType<string>().Select(s => s.Split(" › ")[0].Trim()).Select(s => known.FirstOrDefault(k => k.Equals(s, StringComparison.OrdinalIgnoreCase))).OfType<string>().Distinct().ToList()
-            : [];
+        List<string> Links(JsonNode? n) =>
+            Cites(n).Select(s => known.FirstOrDefault(k => k.Equals(s, StringComparison.OrdinalIgnoreCase))).OfType<string>().Distinct().ToList();
         prep.Role = Str(o["cargo"])?.Trim() ?? "";
-        bool Cited(JsonNode? n) => n is JsonArray a && a.Select(Str).Any(s => s?.Trim().Length > 0);
+        bool Cited(JsonNode? n) => Cites(n).Count > 0;
         prep.Requirements = Items(o["requisitos"]).Select(r =>
         {
             var links = Links(r["notas"]);
@@ -243,6 +242,13 @@ public static class PrepWork
     }
 
     static IEnumerable<JsonObject> Items(JsonNode? n) => n is JsonArray a ? a.OfType<JsonObject>() : [];
+
+    /// The notes an item cites, by name: a list or a single one; "[[agenda|Agenda]]", "agenda.md",
+    /// "agenda#Banco" and "agenda › Banco" all cite "agenda".
+    static List<string> Cites(JsonNode? n) =>
+        (n is JsonArray a ? a.Select(Str) : new[] { Str(n) }).OfType<string>()
+            .Select(s => Regex.Replace(Regex.Replace(s.Split(" › ")[0].Trim(), @"^\[\[|\]\]$", ""), @"\|.*$|#(?=[^\s.]).*$|\.md$", "", RegexOptions.IgnoreCase).Trim())
+            .Where(s => s.Length > 0).ToList();
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// The note in the vault: the company with its sources, the job's map, the questions with

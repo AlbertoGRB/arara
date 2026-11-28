@@ -197,12 +197,15 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // A password, a few words before the colon allowed ("Senha do banco: minha senha forte"): the
-        // quoted value, or the rest of the sentence, spaces and all.
-        (new(@"(?im)\b(secret|senha|password|passwd|pwd)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`][^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
-        // A token or key: the value when it looks like one (8+ characters with a digit) or is quoted;
-        // "token: JWT em cookie" is how the work is done and stays.
-        (new(@"(?i)\b(api[_ -]?key|access[_ -]?key|token)\b([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|(?=[^\s""'`]{8,})(?=[^\s""'`]*\d)[^\s""'`]+)"), "$1$2[removido]"),
+        // A password: the quoted value, or the rest of the sentence, spaces and all. Before the colon,
+        // only whose it is ("Senha do banco de produção:", "DB_PASSWORD="); "Hash de senha: bcrypt",
+        // "Password reset flow: …" and "Senha forte: 12 caracteres" are how the work is done and stay.
+        (new(@"(?im)(?<!\b(?:(?:hash|reset|recupera[cç][aã]o|troca|redefini[cç][aã]o|pol[ií]tica|regras?|for[cç]a|valida[cç][aã]o|fluxo|tela|campo|criptografia|esqueci|esqueceu)[ \t]+(?:de|da|do|a|minha|sua)|reset|forgot|change|hashed|hash)[ \t]+)(?<![A-Za-z0-9])(secret|senha|password|passwd|pwd)(?![A-Za-z0-9])((?:[ \t]+(?:do|da|dos|das|de|no|na|for|of|to)(?:[ \t]+[^\s:=]+){1,3})?[ \t]*[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`][^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
+        // An API key's value, whatever it looks like (spec 008: "api_key=").
+        (new(@"(?i)(?<![A-Za-z0-9])(api[_ -]?key|access[_ -]?key)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
+        // A token's, when it looks like one (8+ characters with a digit) or is quoted: "token: JWT em
+        // cookie" stays.
+        (new(@"(?i)(?<![A-Za-z0-9])(token)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|(?=[^\s""'`]{8,})(?=[^\s""'`]*\d)[^\s""'`]+)"), "$1$2[removido]"),
         (new(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "[chave]"),
         (new(@"\b[A-Fa-f0-9]{32,}\b"), "[chave]"),
         (new(@"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{32,}\b"), "[chave]"),
@@ -211,10 +214,12 @@ public sealed class VaultBase
         (new(@"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"), "[CNPJ]"),
         (new(@"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"), "[CPF]"),
         (new(@"(?:\+?55[ \t]?)?\(?\b\d{2}\)?[ \t.-]?9?\d{4}[ \t.-]?\d{4}\b"), "[telefone]"),
-        // Without the area code: a mobile ("91234-5678") anywhere; a landline ("3123 4567") only after
-        // a word that says it is a phone, so "2000-5000 pacientes" and "2048 4096 bits" stay.
+        // Without the area code: a mobile ("91234-5678") and a landline ("3241-5566"), wherever they
+        // are. A span of years ("2025-2026"), of round thousands ("2000-5000") or numbers that count
+        // something ("2048 4096 bits") stay.
         (new(@"(?<![\w.,/$-])9\d{4}[ \t.-]\d{4}\b(?![.,/-]\d)"), "[telefone]"),
-        (new(@"(?i)\b(tel|telefone|fone|cel|celular|whats|whatsapp|zap|contato|ligar)\b([^\d\n]{0,12})[2-5]\d{3}[ \t.-]\d{4}\b(?![.,/-]\d)"), "$1$2[telefone]"),
+        (new(@"(?i)(?<![\w.,/$-])(?!(?:19|20)\d{2}[ \t.-](?:19|20)\d{2}\b)(?![2-5]000[ \t.-]\d000\b)[2-5]\d{3}[ \t.-]\d{4}\b(?![.,/-]\d)" +
+            @"(?![ \t]+(?:pacientes|clientes|usu[aá]rios|users|pessoas|people|patients|customers|alunos|empresas|cl[ií]nicas|bits|bytes|[kmg]b|ms|linhas|lines|registros|records|rows|requisi[cç][oõ]es|requests|pedidos|orders|tokens|caracteres|characters|palavras|words|testes|tests|horas|hours|dias|days)\b)"), "[telefone]"),
     ];
 
     /// Keys, e-mails, CNPJ, CPF and phones out; a link keeps its address without its query.

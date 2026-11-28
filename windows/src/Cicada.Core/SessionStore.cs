@@ -125,7 +125,10 @@ public sealed class SessionStore
 
     /// Fork (spec 012): the name the user gave a voice, for the whole call; empty takes the name
     /// away, the AI's guess too.
-    public void NameVoice(string id, int voice, string name) => Mutate(id, s => (s.VoiceNames ??= [])[VoiceKey(voice)] = name);
+    /// Both write a new dictionary in place of the old one: the screens read a live meeting's names
+    /// without the store's lock, and a dictionary written while it is read can throw.
+    public void NameVoice(string id, int voice, string name) =>
+        Mutate(id, s => s.VoiceNames = new Dictionary<string, string>(s.VoiceNames ?? []) { [VoiceKey(voice)] = name });
 
     /// Fork (spec 012): the name a person gave introducing themselves in `line`; never over the
     /// user's own. Spec 013: `meeting` when the meeting app's captions named the voice, which an
@@ -135,7 +138,10 @@ public sealed class SessionStore
         var key = VoiceKey(voice);
         if (s.VoiceNames?.ContainsKey(key) == true) return;
         if (!meeting && s.VoiceGuesses?.TryGetValue(key, out var had) == true && had.Meeting) return;
-        (s.VoiceGuesses ??= [])[key] = new VoiceGuess { Name = name, Evidence = line, Meeting = meeting, Said = said is not null && said != name ? said : null };
+        s.VoiceGuesses = new Dictionary<string, VoiceGuess>(s.VoiceGuesses ?? [])
+        {
+            [key] = new VoiceGuess { Name = name, Evidence = line, Meeting = meeting, Said = said is not null && said != name ? said : null },
+        };
     });
 
     static string VoiceKey(int voice) => voice.ToString(CultureInfo.InvariantCulture);

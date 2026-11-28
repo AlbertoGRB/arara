@@ -15,10 +15,10 @@ public static class SpeakerNames
     public static Dictionary<int, string> Of(Session s, bool ai = false)
     {
         var outp = new Dictionary<int, string>();
-        // Copies first: a screen may read a live meeting while the namer adds to it on another thread.
-        foreach (var (key, g) in s.VoiceGuesses?.ToArray() ?? [])
+        // The store replaces these dictionaries instead of writing in them, so a live meeting's are safe to read.
+        foreach (var (key, g) in s.VoiceGuesses ?? [])
             if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && (ai ? g.ForAi : g.Name) is { Length: > 0 } n) outp[v] = n;
-        foreach (var (key, mine) in s.VoiceNames?.ToArray() ?? [])
+        foreach (var (key, mine) in s.VoiceNames ?? [])
             if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)) { if (mine.Length > 0) outp[v] = mine; else outp.Remove(v); }
         return outp;
     }

@@ -167,10 +167,10 @@ public static class SpeakerLabels
     public static Dictionary<int, string> Names(Session s, bool ai = false)
     {
         var outp = new Dictionary<int, string>();
-        if (s.VoiceNames is null && s.VoiceGuesses is null) return outp;
-        // Copies first: the namer may add to a live meeting's names on another thread.
-        var names = s.VoiceNames?.ToDictionary();
-        var guesses = s.VoiceGuesses?.ToDictionary();
+        // Read once: the store replaces these dictionaries instead of writing in them (SessionStore.NameVoice).
+        var names = s.VoiceNames;
+        var guesses = s.VoiceGuesses;
+        if (names is null && guesses is null) return outp;
         foreach (var (v, n) in VoiceNumbers(s.Lines))
         {
             var key = v.ToString(System.Globalization.CultureInfo.InvariantCulture);

@@ -38,6 +38,21 @@ public sealed class MeetingEndWatch
     public DateTimeOffset LastSpeech { get; private set; }
     /// Meeting apps seen in a call during this meeting (id → name).
     public Dictionary<string, string> InCall { get; private set; } = [];
+    // Messengers that took the mic with a browser already in the call (fork, 010): a voice message
+    // or a clip in the middle of a Meet call, not the call. One that took it on its own is a call.
+    readonly HashSet<string> clips = [];
+
+    void Add(IReadOnlyDictionary<string, string> calls)
+    {
+        var browser = InCall.Keys.Any(MicUse.IsBrowser);
+        foreach (var (id, name) in calls)
+        {
+            if (browser && MicUse.IsMessenger(id) && !InCall.ContainsKey(id)) clips.Add(id);
+            InCall[id] = name;
+        }
+    }
+
+    bool App(string id) => !MicUse.IsBrowser(id) && !clips.Contains(id);
 
     public MeetingEndWatch(Config config, DateTimeOffset start)
     {
@@ -55,7 +70,8 @@ public sealed class MeetingEndWatch
         else if (Waiting is { Reason.Kind: "browser" } p && now >= p.Deadline.AddSeconds(Settings.LateWords - Settings.AppGrace))
         {
             Waiting = null;
-            InCall = InCall.Where(c => !MicUse.IsBrowser(c.Key) && !MicUse.IsMessenger(c.Key)).ToDictionary();
+            InCall = InCall.Where(c => App(c.Key)).ToDictionary();
+            clips.Clear();
         }
     }
 
@@ -65,6 +81,7 @@ public sealed class MeetingEndWatch
         Waiting = null;
         LastSpeech = now;
         InCall = [];
+        clips.Clear();
     }
 
     /// `calls`: meeting apps reading a microphone now. `said`: the meeting has lines. One without
@@ -77,29 +94,30 @@ public sealed class MeetingEndWatch
         double silent = (now - LastSpeech).TotalSeconds;
         if (!said)
         {
-            InCall = c.FollowApps ? new Dictionary<string, string>(calls) : [];
+            // Only who reads a mic now; what came first still says which messenger is a clip.
+            InCall = c.FollowApps ? InCall.Where(p => calls.ContainsKey(p.Key)).ToDictionary() : [];
+            if (c.FollowApps) Add(calls);
+            clips.IntersectWith(InCall.Keys);
             Waiting = null;
             return c.Silence != Silence.Off && !inACall && silent >= c.SilenceAfter ? Reason.Nobody : null;
         }
         bool appWaiting = Waiting?.Reason.Kind is "app" or "browser";
         if (c.FollowApps)
         {
-            foreach (var (id, name) in calls) InCall[id] = name;
-            // With a meeting app in the call (Zoom, Teams…), it alone says when it is over: a browser
-            // that keeps a mic open (a tab, a dictation) doesn't hold the meeting on after Zoom hangs
-            // up. A messenger isn't one: its mic may be a voice message in the middle of a Meet call,
-            // so with only messengers and browsers, all of them must let go.
-            var watched = InCall.Any(p => !MicUse.IsBrowser(p.Key) && !MicUse.IsMessenger(p.Key))
-                ? InCall.Where(p => !MicUse.IsBrowser(p.Key)).ToList() : [.. InCall];
+            Add(calls);
+            // With a meeting app in the call (Zoom, Teams, a WhatsApp call…), it alone says when it is
+            // over: a browser that keeps a mic open (a tab, a dictation) doesn't hold the meeting on
+            // after Zoom hangs up. With only browsers and clips, all of them must let go.
+            var watched = InCall.Any(p => App(p.Key)) ? InCall.Where(p => App(p.Key)).ToList() : [.. InCall];
             bool hungUp = watched.Count > 0 && watched.All(p => !calls.ContainsKey(p.Key));
             if (appWaiting && !hungUp) Waiting = null; // rejoined
             if (hungUp && (Waiting is null || Waiting.Reason.Kind == "silence"))
             {
                 var name = watched.OrderBy(p => p.Key, StringComparer.Ordinal).First().Value;
-                // A browser with only messengers beside it is still a browser's call: talk going on
-                // keeps it, and it is named after the browser.
+                // A browser's call (with a clip beside it or not) is named after the browser, and talk
+                // going on keeps it.
                 var browser = watched.Where(p => MicUse.IsBrowser(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value).FirstOrDefault();
-                var why = browser is not null && watched.All(p => MicUse.IsBrowser(p.Key) || MicUse.IsMessenger(p.Key)) ? Reason.BrowserLeft(browser) : Reason.AppLeft(name);
+                var why = browser is not null ? Reason.BrowserLeft(browser) : Reason.AppLeft(name);
                 Waiting = new Pending(why, now.AddSeconds(c.AppGrace));
             }
         }
