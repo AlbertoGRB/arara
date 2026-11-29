@@ -197,12 +197,18 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // A password's value, always: the quoted value, or the rest of the sentence, spaces and all,
-        // whatever comes before the colon on the same line ("Senha admin:", "Senha (produção):",
-        // "DB_PASSWORD="). "Hash de senha: bcrypt" loses its value too: every exception for how passwords
-        // are handled let a password through (Alberto, 29/11/2026).
-        (new(@"(?im)(?<![A-Za-z0-9])(secrets?|senhas?|passwords?|passwd|pwd)(?![A-Za-z0-9])([^:=\n]*?[:=][ \t]*)" +
-            @"(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|\S[^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
+        // A password's value, always (Alberto, 29/11/2026): every exception for how passwords are
+        // handled ("Hash de senha: bcrypt") let a password through.
+        // - The label: whatever comes before the colon or "=" on the line, glued to the word too
+        //   ("PGPASSWORD=", "adminPassword:", "senha1:"). The "://" of a link isn't a colon.
+        //   "Resenha" and "secretaria" aren't passwords.
+        // - The value: the quoted one, or the rest of the sentence, lists and all ("Senhas: abc,
+        //   def"). On the next line when the line ends at the colon ("**Senha:**⏎abc").
+        // - At most 200 characters of label, so a huge line without a colon stays fast.
+        (new(@"(?im)(secret(?!ar|ár)|(?<!re)senha|password|passwd|pwd)((?:[^:=\n]|:(?=//)){0,200}?(?::(?!//)|=)(?:\*\*|__|\*|_)?[ \t]*(?:\r?\n[ \t]*(?:[-*+>][ \t]+)?){0,3})" +
+            @"(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|\S[^\n]*?(?=\.?[ \t]*\r?$|\.[ \t]))"), "$1$2[removido]"),
+        // The password in a link ("postgres://user:abc123@host").
+        (new(@"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@"), "$1[removido]@"),
         // An API key's value, whatever it looks like (spec 008: "api_key=").
         (new(@"(?i)(?<![A-Za-z0-9])(api[_ -]?key|access[_ -]?key)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
         // A token's, when it looks like one (8+ characters with a digit) or is quoted: "token: JWT em

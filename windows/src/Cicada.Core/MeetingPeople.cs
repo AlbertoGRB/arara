@@ -71,7 +71,7 @@ public static class MeetingPeople
             var first = Regex.Escape(Key(p).Split(' ')[0]);
             var thanked = new Regex(Thanks + @"(?:\s+(?:so much|a lot|muito|mesmo))?\s*[,!.]?\s*" + first + @"\b|\b" + first + @"\s*[,!.]?\s*(?:muito\s+)?" + Thanks, RegexOptions.CultureInvariant);
             if (thanked.IsMatch(t)) continue;
-            var at = new Regex(@"(?:^|[.!?]\s+)(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"(?:\s*\?\s*$|\s*,\s*(?:" + Asks + @")\b|\s*,.*\?\s*$)"
+            var at = new Regex(@"(?:^|[.!?]\s+)(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"(?:\s*\?\s*$|\s*,\s*(?!" + Later + @")(?:please |por favor )?(?:" + Asks + @")\b|\s*,.*\?\s*$)"
                 + @"|\b(?:to you|with you|over to|com voce|para voce|contigo|a vous)[,\s]+" + first + @"\s*[.?!]*$"
                 + @"|,\s*" + first + @"\s*\?$",
                 RegexOptions.CultureInvariant);
@@ -89,11 +89,16 @@ public static class MeetingPeople
     const string Asks = @"can you|could you|would you|will you|can we|could we|do you|did you|are you|have you|what do you think|what about you"
         + @"|tell us|tell me|walk us|walk me|talk to us|talk to me|talk about|share|explain|describe|give us|give me|show us|show me|introduce"
         + @"|go ahead|your turn|over to you|the floor is yours"
-        + @"|(?:voce )?(?:pode|poderia)(?: nos| me)? (?:falar|comentar|contar|explicar|mostrar|compartilhar|apresentar|descrever|dizer|detalhar|responder|comecar|continuar|seguir)"
-        + @"|(?:me |nos )?conta (?:pra|para|como|um pouco|sobre|mais)|me conta|nos conta|(?:me |nos )?conte (?:pra|para|como|um pouco|sobre|mais)|me conte|nos conte"
-        + @"|fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente|ai|mais)|o que voce acha|o que acha|qual (?:a )?sua opiniao"
+        + @"|(?:voce )?(?:pode|poderia)(?: nos| me| se| pra gente| para a gente)? (?:falar|comentar|contar|explicar|mostrar|compartilhar|apresentar|descrever|dizer|detalhar|responder|comecar|continuar|seguir"
+        + @"|dar|passar|trazer|ir|prosseguir|resumir|complementar|elaborar|abrir)"
+        + @"|(?:me |nos )?conta (?:pra|para|como(?! certo| errado| ponto| falta)|um pouco|sobre|mais|ai)|me conta|nos conta|(?:me |nos )?conte (?:pra|para|como|um pouco|sobre|mais)|me conte|nos conte"
+        + @"|(?:me |nos )?fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente|ai|mais)|o que voce acha|o que acha|qual (?:e )?(?:a )?sua opiniao"
         + @"|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|sua vez|fique a vontade"
         + @"|puedes|podrias|cuentanos|adelante|tu peux|pourrais|a toi|a vous";
+    // A request put off isn't the word now: "give me a second", "me conta depois", "talk to me after
+    // the call", "fala mais tarde comigo". "Conta como foi depois da migração" still is.
+    const string Later = @"[^.?!]*\b(?:give (?:me|us) (?:a |one )?(?:sec|second|minute|moment|min)\b|later\b|after (?:the|this) (?:call|meeting)"
+        + @"|mais tarde|amanha|outra hora|depois(?:\s+(?:da|dessa|desta)\s+(?:reuniao|call|chamada)|\s+disso)?\s*(?:[.!]|$))";
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when

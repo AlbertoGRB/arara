@@ -41,8 +41,9 @@ public sealed class MeetingEndWatch
     // Messengers that took the mic once a browser had been on it in this meeting, or with it (fork,
     // 010): a voice message or a clip in the middle of a Meet call, not the call. One that took it
     // before any browser is a call. When it can't be told, it is a clip: ending a Meet call in the
-    // middle is worse than a WhatsApp call ending by silence. A browser once seen counts until
-    // 继续记录, even once it is forgotten (Meet may only have muted), and clips alone are no call.
+    // middle is worse than a WhatsApp call ending by silence. A browser once seen counts for the
+    // whole meeting, even once it is forgotten or after 继续记录 (Meet may only have muted), and
+    // clips alone are no call.
     readonly HashSet<string> clips = [];
     bool browserSeen;
 
@@ -91,7 +92,6 @@ public sealed class MeetingEndWatch
         LastSpeech = now;
         InCall = [];
         clips.Clear();
-        browserSeen = false;
     }
 
     /// `calls`: meeting apps reading a microphone now. `said`: the meeting has lines. One without

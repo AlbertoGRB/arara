@@ -304,27 +304,43 @@ static partial class Tests
         muted.Tick(At(10), both, true);
         muted.Tick(At(20), Chrome, true);
         Equal(null, muted.Tick(At(60), Chrome, true), "Meet let go of the mic for a moment before the message: still the Meet call");
+    }
 
+    public static void AVoiceMessageAfterAMutedMeetIsAClip()
+    {
+        var whatsapp = new Dictionary<string, string> { ["5319275a.whatsappdesktop"] = "WhatsApp" };
         var after = Watch();
         after.Tick(At(10), Chrome, true);
         after.Tick(At(20), NoCalls, true);
         after.Heard(At(40));
         Equal(null, after.Waiting, "the browser let go and the talk went on");
-        after.Tick(At(100), new Dictionary<string, string> { ["5319275a.whatsappdesktop"] = "WhatsApp" }, true);
+        after.Tick(At(100), whatsapp, true);
         Equal(null, after.Tick(At(200), NoCalls, true), "Meet may only be muted: a voice message then doesn't end the call");
         Equal(null, after.Waiting, "nor starts a countdown");
         after.Tick(At(300), Chrome, true);
         after.Tick(At(310), NoCalls, true);
         Equal(MeetingEndWatch.Reason.BrowserLeft("Chrome"), after.Waiting?.Reason, "Meet back on the mic still ends as a browser");
 
-        var again = Watch();
-        again.Tick(At(10), Chrome, true);
-        again.Tick(At(20), NoCalls, true);
-        again.Heard(At(40));
-        again.KeepGoing(At(50));
-        again.Tick(At(100), whatsapp, true);
-        again.Tick(At(200), NoCalls, true);
-        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), again.Waiting?.Reason, "after 继续记录 the browser is gone: a WhatsApp call is a call");
+        var kept = Watch();
+        kept.Tick(At(10), Chrome, true);
+        kept.Tick(At(20), NoCalls, true);
+        Equal("browser", kept.Waiting?.Reason.Kind, "\"O Chrome largou o microfone\"");
+        kept.KeepGoing(At(30));
+        kept.Tick(At(40), NoCalls, true);
+        kept.Tick(At(60), whatsapp, true);
+        kept.Tick(At(80), NoCalls, true);
+        Equal(null, kept.Waiting, "after 继续记录 the Meet goes on: a voice message is still a clip");
+        kept.Tick(At(90), Chrome, true);
+        kept.Heard(At(95));
+        Equal(null, kept.Tick(At(110), Chrome, true), "Meet back on the mic, people talking: no end");
+
+        var zoom = Watch();
+        zoom.Tick(At(10), new Dictionary<string, string> { ["zoom.exe"] = "Zoom" }, true);
+        zoom.Tick(At(20), NoCalls, true);
+        zoom.KeepGoing(At(30));
+        zoom.Tick(At(60), whatsapp, true);
+        zoom.Tick(At(80), NoCalls, true);
+        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), zoom.Waiting?.Reason, "with no browser in the meeting, a WhatsApp call is a call");
     }
 
     public static void AskingInOtherWordsHandsOver()
@@ -335,12 +351,21 @@ static partial class Tests
             "Maria, show us your screen.", "Maria, what do you think.", "Maria, conta como foi o projeto.", "Maria, me conta do time.",
             "Maria, fala aí.", "Maria, o que você acha.", "Maria, qual sua opinião.", "Maria, pode falar.", "Maria, pode nos contar como foi.",
             "Maria, você poderia explicar a arquitetura.", "Maria, conte um pouco do projeto.",
+            "Maria, pode se apresentar.", "Maria, você poderia se apresentar.", "Maria, pode nos dar uma visão geral do projeto.",
+            "Maria, você pode dar um exemplo.", "Maria, pode trazer um exemplo.", "Maria, poderia passar pra gente como foi.",
+            "Maria, pode prosseguir.", "Maria, pode ir.", "Maria, pode resumir.", "Maria, pode complementar.", "Maria, pode abrir sua tela.",
+            "Maria, please go ahead.", "Maria, me fala um pouco sobre você.", "Maria, conta aí.", "Maria, qual é a sua opinião.",
+            "Maria, conta como foi depois da migração.", "Maria, conta mais.",
         })
             Equal("Maria Silva", MeetingPeople.Addressed(line, People013), $"a request: {line}");
         foreach (var line in new[]
         {
             "Maria, pode deixar que eu faço.", "Maria, pode ser.", "Maria, pode crer.", "Maria, conte comigo!", "Maria, você poderia ter avisado.",
             "Maria, pode ficar tranquila.", "Maria, conta corrente é outra coisa.",
+            "Maria, give me a second, I'll share my screen.", "Maria, give me a minute.", "Maria, give me one sec.", "Maria, give us a moment.",
+            "Maria, talk to me after the call.", "Maria, show me later.", "Maria, tell me later.", "Maria, me conta depois.", "Maria, nos conta depois.",
+            "Maria, me conta mais tarde.", "Maria, fala mais tarde comigo.", "Maria, conta mais tarde.", "Maria, conta como certo.",
+            "Maria, você pode falar comigo depois.", "Maria, pode irritar o cliente.",
         })
             Equal(null, MeetingPeople.Addressed(line, People013), $"no request: {line}");
     }
@@ -385,11 +410,30 @@ static partial class Tests
             "Senha temporária após reset: Temp@2024", "Default password (after reset): ChangeMe123", "Senha forte gerada: K9#mPz!2xQ",
             "Senhas do servidor: abc123", "Passwords: hunter2", "Senha do servidor antigo de homologação que ficava na sala dois do prédio: abc123",
             "Senha: 'sem fim", "Hash de senha: bcrypt",
+            "Senhas do servidor: abc123, def456, ghi789", "Passwords: hunter2, letmein", "Senhas: admin123; root456", "Senha: abc, def",
+            "PGPASSWORD=abc123 psql -h db", "adminPassword: hunter2", "\"dbPassword\": \"s3cr3t\"", "clientSecret: abc123xyz", "senha1: abc123; senha2: def456",
+            "**Senha:** abc123", "Senha do https://painel.x.com: abc123",
         })
         {
             var c = VaultBase.Clean(line + ". Fim.");
-            Check(c.EndsWith(": [removido]. Fim."), $"the value is gone, whatever its label: {c}");
+            Check(c.EndsWith(": [removido]. Fim.") || c.EndsWith("=[removido]. Fim.") || c.EndsWith(":** [removido]. Fim."), $"the value is gone, whatever its label: {c}");
         }
+    }
+
+    public static void APasswordOnTheNextLineOrInALinkIsCleaned()
+    {
+        Equal("Senha:\n[removido]\nOutra linha.", VaultBase.Clean("Senha:\nabc123\nOutra linha."), "the line under the label");
+        Equal("**Senha:**\n[removido]", VaultBase.Clean("**Senha:**\nabc123"), "in bold");
+        Equal("- Senha:\n  - [removido]", VaultBase.Clean("- Senha:\n  - abc123"), "in a list");
+        Equal("Senha do banco:\r\n\r\n[removido]\r\nFim.", VaultBase.Clean("Senha do banco:\r\n\r\nabc123\r\nFim."), "after a blank line, with Windows line ends");
+        Equal("DATABASE_URL=postgres://postgres:[removido]@localhost:5432/db", VaultBase.Clean("DATABASE_URL=postgres://postgres:abc123@localhost:5432/db"), "in a link");
+        const string work = "Resenha: ótimo livro. Secretaria: Ana Lima. Secretária executiva: Bia. " +
+            "Política de senhas documentada em https://docs.supabase.com/guides/auth/passwords e no Notion.";
+        Equal(work, VaultBase.Clean(work), "a review, a secretary and a link about passwords stay");
+        var line = string.Concat(Enumerable.Repeat("senha ", 20000));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        VaultBase.Clean(line);
+        Check(clock.ElapsedMilliseconds < 2000, $"a huge line with no colon stays fast: {clock.ElapsedMilliseconds} ms");
     }
 
     public static void PhonesInAListAreCleaned()
