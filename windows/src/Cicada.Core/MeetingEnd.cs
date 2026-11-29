@@ -41,7 +41,8 @@ public sealed class MeetingEndWatch
     // Messengers that took the mic once a browser had been on it in this meeting, or with it (fork,
     // 010): a voice message or a clip in the middle of a Meet call, not the call. One that took it
     // before any browser is a call. When it can't be told, it is a clip: ending a Meet call in the
-    // middle is worse than a WhatsApp call ending by silence.
+    // middle is worse than a WhatsApp call ending by silence. A browser once seen counts until
+    // 继续记录, even once it is forgotten (Meet may only have muted), and clips alone are no call.
     readonly HashSet<string> clips = [];
     bool browserSeen;
 
@@ -59,7 +60,6 @@ public sealed class MeetingEndWatch
     {
         InCall = InCall.Where(c => App(c.Key)).ToDictionary();
         clips.Clear();
-        browserSeen = false;
     }
 
     bool App(string id) => !MicUse.IsBrowser(id) && !clips.Contains(id);
@@ -117,8 +117,10 @@ public sealed class MeetingEndWatch
             Add(calls);
             // With a meeting app in the call (Zoom, Teams, a WhatsApp call…), it alone says when it is
             // over: a browser that keeps a mic open (a tab, a dictation) doesn't hold the meeting on
-            // after Zoom hangs up. With only browsers and clips, all of them must let go.
-            var watched = InCall.Any(p => App(p.Key)) ? InCall.Where(p => App(p.Key)).ToList() : [.. InCall];
+            // after Zoom hangs up. With only browsers and clips, all of them must let go; clips with
+            // no browser beside them end by silence.
+            var apps = InCall.Where(p => App(p.Key)).ToList();
+            List<KeyValuePair<string, string>> watched = apps.Count > 0 ? apps : InCall.Keys.Any(MicUse.IsBrowser) ? [.. InCall] : [];
             bool hungUp = watched.Count > 0 && watched.All(p => !calls.ContainsKey(p.Key));
             if (appWaiting && !hungUp) Waiting = null; // rejoined
             if (hungUp && (Waiting is null || Waiting.Reason.Kind == "silence"))

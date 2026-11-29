@@ -197,14 +197,12 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // A password: the quoted value, or the rest of the sentence, spaces and all, whatever comes
-        // before the colon ("Senha admin:", "Senha (produção):", "DB_PASSWORD="). Only a sentence about
-        // how passwords are handled stays: "Hash de senha: bcrypt", "Senha forte: 12 caracteres",
-        // "Password reset flow: …".
-        (new(@"(?im)(?<!\b(?:hash|hashes|hashed|armazenamento|storage|reset|recupera[cç][aã]o|troca|redefini[cç][aã]o|pol[ií]tica|regras?|for[cç]a|valida[cç][aã]o|criptografia|fluxo|tela|campo)(?:[ \t]+(?:de|da|do|of|the))?[ \t]+)" +
-            @"(?<![A-Za-z0-9])(secret|senha|password|passwd|pwd)(?![A-Za-z0-9])" +
-            @"((?:(?!\b(?:fortes?|fracas?|seguras?|m[ií]nim[ao]s?|reset|hash\w*|policy|pol[ií]tica|strength|requirements?|requisitos?|rules?|regras?|flow|fluxo|recovery|recupera[cç][aã]o)\b)[^:=\n]){0,40}?[:=][ \t]*)" +
-            @"(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`][^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
+        // A password's value, always: the quoted value, or the rest of the sentence, spaces and all,
+        // whatever comes before the colon on the same line ("Senha admin:", "Senha (produção):",
+        // "DB_PASSWORD="). "Hash de senha: bcrypt" loses its value too: every exception for how passwords
+        // are handled let a password through (Alberto, 29/11/2026).
+        (new(@"(?im)(?<![A-Za-z0-9])(secrets?|senhas?|passwords?|passwd|pwd)(?![A-Za-z0-9])([^:=\n]*?[:=][ \t]*)" +
+            @"(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|\S[^\n]*?(?=[.;,]?[ \t]*$|[.;,][ \t]))"), "$1$2[removido]"),
         // An API key's value, whatever it looks like (spec 008: "api_key=").
         (new(@"(?i)(?<![A-Za-z0-9])(api[_ -]?key|access[_ -]?key)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
         // A token's, when it looks like one (8+ characters with a digit) or is quoted: "token: JWT em

@@ -311,8 +311,38 @@ static partial class Tests
         after.Heard(At(40));
         Equal(null, after.Waiting, "the browser let go and the talk went on");
         after.Tick(At(100), new Dictionary<string, string> { ["5319275a.whatsappdesktop"] = "WhatsApp" }, true);
-        after.Tick(At(200), NoCalls, true);
-        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), after.Waiting?.Reason, "a WhatsApp call later, with no browser on the mic, is a call");
+        Equal(null, after.Tick(At(200), NoCalls, true), "Meet may only be muted: a voice message then doesn't end the call");
+        Equal(null, after.Waiting, "nor starts a countdown");
+        after.Tick(At(300), Chrome, true);
+        after.Tick(At(310), NoCalls, true);
+        Equal(MeetingEndWatch.Reason.BrowserLeft("Chrome"), after.Waiting?.Reason, "Meet back on the mic still ends as a browser");
+
+        var again = Watch();
+        again.Tick(At(10), Chrome, true);
+        again.Tick(At(20), NoCalls, true);
+        again.Heard(At(40));
+        again.KeepGoing(At(50));
+        again.Tick(At(100), whatsapp, true);
+        again.Tick(At(200), NoCalls, true);
+        Equal(MeetingEndWatch.Reason.AppLeft("WhatsApp"), again.Waiting?.Reason, "after 继续记录 the browser is gone: a WhatsApp call is a call");
+    }
+
+    public static void AskingInOtherWordsHandsOver()
+    {
+        foreach (var line in new[]
+        {
+            "Maria, walk me through your project.", "Maria, talk to us about the migration.", "Maria, give me an overview of the stack.",
+            "Maria, show us your screen.", "Maria, what do you think.", "Maria, conta como foi o projeto.", "Maria, me conta do time.",
+            "Maria, fala aí.", "Maria, o que você acha.", "Maria, qual sua opinião.", "Maria, pode falar.", "Maria, pode nos contar como foi.",
+            "Maria, você poderia explicar a arquitetura.", "Maria, conte um pouco do projeto.",
+        })
+            Equal("Maria Silva", MeetingPeople.Addressed(line, People013), $"a request: {line}");
+        foreach (var line in new[]
+        {
+            "Maria, pode deixar que eu faço.", "Maria, pode ser.", "Maria, pode crer.", "Maria, conte comigo!", "Maria, você poderia ter avisado.",
+            "Maria, pode ficar tranquila.", "Maria, conta corrente é outra coisa.",
+        })
+            Equal(null, MeetingPeople.Addressed(line, People013), $"no request: {line}");
     }
 
     // MARK: Base, registro e preparação
@@ -338,9 +368,9 @@ static partial class Tests
         foreach (var gone in new[] { "3241", "abc 123", "xyz789", "supersecretvalue" })
             Check(!c.Contains(gone), $"{gone} is gone: {c}");
         Check(c.Contains("Senha do banco de produção: [removido]. DB_PASSWORD=[removido]. Depois api_key=[removido]"), $"each says what was there: {c}");
-        const string work = "Hash de senha: bcrypt com custo 12. Armazenamento de senha: argon2. " +
-            "Password reset flow: email link with 15 min expiry. Senha forte: mínimo 12 caracteres. Senha mínima: 8 caracteres.";
-        Equal(work, VaultBase.Clean(work), "how passwords are handled is work, and stays");
+        Equal("Hash de senha: [removido]. Senha forte: [removido]. Rate limit: 5 tentativas.",
+            VaultBase.Clean("Hash de senha: bcrypt com custo 12. Senha forte: mínimo 12 caracteres. Rate limit: 5 tentativas."),
+            "how passwords are handled loses its value too, and the next sentence stays");
     }
 
     public static void APasswordLabeledAnyWayIsCleaned()
@@ -350,6 +380,11 @@ static partial class Tests
             "Senha Wi-Fi: casa azul de praia", "Senha padrão: 123456", "Senha admin: Mudar@123", "Senha root: toor", "Senha provisória: Abc@2026",
             "Senha Supabase: zz9900", "SENHA FTP: ftp1234", "Password Wi-Fi: blue house", "Password (staging): hunter2", "Senha (produção): abc123",
             "Senha do Wi-Fi do escritório novo: casa azul", "Senha do servidor de produção nova: abc 123", "Esqueci a senha do banco: abc123",
+            "Campo senha: Teste@123", "Troca senha: Nova@2025", "Storage password: minio123", "Senha de recuperação: 8F3K-22LM",
+            "Senha do reset: Mudar@123", "Senha do HashiCorp Vault: root123", "Senha da rede segura: Abc12345", "Client secret do fluxo OAuth: abc123xyz",
+            "Senha temporária após reset: Temp@2024", "Default password (after reset): ChangeMe123", "Senha forte gerada: K9#mPz!2xQ",
+            "Senhas do servidor: abc123", "Passwords: hunter2", "Senha do servidor antigo de homologação que ficava na sala dois do prédio: abc123",
+            "Senha: 'sem fim", "Hash de senha: bcrypt",
         })
         {
             var c = VaultBase.Clean(line + ". Fim.");

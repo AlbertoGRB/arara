@@ -83,10 +83,15 @@ public static class MeetingPeople
     // Lower case, no accents (Key): thanking, which comes after someone spoke; what asks someone to
     // speak, right after their name.
     const string Thanks = @"\b(?:thank you|thanks|thank|obrigad[oa]s?|valeu|gracias|merci|danke)";
-    // Only requests: a question word without the question mark ("Maria, como eu disse…") or "fala"
-    // alone ("João, fala comigo depois") doesn't hand the word over.
-    const string Asks = @"can you|could you|would you|will you|can we|could we|do you|did you|are you|have you|tell us|tell me|walk us|share|explain|describe|talk about|give us|introduce"
-        + @"|go ahead|your turn|over to you|the floor is yours|pode|poderia|voce pode|voce poderia|conta pra|conta para|conte|fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente)"
+    // Only requests: a question word without the question mark ("Maria, como eu disse…"), "fala"
+    // alone ("João, fala comigo depois"), "pode" alone ("pode deixar", "pode ser") or "conte comigo"
+    // doesn't hand the word over.
+    const string Asks = @"can you|could you|would you|will you|can we|could we|do you|did you|are you|have you|what do you think|what about you"
+        + @"|tell us|tell me|walk us|walk me|talk to us|talk to me|talk about|share|explain|describe|give us|give me|show us|show me|introduce"
+        + @"|go ahead|your turn|over to you|the floor is yours"
+        + @"|(?:voce )?(?:pode|poderia)(?: nos| me)? (?:falar|comentar|contar|explicar|mostrar|compartilhar|apresentar|descrever|dizer|detalhar|responder|comecar|continuar|seguir)"
+        + @"|(?:me |nos )?conta (?:pra|para|como|um pouco|sobre|mais)|me conta|nos conta|(?:me |nos )?conte (?:pra|para|como|um pouco|sobre|mais)|me conte|nos conte"
+        + @"|fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente|ai|mais)|o que voce acha|o que acha|qual (?:a )?sua opiniao"
         + @"|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|sua vez|fique a vontade"
         + @"|puedes|podrias|cuentanos|adelante|tu peux|pourrais|a toi|a vous";
 
