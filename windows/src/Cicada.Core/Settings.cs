@@ -115,10 +115,6 @@ public sealed class AppSettings
     [JsonPropertyName("callNotice")] public bool CallNotice { get; set; } = true;
     [JsonPropertyName("silenceEnd")] public string SilenceEnd { get; set; } = "prompt";
     [JsonPropertyName("silenceMinutes")] public double SilenceMinutes { get; set; } = 10;
-    /// When GitHub Releases last answered an update check (UpdateChecker).
-    [JsonPropertyName("updateLastChecked")] public DateTimeOffset? UpdateLastChecked { get; set; }
-    /// The version the update notification was last shown for: one per version.
-    [JsonPropertyName("updateNotified")] public string? UpdateNotified { get; set; }
     /// The startup notification that VB-Cable holds the speaker was shown (CableDefaults.ShouldNotify);
     /// cleared when a real speaker is back.
     [JsonPropertyName("cableSpeakerNotified")] public bool CableSpeakerNotified { get; set; }

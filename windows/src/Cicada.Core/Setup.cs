@@ -21,7 +21,20 @@ public static class SetupPlan
     {
         if (dev || Same(running, installed)) return Step.Run;
         if (installedVersion is null) return Step.Install;
-        return UpdateChecker.IsNewer(version, installedVersion) ? Step.Upgrade : Step.Open;
+        return IsNewer(version, installedVersion) ? Step.Upgrade : Step.Open;
+    }
+
+    /// Dotted numeric versions: "2.10.0" is newer than "2.9.1".
+    public static bool IsNewer(string a, string b)
+    {
+        var x = a.Split('.').Select(p => int.TryParse(p, out var n) ? n : 0).ToArray();
+        var y = b.Split('.').Select(p => int.TryParse(p, out var n) ? n : 0).ToArray();
+        for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            int l = i < x.Length ? x[i] : 0, r = i < y.Length ? y[i] : 0;
+            if (l != r) return l > r;
+        }
+        return false;
     }
 
     /// Windows paths: case-insensitive, `..` and `/` resolved.

@@ -43,7 +43,6 @@ sealed class TrayFlyout : Window
     {
         if (IsVisible) { Hide(); return; }
         if ((DateTime.UtcNow - hiddenAt).TotalMilliseconds < 300) return;
-        app.PanelOpened();
         Rows(fresh: true);
         shownKey = null;
         Refresh();
@@ -86,9 +85,7 @@ sealed class TrayFlyout : Window
     {
         var r = Rows();
         var s = app.Settings;
-        var u = app.Updates.Available;
         return string.Join("|", app.Listen.Listening, app.Listen.SessionId, app.AutoEnded, app.Ending is not null, app.NotesVisible,
-            u?.Version, u?.Setup is null, app.UpdateProgress is { } p ? (int)(p * 100) : -1, app.UpdateFailure, app.UpdatePageOpened,
             app.AIProblem()?.Title, app.AIProblem()?.Detail, s.Target, app.ActivePrep?.Id, s.Speak, Endpoints.Cable() is not null, app.Ling.HasKey,
             PushToTalk.Label, app.Speak.Target, app.HybridMicDenied, app.SetupLeft, HomeState.Worst(r), r.Any(x => x.State == Connections.State.Fail));
     }
@@ -122,29 +119,6 @@ sealed class TrayFlyout : Window
         var worst = HomeState.Worst(r);
         var status = Ui.Row(6, listening ? Ui.LiveDot(6) : Ui.Dot(SettingsView.StateColor(worst), 6), statusText);
         stack.Children.Add(Ui.Row(12, AppIcon.Small(40), Ui.Stack(1, Ui.Text(L("知了"), 17, Palette.Ink, Palette.Strong, wrap: false), status)));
-
-        // A newer release (the Mac's UpdateBanner), right under the header: Cicada downloads the
-        // installer, checks it and opens it.
-        if (app.Updates.Available is { } update)
-        {
-            var size = update.Size > 0 ? $"{update.Size / 1_048_576.0:0} MB · " : "";
-            var detail = app.UpdateProgress is { } p0 ? LF("正在下载 %@：%lld%%", update.Version, (long)(p0 * 100))
-                : app.UpdateFailure is { } f ? (app.UpdatePageOpened ? LF("没能自动更新：%@。已打开下载页", f) : LF("没能自动更新：%@", f))
-                : size + SettingsView.UpdateHint(update);
-            var text = Ui.Stack(2, Ui.Text(LF("新版本 %@", update.Version), 13, Palette.Ink, Palette.Strong, wrap: false),
-                                Ui.Text(detail, 11, Palette.Secondary),
-                                Ui.LinkText(L("更新说明"), () => Do(app.OpenReleaseNotes), 11));
-            var download = Ui.Button(update.Setup is null ? L("下载") : app.UpdateFailure is null ? L("安装") : L("重试"), app.InstallUpdate, Ui.Kind.Primary, height: 30);
-            download.IsEnabled = app.UpdateProgress is null;
-            var dock = new DockPanel();
-            DockPanel.SetDock(download, Dock.Right);
-            download.VerticalAlignment = VerticalAlignment.Center; download.Margin = new Thickness(10, 0, 0, 0);
-            var dot = Ui.Dot(Palette.Live, 7);
-            dot.Margin = new Thickness(0, 5, 8, 0); dot.VerticalAlignment = VerticalAlignment.Top;
-            DockPanel.SetDock(dot, Dock.Left);
-            dock.Children.Add(download); dock.Children.Add(dot); dock.Children.Add(text);
-            stack.Children.Add(Strip(dock, 14));
-        }
 
         // The AI service needs the user (can't reach it, the key, money, a model gone or deaf; the
         // Mac's AIServiceStrip). On Windows the service hears too, so it comes before Começar a ouvir.

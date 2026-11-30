@@ -85,39 +85,6 @@ static partial class Tests
         Check(!Json.Read<AppSettings>("{}")!.RecordAudio, "settings without the field: off");
     }
 
-    // MARK: 001 · nada para o autor
-
-    public static async Task UpdatesAskNobodyWithoutAFeed()
-    {
-        var old = Environment.GetEnvironmentVariable("CICADA_UPDATE_FEED");
-        Environment.SetEnvironmentVariable("CICADA_UPDATE_FEED", null);
-        try
-        {
-            var fake = new Service((_, _) => Status(200, "[]"));
-            var u = new UpdateChecker(null, _ => { }, fake);
-            Equal<string?>(null, u.Feed, "no default feed (never api.github.com/repos/wquguru)");
-            Check(!await u.Check(), "nothing checked");
-            await u.CheckIfDue(TimeSpan.Zero);
-            Equal(0, fake.Sent.Count, "no request at all, not even when due");
-        }
-        finally { Environment.SetEnvironmentVariable("CICADA_UPDATE_FEED", old); }
-    }
-
-    public static async Task ShareHasNoServerOfItsOwn()
-    {
-        var old = Environment.GetEnvironmentVariable("CICADA_SHARE_SERVER");
-        Environment.SetEnvironmentVariable("CICADA_SHARE_SERVER", null);
-        try
-        {
-            var fake = new Service((_, _) => Status(500));
-            var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", fake, Path.Combine(Paths.Root, "share-none"));
-            Equal<Uri?>(null, client.Base, "no default server (never cicada.indaloop.app)");
-            Check(await client.Share(ShareSession(), new ShareOptions()) is ShareOutcome.Failed, "refused");
-            Equal(0, fake.Sent.Count, "no request at all");
-        }
-        finally { Environment.SetEnvironmentVariable("CICADA_SHARE_SERVER", old); }
-    }
-
     // MARK: 001 · nome
 
     public static void TheForkHasItsOwnName()

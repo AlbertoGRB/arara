@@ -125,7 +125,7 @@ sealed partial class SettingsView : Border
         // 卸载 as in Settings › Apps, with the same confirmation; only an installed copy offers it.
         FrameworkElement[] about =
         [
-            Card(null, LF("知了 %@", Controller.Version), UpdateDetail(), UpdateControl(), AppIcon.Small(24)),
+            Card(null, LF("知了 %@", Controller.Version), null, new Grid(), AppIcon.Small(24)),
             Card(null, L("日志"), null, Ui.LinkText(L("打开日志"), () => OpenFolder(Path.GetDirectoryName(Paths.Log)!))),
             .. (!Paths.Dev && File.Exists(Install.Exe) ? new[] { Card(null, L("卸载知了"), L("会议记录默认留着"), Ui.LinkText(L("卸载…"), () => Install.Launch("--uninstall"))) } : []),
         ];
@@ -143,9 +143,6 @@ sealed partial class SettingsView : Border
     /// less in a narrow window. Sized by its content it jumped between states.
     double PageWidth() => scroll.ViewportWidth > 0 ? Math.Min(640, scroll.ViewportWidth) : 640;
 
-    /// What to do with the download: the installer upgrades itself; an older release has only the zip.
-    public static string UpdateHint(UpdateChecker.Update u) => u.Setup is not null ? L("安装后自动重新打开") : L("下载后解压，替换旧的知了");
-
     static FrameworkElement Credit() { var t = Ui.Helper(L("说话人识别用 WeSpeaker 的声纹模型（CC BY 4.0）")); t.Margin = new Thickness(6, 0, 0, 0); return t; }
 
     /// Opens one category's page (the debug pipe's `show settings about`; `ai models` unfolds
@@ -156,36 +153,6 @@ sealed partial class SettingsView : Border
         current = parts[0] == "ling" ? "ai" : parts[0];
         if (current == "ai") modelsOpen = parts.Contains("models");
         Render();
-    }
-
-    /// An update was found or a check finished: only 关于 shows it.
-    public void UpdatesChanged() { if (current == "about") Render(); }
-
-    // The Mac's AppRows version row: what the last check found, and 检查更新 or 下载.
-    string? UpdateDetail()
-    {
-        if (app.Updates.Available is { } u)
-            return app.UpdateProgress is { } p ? LF("正在下载 %@：%lld%%", u.Version, (long)(p * 100))
-                : app.UpdateFailure is { } f ? (app.UpdatePageOpened ? LF("没能自动更新：%@。已打开下载页", f) : LF("没能自动更新：%@", f))
-                : LF("有新版本 %@", u.Version) + " · " + UpdateHint(u);
-        if (app.UpdateCheck is { } c) return c;
-        if (app.Updates.LastChecked is not { } d) return null;
-        var local = d.ToLocalTime();
-        return LF("上次检查 %@", local.ToString(local.Date == DateTime.Today ? "HH:mm" : L("M月d日 HH:mm"), Strings.Culture));
-    }
-
-    FrameworkElement UpdateControl()
-    {
-        if (app.Updates.Feed is null) return Ui.Helper("Esta versão não se atualiza sozinha.");
-        if (app.Updates.Available is not null)
-        {
-            var install = Ui.Button(app.Updates.Available.Setup is null ? L("下载") : L("安装并重新打开"), app.InstallUpdate, Ui.Kind.Primary, height: 32);
-            install.IsEnabled = app.UpdateProgress is null;
-            return Ui.Row(12, Ui.LinkText(L("更新说明"), app.OpenReleaseNotes), install);
-        }
-        var check = Ui.Button(L("检查更新"), () => _ = app.CheckForUpdates(), height: 32);
-        check.IsEnabled = app.UpdateCheck != L("正在检查…");
-        return check;
     }
 
     void Nav()

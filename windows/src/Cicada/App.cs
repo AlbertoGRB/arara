@@ -66,13 +66,10 @@ sealed class Controller
     /// Fork (spec 008): the Obsidian vault the answers also come from.
     public readonly VaultBase Vault;
     public readonly WindowsVoice WindowsVoice = new();
-    public readonly UpdateChecker Updates;
     public readonly Vocabulary Vocabulary;
     public readonly LiveFixes Fixes;
     /// 存到文件夹 (设置 › 隐私与启动): settled meetings written as Markdown into a folder.
     public readonly FolderExporter FolderExport;
-    /// 分享…: the share service, its device key and the links made (sealed files, never the record).
-    public readonly ShareClient Sharing = new(new DpapiProtector(), "windows", Version);
     /// 我自己的声音: the recording Ming clones the user's voice from, sealed like the keys.
     public readonly VoiceReference OwnVoice = new(new DpapiProtector());
     /// Dev (`silentlisten`): the language `heard` lines are in.
@@ -80,11 +77,6 @@ sealed class Controller
     /// Started with Windows (--background): stay in the tray. Opened by hand, the main window shows.
     public bool Background { get; init; }
     Onboarding? onboarding;
-    /// 检查更新 in settings: null, or the result of the last manual check for a few seconds.
-    public string? UpdateCheck { get; private set; }
-    bool checksUpdates;
-    /// The tray panel opened: check in the background once the last answer is an hour old.
-    public void PanelOpened() { if (checksUpdates) _ = Updates.CheckIfDue(UpdateChecker.Stale); }
     public static string Version => typeof(Controller).Assembly.GetName().Version?.ToString(3) ?? "0";
     /// How the installer started this copy: --installed, --updated or --opened (it was already installed).
     public static string? Arrived;
@@ -99,16 +91,11 @@ sealed class Controller
     /// Dev builds: the input the talk key reads instead of the microphone (`talkmic CABLE Output`).
     string? talkMic;
     readonly Forms.NotifyIcon tray = new();
-    System.Drawing.Icon? idleIcon, liveIcon, updateIcon;
+    System.Drawing.Icon? idleIcon, liveIcon;
     /// Something only the user can fix (AICheck.Blocking), said beyond the panel: the tray's orange
     /// dot and tooltip, and once a meeting a notification while the notes panel is put away.
     public string? Problem { get; private set; }
     bool problemNotified;
-    /// The installer's download progress (0…1) while an update is being fetched, and why the last one failed.
-    public double? UpdateProgress { get; private set; }
-    public string? UpdateFailure { get; private set; }
-    /// Whether the browser took the download over after the in-app one failed (it may not open).
-    public bool UpdatePageOpened { get; private set; }
     Action? balloonClicked;
     Hotkey? hotkey;
     /// Fork (spec 002): F9 asks for a suggestion; null when F9 is the talk key.
@@ -261,8 +248,6 @@ sealed class Controller
         FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => OpenSettings?.ExportChanged()); };
         Store.Saved += id => Dispatch.BeginInvoke(() => FolderExport.Saved(id));
         Notes.FinalDone += id => Dispatch.BeginInvoke(() => FolderExport.Settled(id));
-        Updates = new UpdateChecker(Settings.UpdateLastChecked, at => Dispatch.BeginInvoke(() => { Settings.UpdateLastChecked = at; Settings.Save(); })) { Current = Version };
-        Updates.Changed += UpdatesChanged;
     }
 
     public void Launch()
@@ -302,10 +287,6 @@ sealed class Controller
         // in Windows 安全中心 meanwhile).
         FolderExport.Retry();
         application.Activated += (_, _) => FolderExport.Retry();
-        // A dev build isn't what a release replaces: it checks only when pointed at a test feed.
-        UpdateChecker.CleanDownloads();
-        // The fork: no feed, no timer (UpdateChecker.Feed); a test feed still works in dev.
-        if (Updates.Feed is not null) { checksUpdates = true; Updates.Start(); }
         var watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         watch.Tick += (_, _) => { _ = WatchEnd(); _ = ReadMeeting(); };
         watch.Start();
@@ -366,28 +347,12 @@ sealed class Controller
         UpdateTray();
     });
 
-    /// Only update news re-renders settings: Changed fires on every line heard.
-    void UpdatesChanged() => Dispatch.BeginInvoke(() => { Changed(); OpenSettings?.UpdatesChanged(); NotifyUpdate(); });
-
-    /// One Windows notification per version, for people who never open the tray panel; a click
-    /// installs. Held while listening or speaking: StopListening tells.
-    void NotifyUpdate()
-    {
-        if (Updates.Available is not { } u) return;
-        if (!UpdateChecker.ShouldNotify(u.Version, Settings.UpdateNotified, Listen.Listening || Speak.State is not (SpeakEngine.Phase.Idle or SpeakEngine.Phase.Failed))) return;
-        Settings.UpdateNotified = u.Version;
-        Settings.Save();
-        Toast(LF("知了有新版本 %@", u.Version), u.Setup is not null ? L("点按安装，完成后自动重新打开") : L("点按下载"), InstallUpdate);
-        Log.Debug($"update: notified {u.Version}");
-    }
-
     // MARK: Tray (the Mac's menu bar panel)
 
     void SetUpTray()
     {
         idleIcon = LoadIcon();
         liveIcon = WithDot(idleIcon, System.Drawing.Color.FromArgb(0xE8, 0x55, 0x2B));
-        updateIcon = WithDot(idleIcon, System.Drawing.Color.FromArgb(0x6B, 0x70, 0x80));
         tray.Icon = idleIcon;
         tray.Text = L("知了");
         tray.Visible = true;
@@ -414,8 +379,7 @@ sealed class Controller
         catch { return System.Drawing.SystemIcons.Application; }
     }
 
-    /// The logo with a dot on its corner: orange while listening or something needs fixing, grey
-    /// for a new version (it can wait).
+    /// The logo with a dot on its corner: orange while listening or something needs fixing.
     static System.Drawing.Icon WithDot(System.Drawing.Icon icon, System.Drawing.Color colour)
     {
         using var bmp = new System.Drawing.Bitmap(32, 32);
@@ -434,12 +398,11 @@ sealed class Controller
     void UpdateTray()
     {
         CheckProblem();
-        // Orange says 正在听 or something to fix (the Mac's problem badge), grey a new version;
-        // the tooltip names the problem first.
-        tray.Icon = Listen.Listening || Problem is not null ? liveIcon : Updates.Available is not null ? updateIcon : idleIcon;
+        // Orange says 正在听 or something to fix (the Mac's problem badge); the tooltip names the
+        // problem first.
+        tray.Icon = Listen.Listening || Problem is not null ? liveIcon : idleIcon;
         var text = Problem is { } p ? L("知了") + " · " + p
-            : Listen.Listening ? L("知了") + " · " + L("正在听")
-            : Updates.Available is { } u ? L("知了") + " · " + LF("有新版本 %@", u.Version) : L("知了");
+            : Listen.Listening ? L("知了") + " · " + L("正在听") : L("知了");
         // NotifyIcon.Text throws past 127 characters (a long model id in the title).
         tray.Text = text.Length > 127 ? text[..126] + "…" : text;
     }
@@ -508,7 +471,6 @@ sealed class Controller
         barItem.IsCheckable = true; barItem.IsChecked = Settings.View == "subtitles";
         menu.Items.Add(barItem);
         menu.Items.Add(new Separator());
-        if (Updates.Available is { } update) menu.Items.Add(Item(LF("有新版本 %@", update.Version), InstallUpdate, ink: Palette.AccentText));
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
         menu.Items.Add(Item(L("设置"), ShowSettings));
         menu.Items.Add(new Separator());
@@ -813,7 +775,6 @@ sealed class Controller
         await Listen.Stop(endedAt);
         if (id is not null) FolderExport.Ended(id);
         Changed();
-        NotifyUpdate(); // held while the meeting was on
         if (id is not null) _ = TellWhenNotesReady(id);
     }
 
@@ -1501,15 +1462,6 @@ sealed class Controller
     public void OpenRecord(string id, string tab) { ShowRecords(id); mainWindow?.Select(id, tab); }
     public void Play(string arg) => mainWindow?.DebugPlay(arg);
 
-    /// 分享…: the dialog over the records window (or the screen's centre without it).
-    public ShareDialog ShareSheet(Session s)
-    {
-        ShareDialog.Current?.Close();
-        var d = new ShareDialog(this, s, mainWindow is { IsVisible: true } ? mainWindow : null);
-        d.Show();
-        return d;
-    }
-
     public void ShowRecords(string? id) => ShowMain("reunioes", id);
 
     /// Fork (spec 015): the main window at a page of its menu ("inicio", "reunioes"), with a meeting chosen.
@@ -1800,7 +1752,7 @@ sealed class Controller
             ["problem"] = Ling.Health.Message(Ling.ServiceLabel, Ling.ServiceHost, Ling.Config.TextModel, Ling.HearName),
             ["proxy"] = Ling.Health.ProxyLine(Ling.ServiceLabel, Ling.ServiceHost),
             ["tray"] = AIProblem()?.Title,
-            ["dot"] = Problem is not null ? "problem" : Listen.Listening ? "live" : Updates.Available is not null ? "update" : null,
+            ["dot"] = Problem is not null ? "problem" : Listen.Listening ? "live" : null,
             ["blocking"] = Problem,
             ["notified"] = problemNotified,
             ["simulated"] = Ling.SimulateCheck?.ToString() ?? (Ling.SimulateBalance is null ? null : "lowBalance"),
@@ -1828,63 +1780,11 @@ sealed class Controller
         Changed();
     }
 
-    // MARK: Updates
-
-    /// 安装: Cicada downloads the installer itself and checks it against checksums.txt, then opens
-    /// it; its 更新知了 window quits this copy, replaces it and reopens (--updated). A release with
-    /// only the zip, or a failed download, falls back to the browser.
-    public async void InstallUpdate()
-    {
-        if (Updates.Available is not { } u || UpdateProgress is not null) return;
-        if (u.Setup is null) { _ = DownloadUpdate(); return; }
-        UpdateProgress = 0; UpdateFailure = null; UpdatePageOpened = false;
-        UpdatesChanged();
-        try
-        {
-            var exe = await Updates.Download(u, p => Dispatch.BeginInvoke(() => { UpdateProgress = p; UpdatesChanged(); }));
-            UpdateProgress = null;
-            UpdatesChanged();
-            Log.Debug($"update: opening the installer for {u.Version}");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
-        }
-        catch (Exception e)
-        {
-            UpdateProgress = null;
-            UpdateFailure = e is UpdateChecker.Failure f ? L(f.Key) : L("更新包无效");
-            Log.Debug($"update: in-app install failed ({e.GetType().Name}), opening the download");
-            UpdatePageOpened = DownloadUpdate();
-            UpdatesChanged();
-        }
-    }
-
-    /// 下载: the browser fetches this PC's installer or zip (or opens the release page when there is none).
-    public bool DownloadUpdate()
-    {
-        if (Updates.Available is not { } u) return false;
-        Log.Debug($"update: download {u.Version}");
-        return Open(u.Download ?? u.Page);
-    }
-
-    public void OpenReleaseNotes() { if (Updates.Available is { } u) Open(u.Page); }
-
     /// False when no browser took it (none set, or Windows refused).
     public static bool Open(string url)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); return true; }
         catch (Exception e) { Log.Debug($"update: open failed {e.GetType().Name}: {e.Message}"); return false; }
-    }
-
-    /// 检查更新: says 正在检查… / 已是最新版本 / 连不上 GitHub for a few seconds.
-    public async Task CheckForUpdates()
-    {
-        if (UpdateCheck == L("正在检查…")) return;
-        UpdateCheck = L("正在检查…");
-        UpdatesChanged();
-        var reached = await Updates.Check();
-        UpdateCheck = Updates.Available is not null ? null : reached ? L("已是最新版本") : L("连不上 GitHub，请稍后再试");
-        UpdatesChanged();
-        await Task.Delay(4000);
-        if (UpdateCheck != L("正在检查…")) { UpdateCheck = null; UpdatesChanged(); }
     }
 
     public bool HotkeyRegistered => hotkey?.Registered ?? false;
@@ -1974,8 +1874,6 @@ sealed class Controller
         ["autostart"] = AutoStart.Enabled,
         ["ending"] = Ending is { } p ? $"{EndingTitle(p)} · {EndingLeft(p)}" : null,
         ["autoEnded"] = AutoEnded,
-        ["update"] = Updates.Available?.Version,
-        ["updateChecked"] = Updates.LastChecked?.ToString("o"),
         ["inCall"] = endWatch is { } w ? string.Join(",", w.InCall.Values) : null,
         ["callLine"] = Listen.Listening ? LiveLine().ToString() : null,
         ["listenSource"] = Settings.Listens,
@@ -1995,7 +1893,6 @@ sealed class Controller
 ///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off | page inicio|preparar|reunioes|configuracoes | filter todas|preparadas | preptab mapa|perguntas|lacunas|empresa|nova
 ///   listensource system|room|both | fakeroom <wav>|off (a WAV the room mic hears; the VM has no mic)
 ///   show notes|records|settings [page]|flyout|menu | quit
-///   updatefeed <url or file> | checkupdate
 ///   calls <program=name,…>|none|real | realcalls | endtimes <silence> <countdown> <grace>|off | endkeep
 ///   provider ling|openrouter|zenmux|custom | ai-model hear|text|voice <id> (设置 › AI 服务; no id: the recommended)
 ///   ownvoice <wav>[|<text>] | ownvoice remove | ownvoice dialog [<wav>] | voice <lang>=<id> (我自己的声音)
@@ -2370,9 +2267,6 @@ static class DebugServer
                 break;
             case "endkeep": app.KeepRecording(); break;
             case "quit": _ = app.Quit(); break;
-            case "updatefeed": app.Updates.Feed = arg; _ = app.CheckForUpdates(); break;
-            case "updateinstall": app.InstallUpdate(); break;
-            case "checkupdate": _ = app.CheckForUpdates(); break;
             // 改正听错的词 (AppModel.debugCommand's fix commands). A command acts on the meeting being
             // listened to, else the newest; "… @<id>" names another.
             case "silentlisten": app.SilentLang = arg.Length > 0 ? arg : "zh-CN"; app.StartListening(new SilentSource()); break;
@@ -2458,61 +2352,6 @@ static class DebugServer
             case "fixundo": app.Fixes.Undo(); break;
             case "fixeditor": { var (id, lineId) = FixTarget(app, arg); app.DebugEditLine(id, lineId); break; }  // fixeditor <line> [@id]
             case "vocabpaste": app.DebugPaste(arg); break;  // vocabpaste <line|line…>: 粘贴导入, filled in, not imported
-            case "share":
-            {
-                // share <record id>[,full][,pw] shares a meeting as the dialog would (CICADA_SHARE_SERVER
-                // points a dev build at a local Worker); unshare <record id> turns it off.
-                var p = arg.Split(',');
-                if (app.Store.Get(p[0]) is not { } s) return new JsonObject { ["error"] = "no such record" };
-                var o = new ShareOptions
-                {
-                    Scope = p.Contains("full") || s.Notes is not { IsEmpty: false } ? ShareScope.Full : ShareScope.Notes,
-                    Password = p.Contains("pw") ? SharePassword.Make() : null,
-                };
-                _ = Task.Run(async () =>
-                {
-                    var r = await app.Sharing.Share(s, o);
-                    Log.Debug(r switch
-                    {
-                        ShareOutcome.Shared x => $"share: {x.Record.Url}",
-                        ShareOutcome.Blocked b => $"share: blocked lines {string.Join(",", ShareHit.RecordLines(b.Hits, b.Kept).Order())}{(b.Hits.Any(h => h.Part == "notes") ? " and notes" : "")}",
-                        ShareOutcome.Failed f => $"share: failed {f.Code}",
-                        _ => "share: ?",
-                    });
-                });
-                break;
-            }
-            case "unshare":
-            {
-                if (app.Sharing.Store.Read(arg) is not { } r) return new JsonObject { ["error"] = "not shared" };
-                _ = Task.Run(async () => Log.Debug($"share: revoked {await app.Sharing.Revoke(r, arg)}"));
-                break;
-            }
-            // sharesheet <record id>[,full][,pw][,names][,30|365][,more][,go] opens 分享… (more presses 更改,
-            // go 生成并复制); sharesheet leaveout presses 去掉这些内容后分享; on the done step
-            // sharesheet copy|copylink|copypw|menu presses 复制, its menu's items, or opens the menu;
-            // sharesheet alone closes it.
-            case "sharesheet" or "shareSheet":
-            {
-                var p = arg.Split(',', StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 0) { ShareDialog.Current?.Close(); break; }
-                if (p[0] == "leaveout") { ShareDialog.Current?.DebugLeaveOut(); break; }
-                if (p[0] is "copy" or "copylink" or "copypw" or "menu") { ShareDialog.Current?.Debug(p); break; }
-                if (app.Store.Get(p[0]) is not { } s) return new JsonObject { ["error"] = "no such record" };
-                app.ShowRecords(p[0]);
-                app.Dispatcher().BeginInvoke(() => app.ShareSheet(s).Debug(p));
-                break;
-            }
-            // shareinfo <record id>: the link kept for it (dev builds only, never logged) and the open dialog's step.
-            case "shareinfo":
-            {
-                var r = app.Sharing.Store.Read(arg);
-                return new JsonObject
-                {
-                    ["url"] = r?.Url, ["expiresAt"] = r?.ExpiresAt.ToUnixTimeSeconds(), ["scope"] = r?.Scope, ["password"] = r?.Password,
-                    ["sheet"] = ShareDialog.Current?.StepName,
-                };
-            }
             case "state": break;
             default: return new JsonObject { ["error"] = $"unknown command {parts[0]}" };
         }
