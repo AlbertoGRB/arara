@@ -198,6 +198,16 @@ public static class MicUse
     public static string? Started(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> now) =>
         now.Where(p => !IsBrowser(p.Key) && !IsMessenger(p.Key) && !before.ContainsKey(p.Key)).Select(p => p.Value).Order(StringComparer.Ordinal).FirstOrDefault();
 
+    /// Spec 019: a program by the name the windows say ("chrome.exe" → "Chrome (navegador)"); one not
+    /// known, by its file name.
+    public static string NameOf(string program)
+    {
+        var p = program.ToLowerInvariant();
+        foreach (var (k, name) in Apps) if (k.EndsWith('_') ? p.StartsWith(k, StringComparison.Ordinal) : p == k) return name;
+        foreach (var (k, name) in Browsers) if (p == k) return $"{name} (navegador)";
+        return Path.GetFileNameWithoutExtension(program);
+    }
+
     /// The calls as the windows say them: by name, a browser marked as one.
     public static List<string> Said(IReadOnlyDictionary<string, string> calls) =>
         [.. calls.OrderBy(p => p.Value, StringComparer.Ordinal).Select(p => IsBrowser(p.Key) ? $"{p.Value} (navegador)" : p.Value)];

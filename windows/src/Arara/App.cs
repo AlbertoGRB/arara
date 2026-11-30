@@ -90,6 +90,11 @@ sealed class Controller
     string? fakeMic;
     /// Dev builds: the input the talk key reads instead of the microphone (`talkmic CABLE Output`).
     string? talkMic;
+    /// Spec 019: my mic passed into the cable while another program reads CABLE Output (CableRoute).
+    MicRelay? relay;
+    DateTime relayRetry;
+    /// The programs reading CABLE Output at the last look (RelayTick), by process id.
+    List<int> cableHeardBy = [];
     readonly Forms.NotifyIcon tray = new();
     System.Drawing.Icon? idleIcon, liveIcon;
     /// Something only the user can fix (AICheck.Blocking), said beyond the panel: the tray's orange
@@ -155,6 +160,8 @@ sealed class Controller
         // Fork: my voice answers in the other side's last real line's language (ReplyLanguage).
         Listen.Mine = () => Speak.MyLanguage;
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
+        // Spec 019: the mic is back in the cable as soon as the sentence is done (or dropped).
+        Speak.Changed += () => { if (relay is { } r) r.Open = CableRoute.Open(Speak.State); };
         Speak.Reference = OwnVoice;
         Speak.Cloner = () => Services.Cloner;
         Speak.VoiceReserve = () => Services.VoiceReserve;
@@ -289,7 +296,7 @@ sealed class Controller
         FolderExport.Retry();
         application.Activated += (_, _) => FolderExport.Retry();
         var watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        watch.Tick += (_, _) => { _ = WatchEnd(); _ = ReadMeeting(); };
+        watch.Tick += (_, _) => { _ = WatchEnd(); _ = ReadMeeting(); RelayTick(); };
         watch.Start();
         if (AutoStart.Enabled) AutoStart.Refresh();
         // The Mac shows its main window when opened by hand; a Windows user who double-clicks the
@@ -475,7 +482,7 @@ sealed class Controller
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
         menu.Items.Add(Item(L("设置"), ShowSettings));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item(L("退出Arara"), () => _ = Quit()));
+        menu.Items.Add(Item(L("退出Arara"), () => _ = QuitAsking()));
         menu.Closed += (_, _) => menuHost.Hide();
         menu.IsOpen = true;
     }
@@ -1076,6 +1083,9 @@ sealed class Controller
         if (!Settings.Speak || Speak.State is SpeakEngine.Phase.Recording or SpeakEngine.Phase.Translating) return;
         if (!Ling.HasKey) { Speak.Report(Ling.Config.IsLing ? L("需要 Ling key 才能说") : LF("需要 %@ 的 key 才能说", Ling.Config.Name)); return; }
         if (VoiceOut() is null) { Speak.Report(L("还没装虚拟麦克风，去设置里装一下")); return; }
+        // Spec 019: from here what I say is the sentence, not my voice in the cable. Every way out
+        // below reports, and the report opens the mic again (Speak.Changed).
+        if (relay is { } passing) passing.Open = false;
         // With a fake mic the WAV is what is sent; a dev talk mic still opens, to run the real capture.
         if (fakeMic is null || talkMic is not null)
         {
@@ -1096,10 +1106,7 @@ sealed class Controller
     /// or why the mic can't be had ("denied").
     string? OpenTalkMic(Endpoints.Device m)
     {
-        var speakers = Endpoints.Default(Endpoints.Flow.Render);
-        // The cable is where my own voice goes, never the meeting's speakers.
-        var reference = speakers is not null && speakers.Id != Endpoints.Cable()?.Id ? speakers.Id : null;
-        var aec = new EchoMic(m.Id, reference);
+        var aec = new EchoMic(m.Id, EchoReference());
         aec.Start();
         if (aec.Error is null)
         {
@@ -1118,10 +1125,68 @@ sealed class Controller
 
     /// The talk key's microphone. Dev: `talkmic <name>` picks any input (the VM's only one is CABLE Output).
     /// The user's own pick (Configurações › Falar) comes next, by Id; then Windows' default mic.
-    Endpoints.Device? TalkMic() => talkMic is { } name
-        ? Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Description == name || d.Name.StartsWith(name))
-        : Settings.MicDevice is { Length: > 0 } micId && Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Id == micId) is { } picked ? picked
-        : Endpoints.Microphone();
+    /// Spec 019: never an end of the cable, whatever was chosen (CableRoute.Mic).
+    Endpoints.Device? TalkMic()
+    {
+        var inputs = Endpoints.All(Endpoints.Flow.Capture);
+        if (talkMic is { } name) return inputs.FirstOrDefault(d => d.Description == name || d.Name.StartsWith(name));
+        var id = CableRoute.Mic(Settings.MicDevice, Endpoints.Default(Endpoints.Flow.Capture)?.Id, [.. inputs.Select(d => (d.Id, Endpoints.IsCable(d)))]);
+        return inputs.FirstOrDefault(d => d.Id == id);
+    }
+
+    /// Spec 019: the speakers the echo is taken from (CableRoute.EchoReference): where a program
+    /// that reads CABLE Output plays (the meeting app), else Windows' device for calls, then media.
+    string? EchoReference()
+    {
+        var call = cableHeardBy.Count == 0 ? null
+            : Endpoints.All(Endpoints.Flow.Render).Where(d => !Endpoints.IsCable(d)).FirstOrDefault(d => Endpoints.Programs(d.Id).Any(cableHeardBy.Contains))?.Id;
+        var cable = Endpoints.CableIds();
+        return CableRoute.EchoReference(call, Endpoints.Default(Endpoints.Flow.Render, role: 2)?.Id, Endpoints.Default(Endpoints.Flow.Render)?.Id, cable.Contains);
+    }
+
+    /// Spec 019, every 2 s: the mic goes into the cable while another program reads CABLE Output,
+    /// and stops when none does. A mic that changed (unplugged, another chosen) opens again; one
+    /// that failed is tried again after 10 s.
+    void RelayTick()
+    {
+        var output = Endpoints.CableOutput();
+        cableHeardBy = output is null ? [] : Endpoints.Programs(output.Id);
+        var cable = VoiceOut();
+        var mic = TalkMic();
+        if (!CableRoute.Relay(cableHeardBy.Count > 0, cable is not null && Endpoints.IsCable(cable), mic is not null)) { StopRelay(); return; }
+        if (relay is { Error: null } r && r.MicId == mic!.Id && r.CableId == cable!.Id) return;
+        if (relay is { Error: not null } && DateTime.UtcNow < relayRetry) return;
+        StopRelay();
+        relay = new MicRelay(mic!.Id, cable!.Id, EchoReference()) { Open = CableRoute.Open(Speak.State) };
+        relay.Start();
+        if (relay.Error is not null) relayRetry = DateTime.UtcNow.AddSeconds(10);
+        Log.Debug(relay.Error is null ? $"relay: on, {(relay.EchoCancelled ? "with echo cancellation" : "no echo cancellation")} ({relay.Detail})" : $"relay: failed ({relay.Error})");
+        Changed();
+    }
+
+    public void DebugPress(bool down) { if (down) PressBegan(); else PressEnded(); }
+
+    public JsonObject RelayState()
+    {
+        RelayTick();
+        var reference = EchoReference();
+        return new JsonObject
+        {
+            ["on"] = relay is { Error: null }, ["open"] = relay?.Open, ["error"] = relay?.Error, ["echoCancelled"] = relay?.EchoCancelled,
+            ["mic"] = TalkMic()?.Name, ["out"] = VoiceOut()?.Name, ["heardBy"] = string.Join(", ", ProgramNames(cableHeardBy)),
+            ["reference"] = reference is null ? null : Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == reference)?.Name,
+            ["formFactor"] = reference is null ? null : Endpoints.FormFactor(reference),
+        };
+    }
+
+    void StopRelay()
+    {
+        if (relay is null) return;
+        relay.Stop();
+        relay = null;
+        Log.Debug("relay: off");
+        Changed();
+    }
 
     /// Fork: where the translated voice is played — the device the user chose (Configurações › Falar),
     /// or VB-Cable when none is chosen or the chosen one is gone. Null only when there is no output at all.
@@ -1422,6 +1487,7 @@ sealed class Controller
         };
         var speakers = Endpoints.Default(Endpoints.Flow.Render);
         var output = VoiceOut();
+        var talkDevice = TalkMic();
         var root = s.VaultOn ? VaultBase.Root(s.VaultFolder, s.ExportFolder) : null;
         var trouble = FolderExport.Trouble?.Kind;
         return new Connections.Facts
@@ -1433,7 +1499,14 @@ sealed class Controller
             OwnVoiceLanguages = [.. s.SpeakVoices.Where(p => p.Value == VoiceCatalog.CloneId).Select(p => p.Key).Order()],
             Speak = s.Speak,
             Speakers = speakers?.Name, SpeakersAreCable = speakers is { } sp && Endpoints.IsCable(sp),
-            Mic = TalkMic()?.Name,
+            Mic = talkDevice?.Name,
+            // Spec 019: how the cable is wired, from the audio sessions of its two ends.
+            CableHeardBy = ProgramNames(cableHeardBy),
+            CablePlayedBy = ProgramNames([.. Endpoints.All(Endpoints.Flow.Render).Where(Endpoints.IsCable).SelectMany(d => Endpoints.Programs(d.Id)).Distinct()]),
+            MicBluetooth = talkDevice is { } td && Endpoints.IsBluetooth(td.Id),
+            RelayEchoCancelled = relay is { Error: null } on ? on.EchoCancelled : null,
+            CallOnSpeakers = EchoReference() is { } reference && CableRoute.Loud(Endpoints.FormFactor(reference)),
+            RelayProblem = relay?.Error,
             VoiceOut = output?.Name, VoiceOutIsCable = output is { } o && Endpoints.IsCable(o), CableInstalled = Endpoints.Cable() is not null,
             VaultOn = s.VaultOn, Vault = root is null ? null : FolderExportFormat.LastName(root), VaultNotes = root is null ? 0 : Vault.Size().Notes,
             Profile = File.Exists(SuggestEngine.ProfileFile),
@@ -1448,6 +1521,14 @@ sealed class Controller
             InCall = MicUse.Said(FakeCalls ?? MicReaders.Calls()),
         };
     }
+
+    /// Spec 019: programs by the names the windows say (MicUse.NameOf), each once.
+    static List<string> ProgramNames(IEnumerable<int> pids) =>
+        [.. pids.Select(pid =>
+        {
+            try { using var p = System.Diagnostics.Process.GetProcessById(pid); return MicUse.NameOf(p.ProcessName + ".exe"); }
+            catch { return null; }
+        }).OfType<string>().Distinct().Order(StringComparer.Ordinal)];
 
     /// "ElevenLabs · Alberto": the account's name for the voice, once the check read the list; the
     /// first one when none was chosen.
@@ -1831,8 +1912,19 @@ sealed class Controller
         Changed();
     }
 
+    /// Spec 019: leaving while the meeting app hears me through the cable leaves the room without my
+    /// voice until the mic is changed there, so the menu's Sair asks first.
+    public async Task QuitAsking()
+    {
+        if (relay is { Error: null } && cableHeardBy.Count > 0
+            && MessageBox.Show("O app da chamada ouve você pelo VB-Cable. Se o Arara fechar agora, a outra pessoa deixa de ouvir você até você trocar o microfone no app da chamada.\n\nSair mesmo assim?",
+                "Arara", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await Quit();
+    }
+
     public async Task Quit()
     {
+        StopRelay();
         if (Listen.Listening) await StopListening();
         else await stopping;
         Store.Flush();
@@ -2231,6 +2323,10 @@ static class DebugServer
             case "fakemic": app.SetFakeMic(arg == "off" ? null : arg); break;
             // talkmic <name>: the talk key reads this input (with fakemic the WAV is still what is sent).
             case "talkmic": app.SetTalkMic(arg is "" or "off" ? null : arg); break;
+            // Spec 019: "relay": the mic into the cable as it stands (device and program names only).
+            case "relay": return app.RelayState();
+            // "press down|up": the talk key without a keyboard (the relay stops, then comes back).
+            case "press": app.DebugPress(arg == "down"); return app.RelayState();
             // Fork: "miccheck": 1.5 s from every microphone, how much sound came and how loud (numbers
             // and names only), for "recorded 0 s".
             case "miccheck":

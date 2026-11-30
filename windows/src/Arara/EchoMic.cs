@@ -24,8 +24,15 @@ sealed class EchoMic
     /// For the log: what Windows said about echo cancellation on this stream.
     public string Detail { get; private set; } = "";
 
+    readonly int rate;
+    readonly Action<short[]>? live;
+
     /// `reference`: the render endpoint the meeting plays on; null leaves the choice to Windows.
-    public EchoMic(string id, string? reference) { this.id = id; this.reference = reference; }
+    /// Spec 019: with `live` each packet goes there as it comes and nothing is kept (MicRelay).
+    public EchoMic(string id, string? reference, int rate = 16000, Action<short[]>? live = null)
+    {
+        this.id = id; this.reference = reference; this.rate = rate; this.live = live;
+    }
 
     public void Start()
     {
@@ -54,7 +61,7 @@ sealed class EchoMic
             // Options stay 0: RAW would turn off the very processing wanted here.
             var props = new AudioClientProperties { cbSize = 16, bIsOffload = 0, eCategory = 3 /* AudioCategory_Communications */, Options = 0 };
             Marshal.ThrowExceptionForHR(((IAudioClient2)client).SetClientProperties(ref props));
-            var fmt = Endpoints.Pcm16(16000);
+            var fmt = Endpoints.Pcm16(rate);
             int hr = client.Initialize(0, Endpoints.AutoConvert, 2_000_000, 0, fmt, IntPtr.Zero);
             Marshal.FreeHGlobal(fmt);
             Marshal.ThrowExceptionForHR(hr);
@@ -81,13 +88,18 @@ sealed class EchoMic
             while (running)
             {
                 Thread.Sleep(10);
-                while (cap.GetNextPacketSize(out var n) == 0 && n > 0)
+                while (true)
                 {
+                    // An error here is the mic gone (unplugged, the audio service restarting): it ends
+                    // with Error set, which MicRelay watches, instead of waiting on nothing.
+                    Marshal.ThrowExceptionForHR(cap.GetNextPacketSize(out var n));
+                    if (n == 0) break;
                     if (cap.GetBuffer(out var data, out var frames, out var flags, out _, out _) != 0) break;
                     var buf = new short[frames];
                     if ((flags & 0x2) == 0) Marshal.Copy(data, buf, 0, (int)frames);
                     cap.ReleaseBuffer(frames);
-                    lock (samples) samples.AddRange(buf);
+                    if (live is not null) live(buf);
+                    else lock (samples) samples.AddRange(buf);
                 }
             }
             client.Stop();

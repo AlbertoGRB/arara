@@ -204,7 +204,7 @@ sealed class TrayFlyout : Window
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         foot.ColumnDefinitions.Add(new ColumnDefinition());
         var open = Ui.Button("Abrir o Arara", () => Do(() => app.ShowMain()), Ui.Kind.Standard, Icons.Home, 44);
-        var quit = Ui.Button("Sair", () => Do(() => _ = app.Quit()), Ui.Kind.Standard, Icons.Power, 44);
+        var quit = Ui.Button("Sair", () => Do(() => _ = app.QuitAsking()), Ui.Kind.Standard, Icons.Power, 44);
         open.HorizontalAlignment = quit.HorizontalAlignment = HorizontalAlignment.Stretch;
         Grid.SetColumn(quit, 2);
         foot.Children.Add(open); foot.Children.Add(quit);

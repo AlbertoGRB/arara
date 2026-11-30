@@ -50,6 +50,18 @@ public static class Connections
         public string? ExportProblem { get; init; }
         /// Fork (010): the calls on now, as said ("Discord", "Chrome (navegador)").
         public IReadOnlyList<string> InCall { get; init; } = [];
+        /// Spec 019: the programs reading CABLE Output now (the meeting app hearing Arara), as said.
+        public IReadOnlyList<string> CableHeardBy { get; init; } = [];
+        /// Programs other than Arara playing into CABLE Input: their sound goes to the room, and the
+        /// user hears nothing from them.
+        public IReadOnlyList<string> CablePlayedBy { get; init; } = [];
+        public bool MicBluetooth { get; init; }
+        /// The mic passing into the cable is echo-cancelled; null while it isn't passing.
+        public bool? RelayEchoCancelled { get; init; }
+        /// Where the call plays is a loudspeaker the mic hears (CableRoute.Loud).
+        public bool CallOnSpeakers { get; init; }
+        /// Why the mic couldn't be passed into the cable.
+        public string? RelayProblem { get; init; }
     }
 
     /// In the order a call uses them: hear, answer, the base, the call's sound, my voice out, the record.
@@ -122,6 +134,8 @@ public static class Connections
         const string title = "Som da chamada";
         if (f.Speakers is null) return new("call", title, State.Fail, "Nenhum alto-falante: o app não tem o que ouvir", "onboarding:1");
         if (f.SpeakersAreCable) return new("call", title, State.Fail, $"O som do PC está indo para o {f.Speakers}: você não ouve a chamada", "speak");
+        if (f.CablePlayedBy.Count > 0)
+            return new("call", title, State.Fail, $"{Join(f.CablePlayedBy)} toca no CABLE Input: você não ouve a chamada; no app, escolha seus fones ou a caixa como alto-falante", "speak");
         var on = f.InCall.Count > 0 ? $" · em chamada: {string.Join(", ", f.InCall)}" : "";
         return new("call", title, State.Ok, $"{f.Speakers} · o app ouve o que toca aqui{on}", "onboarding:1");
     }
@@ -129,9 +143,20 @@ public static class Connections
     // The microphone, the voice and its output only matter when the speech is interpreted.
     static State Needed(Facts f) => f.Speak ? State.Fail : State.Warn;
 
-    static Row Mic(Facts f) => f.Mic is { } m
-        ? new("mic", "Seu microfone", State.Ok, m, "speak")
-        : new("mic", "Seu microfone", Needed(f), "Nenhum microfone encontrado", "speak");
+    static string Join(IReadOnlyList<string> names) => string.Join(", ", names);
+
+    /// Spec 019: any mic works; what the row says is how it reaches the call.
+    static Row Mic(Facts f)
+    {
+        const string title = "Seu microfone";
+        if (f.Mic is not { } m) return new("mic", title, Needed(f), "Nenhum microfone encontrado", "speak");
+        if (f.RelayProblem is { } p) return new("mic", title, State.Fail, $"{m}: {p}", "speak");
+        if (f.RelayEchoCancelled == false && f.CallOnSpeakers)
+            return new("mic", title, State.Warn, $"{m} · sem cancelamento de eco e a chamada sai na caixa de som: a outra pessoa pode se ouvir; use fones", "speak");
+        var bluetooth = f.MicBluetooth ? " · Bluetooth: na chamada o fone fica em viva-voz, com som de telefone" : "";
+        var through = f.CableHeardBy.Count > 0 ? " · passa para a chamada pelo VB-Cable" : "";
+        return new("mic", title, State.Ok, m + bluetooth + through, "speak");
+    }
 
     static Row Voice(Facts f)
     {
@@ -148,7 +173,14 @@ public static class Connections
     {
         const string title = "Saída da voz";
         if (f.VoiceOut is not { } o) return new("out", title, Needed(f), "VB-Cable não instalado e nenhuma saída escolhida", "speak");
-        if (f.VoiceOutIsCable) return new("out", title, State.Ok, $"{o} · na chamada, escolha CABLE Output como microfone", "speak");
+        if (f.VoiceOutIsCable)
+        {
+            // Spec 019: who reads the cable's other end is known; a call on another mic misses it.
+            if (f.CableHeardBy.Count > 0) return new("out", title, State.Ok, $"{o} · {Join(f.CableHeardBy)} ouve o CABLE Output", "speak");
+            if (f.Speak && f.InCall.Count > 0)
+                return new("out", title, State.Fail, $"{Join(f.InCall)} não está no CABLE Output: a outra pessoa não ouve você pelo Arara; no app da chamada, escolha CABLE Output como microfone", "speak");
+            return new("out", title, State.Ok, $"{o} · na chamada, escolha CABLE Output como microfone", "speak");
+        }
         // Another output is a choice (another sound system), but the call hears the voice only
         // through the cable or what that choice feeds.
         return new("out", title, State.Warn, f.CableInstalled

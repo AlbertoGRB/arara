@@ -30,12 +30,13 @@ static class Endpoints
         return list;
     }
 
-    public static Device? Default(Flow flow)
+    /// Windows' default for media (eMultimedia, 1), or for calls (eCommunications, 2).
+    public static Device? Default(Flow flow, int role = 1)
     {
         try
         {
             var e = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            if (e.GetDefaultAudioEndpoint((int)flow, 1 /* eMultimedia */, out var d) != 0) return null;
+            if (e.GetDefaultAudioEndpoint((int)flow, role, out var d) != 0) return null;
             d.GetId(out var id);
             return new Device(id, Prop(d, 14) ?? id, Prop(d, 2) ?? "");
         }
@@ -132,6 +133,56 @@ static class Endpoints
         return inputs.FirstOrDefault(i => i.d.Id == pick).d;
     }
 
+    /// Spec 019: the programs with a stream running on the endpoint, by process id, from its audio
+    /// sessions; Arara and the system sounds left out. On CABLE Output: who hears Arara.
+    public static List<int> Programs(string id)
+    {
+        var pids = new List<int>();
+        try
+        {
+            var e = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            Marshal.ThrowExceptionForHR(e.GetDevice(id, out var d));
+            var iid = typeof(IAudioSessionManager2).GUID;
+            Marshal.ThrowExceptionForHR(d.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var o));
+            Marshal.ThrowExceptionForHR(((IAudioSessionManager2)o).GetSessionEnumerator(out var sessions));
+            sessions.GetCount(out var n);
+            for (var i = 0; i < n; i++)
+            {
+                if (sessions.GetSession(i, out var s) != 0 || s is not IAudioSessionControl2 c) continue;
+                // AudioSessionStateActive; a multi-process session still names its first process.
+                if (c.GetState(out var state) == 0 && state == 1 && c.GetProcessId(out var pid) >= 0 && pid != 0 && pid != Environment.ProcessId)
+                    pids.Add((int)pid);
+            }
+        }
+        catch (Exception ex) { Log.Debug($"endpoints: sessions failed {ex.GetType().Name}"); }
+        return pids;
+    }
+
+    /// A Bluetooth device (PKEY_Device_EnumeratorName BTHENUM, BTHHFENUM, BTHLEDEVICE).
+    public static bool IsBluetooth(string id) => WithDevice(id, d => Prop(d, 24))?.StartsWith("BTH", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// PKEY_AudioEndpoint_FormFactor: 1 speakers, 3 headphones, 5 headset, 9 a screen's (CableRoute.Loud).
+    public static int? FormFactor(string id) => WithDevice(id, d =>
+    {
+        if (d.OpenPropertyStore(0, out var store) != 0) return null;
+        var key = new PropertyKey { fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid = 0 };
+        if (store.GetValue(ref key, out var v) != 0) return null;
+        // A 4-byte value in an 8-byte slot: the rest of it is whatever was there.
+        int? value = v.vt == 19 /* VT_UI4 */ ? (int)(v.pointer.ToInt64() & 0xFFFFFFFF) : null;
+        PropVariantClear(ref v);
+        return value;
+    });
+
+    static T? WithDevice<T>(string id, Func<IMMDevice, T?> read)
+    {
+        try
+        {
+            var e = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            return e.GetDevice(id, out var d) == 0 ? read(d) : default;
+        }
+        catch { return default; }
+    }
+
     static string? Prop(IMMDevice d, int pid)
     {
         if (d.OpenPropertyStore(0, out var store) != 0) return null;
@@ -218,6 +269,40 @@ static class Endpoints
         [PreserveSig] int SetPropertyValue(IntPtr a, IntPtr b, IntPtr c);
         [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
         [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, int visible);
+    }
+
+    // Audio sessions (audiopolicy.h): only the slots up to the ones called.
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionManager2
+    {
+        [PreserveSig] int GetAudioSessionControl(IntPtr sessionGuid, int flags, out IntPtr control);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr sessionGuid, int flags, out IntPtr volume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionEnumerator
+    {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+    }
+
+    /// IAudioSessionControl's nine slots, then IAudioSessionControl2's.
+    [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionControl2
+    {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr name);
+        [PreserveSig] int SetDisplayName(IntPtr name, IntPtr context);
+        [PreserveSig] int GetIconPath(out IntPtr path);
+        [PreserveSig] int SetIconPath(IntPtr path, IntPtr context);
+        [PreserveSig] int GetGroupingParam(out Guid grouping);
+        [PreserveSig] int SetGroupingParam(IntPtr grouping, IntPtr context);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr client);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr client);
+        [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+        [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+        [PreserveSig] int GetProcessId(out uint pid);
     }
 
     [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid fmtid; public int pid; }

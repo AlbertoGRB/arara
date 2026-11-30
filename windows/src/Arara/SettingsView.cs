@@ -305,15 +305,16 @@ sealed partial class SettingsView : Border
         // Fork (Configurações › Falar): the user adapts the audio in and out. Labels in Portuguese —
         // fork-only settings the Mac's string tables don't carry.
         var inputs = new List<(string, string)> { ("", "Padrão do Windows") };
-        inputs.AddRange(Endpoints.All(Endpoints.Flow.Capture).Select(d => (d.Id, d.Name)));
+        // Spec 019: any mic but the cable's own end, which would send the room back to itself.
+        inputs.AddRange(Endpoints.All(Endpoints.Flow.Capture).Where(d => !Endpoints.IsCable(d)).Select(d => (d.Id, d.Name)));
         var micValue = s.MicDevice is { Length: > 0 } mv && inputs.Any(i => i.Item1 == mv) ? mv : "";
-        var micPick = Card(null, "Meu microfone", "O que entra como a sua voz quando você segura a tecla de falar.",
+        var micPick = Card(null, "Meu microfone", "Headset, microfone de mesa ou o do notebook. Na chamada a sua voz passa direto pelo VB-Cable; segurando a tecla, sai traduzida.",
             Ui.Choice(inputs, micValue, v => { s.MicDevice = v; Save(); }, 280));
         var outputs = Endpoints.All(Endpoints.Flow.Render)
             .Select(d => (d.Id, Endpoints.IsCable(d) ? d.Name + "  ·  VB-Cable" : d.Name)).ToList();
         var outValue = s.VoiceOutput is { Length: > 0 } ov && outputs.Any(o => o.Item1 == ov) ? ov : Endpoints.Cable()?.Id ?? "";
         var outPick = Card(null, "A voz traduzida sai em",
-            cable ? "Deixe no VB-Cable para a voz entrar na chamada (e escolha “CABLE Output” como microfone no app da chamada). Escolha outra saída se usar outro sistema de áudio."
+            cable ? "Deixe no VB-Cable: a sua voz e a traduzida entram na chamada por ele (no app da chamada, escolha “CABLE Output” como microfone). Outra saída só se você usar outro sistema de áudio."
                   : "Escolha a saída, ou instale o VB-Cable abaixo para a voz entrar na chamada.",
             Ui.Choice(outputs, outValue, v => { s.VoiceOutput = v; Save(); }, 280));
         var mic = Card(null, L("译文送进会议"), cable ? L("在会议软件里把麦克风选成 CABLE Output") : L("需要装免费的 VB-Cable；装的时候 Windows 会请你确认"), cableControl);
