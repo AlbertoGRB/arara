@@ -142,14 +142,15 @@ public sealed class ListenEngine
     /// Debug (`heard <text>` after `silentlisten`): a finished sentence as if Ming heard it in
     /// `lang` with no translation, so the record, its translation and fixes and the windows all
     /// follow without any audio. Each comes as its own line (a pause before it).
-    /// `voice` (spec 012): whose voice the line is, as the voiceprint would say.
-    public void DebugHeard(string text, string lang, int? voice = null)
+    /// `voice` (spec 012): whose voice the line is, as the voiceprint would say. `translation`
+    /// (spec 018): Ming's translation too, for the manual's pictures without any service.
+    public void DebugHeard(string text, string lang, int? voice = null, string? translation = null)
     {
         if (!Listening || SessionId is null) return;
         var start = Math.Max(lastEnd + 2, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds);
         Segment seg;
         lock (gate) seg = new Segment(++debugSegments, start, new short[Segmenter.Rate / 2]);
-        Record(seg, new Heard(lang, text, null), voice);
+        Record(seg, new Heard(lang, text, translation), voice);
         Changed?.Invoke();
     }
     int debugSegments = 100_000;

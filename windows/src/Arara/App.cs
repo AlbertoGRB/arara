@@ -1459,6 +1459,26 @@ sealed class Controller
         return name is null ? "ElevenLabs" : $"ElevenLabs · {name}";
     }
 
+    /// Spec 018, debug pipe in a demo folder only: every service in use gets a demo key (when it has
+    /// none), checks that pass and requests that fail at once without leaving the PC.
+    public void DemoOn()
+    {
+        const string demo = "sk-demo-0000000000000000";
+        foreach (var id in new[] { Settings.AiProvider }.Concat(FunctionServiceIds()).Distinct())
+        {
+            var c = Services.For(id);
+            if (!c.HasKey)
+            {
+                if (id == Settings.AiProvider) Key.Save(demo); else Key.Save(demo, id);
+                c.KeyChanged();
+            }
+            c.SimulatePass = true;
+            c.SimulateFailure = LingException.Kind.Timeout;
+            _ = c.Check();
+        }
+        Changed();
+    }
+
     /// Conexões › Conferir de novo: every key in use is checked again.
     public void CheckConnections()
     {
@@ -2292,10 +2312,30 @@ static class DebugServer
             // listened to, else the newest; "… @<id>" names another.
             case "silentlisten": app.SilentLang = arg.Length > 0 ? arg : "zh-CN"; app.StartListening(new SilentSource()); break;
             // Fork (spec 012): "v2:Hi, I'm Maria" is a line in voice 2.
+            // Spec 018: "v2:Hi, I'm Maria => Oi, sou a Maria" comes with its translation.
             case "heard":
+            {
                 var heardAs = System.Text.RegularExpressions.Regex.Match(arg, @"^v(\d+):\s*(.*)$", System.Text.RegularExpressions.RegexOptions.Singleline);
-                app.Listen.DebugHeard(heardAs.Success ? heardAs.Groups[2].Value : arg, app.SilentLang ?? "zh-CN", heardAs.Success ? int.Parse(heardAs.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null);
+                var said = (heardAs.Success ? heardAs.Groups[2].Value : arg).Split(" => ", 2);
+                app.Listen.DebugHeard(said[0], app.SilentLang ?? "zh-CN", heardAs.Success ? int.Parse(heardAs.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null,
+                    said.Length > 1 ? said[1] : null);
                 break;
+            }
+            // Spec 018: the manual's pictures, in a demo folder only (ARARA_HOME). "demo on" gives the
+            // services in use a demo key whose checks pass and whose requests never leave the PC;
+            // "demo suggest <question>|<answer>|<by>" shows an answer in the call window.
+            case "demo":
+            {
+                if (Environment.GetEnvironmentVariable("ARARA_HOME") is null) return new JsonObject { ["error"] = "demo only runs in a demo folder (ARARA_HOME)" };
+                if (arg == "on") { app.DemoOn(); return app.FunctionState(); }
+                if (arg.StartsWith("suggest "))
+                {
+                    var q = arg[8..].Split('|', 3);
+                    app.Suggest.Show(new Suggestion(q[0].Trim(), q.Length > 1 ? q[1].Trim() : "", false, 1.6, By: q.Length > 2 ? q[2].Trim() : app.Settings.SuggestMain), notesUsed: 3);
+                    break;
+                }
+                return new JsonObject { ["error"] = "demo on | demo suggest <question>|<answer>|<by>" };
+            }
             // Fork (spec 012): "<voice> <name>" as if the user typed it; no name takes it away.
             case "namevoice" when app.Listen.SessionId is { } naming && int.TryParse(arg.Split(' ', 2)[0], out var namedVoice):
                 app.Store.NameVoice(naming, namedVoice, SpeakerNames.Typed(arg.Split(' ', 2) is [_, var givenName] ? givenName : ""));

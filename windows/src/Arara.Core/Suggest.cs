@@ -256,6 +256,13 @@ public sealed class SuggestEngine
         Changed?.Invoke();
     }
 
+    /// Debug pipe only (spec 018): an answer as if just written, for the manual's pictures.
+    public void Show(Suggestion s, int notesUsed = 0)
+    {
+        lock (gate) { generation++; Status = State.Ready; Current = s; Problem = null; NotesUsed = notesUsed; }
+        Changed?.Invoke();
+    }
+
     /// The window's timer: a question that has waited its pause is sent.
     public void Tick()
     {

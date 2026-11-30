@@ -1,0 +1,38 @@
+ARARA {versao} · PASTA DE INSTALAÇÃO
+====================================
+
+Tudo o que o Arara precisa está nesta pasta, na ordem em que se instala.
+O manual completo, com as telas, é o "3 - Manual do Arara.pdf".
+
+
+1. INSTALAR O ARARA
+   Abra "1 - Arara.exe" e clique em Instalar.
+   Ele se instala só para o seu usuário, sem pedir administrador, e já traz
+   tudo o que precisa para rodar. Se o Windows mostrar "O Windows protegeu o
+   computador", clique em "Mais informações" e depois em "Executar assim mesmo".
+
+2. PRIMEIROS PASSOS
+   O Arara abre os Primeiros passos: escolha o serviço de IA, cole a sua chave
+   e teste o som da chamada. O capítulo 5 do manual ensina a criar a chave.
+
+3. MICROFONE VIRTUAL (só para a Interpretação)
+   Para a sua fala sair traduzida em voz na chamada, instale o VB-Cable:
+   abra "2 - Drivers\Instalar VB-Cable.cmd". Ele baixa o pacote oficial da
+   VB-Audio, confere se é o pacote certo e abre o instalador deles, que pede
+   permissão de administrador uma vez. O mesmo botão existe nos Primeiros passos.
+   O pacote fica guardado em "2 - Drivers\VB-Cable" para reinstalar depois.
+   O VB-Cable não vem dentro da pasta porque a licença da VB-Audio não deixa
+   outros distribuírem o pacote; para quem usa, ele é gratuito.
+
+4. NO APP DA REUNIÃO
+   No Meet, no Zoom ou no Teams, escolha "CABLE Output" como microfone.
+   No Arara, deixe "A voz traduzida sai em" como "CABLE Input".
+   O capítulo 6 do manual mostra onde fica cada opção.
+
+
+OPCIONAL
+   Obsidian (https://obsidian.md): o Arara lê uma pasta de notas para montar as
+   respostas, e o Obsidian ajuda a escrever essas notas. Não é obrigatório.
+
+
+Para desinstalar: Configurações do Windows > Aplicativos > Arara > Desinstalar.

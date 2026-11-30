@@ -190,6 +190,9 @@ public sealed class LingClient
     /// Debug pipe only (spec 006): every chat and voice request fails this way at once, without
     /// leaving the PC, so a function's reserve can be seen taking over.
     public LingException.Kind? SimulateFailure { get; set; }
+    /// Debug pipe only (spec 018): every check passes without leaving the PC, for the manual's
+    /// pictures of a set-up app (a demo key, in a demo folder).
+    public bool SimulatePass { get; set; }
     public event Action? Changed;
 
     public LingClient(AIKey key, HttpMessageHandler? handler = null, Func<AIConfig>? config = null, GateClock? clock = null)
@@ -301,6 +304,7 @@ public sealed class LingClient
             Changed?.Invoke();
             r = new AICheck();
             if (SimulateCheck is { } sim) r = Simulated(sim);
+            else if (SimulatePass) r = Passed(c);
             else if (c.Provider.Id == "custom" && c.Base is null) r.Fail(AICheck.StepId.Reach, AICheck.Reason.BadAddress, reached: false);
             else if (AICheck.Owner(k) is { Management: true }) r.Fail(AICheck.StepId.Key, AICheck.Reason.MgmtKey, reached: false);
             else await Probe(r, c, k, gen);
@@ -414,6 +418,16 @@ public sealed class LingClient
         SyncKeyState();
         Log.Debug($"ai {c.Provider.Id}: check -> {r.Summary}");
         Changed?.Invoke();
+    }
+
+    /// A made-up good result (SimulatePass), with made-up account voices on ElevenLabs.
+    AICheck Passed(AIConfig c)
+    {
+        var r = new AICheck();
+        r.Pass(AICheck.StepId.Text, 0.9);
+        if (c.Provider.VoiceOnly) AccountVoices = [new("demo-own", "Minha voz", true), new("demo-ready", "Rachel", false)];
+        else if (!c.Provider.TextOnly && !c.IsLing) r.Pass(AICheck.StepId.Hear, 1.2);
+        return r;
     }
 
     /// A made-up result for `reason` (debug screenshots of every state).
