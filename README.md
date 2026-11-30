@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="marca/arara.png" width="160" alt="Logo do Arara: uma arara-azul com ondas de som saindo do bico">
+  <img src="marca/capa.png" alt="Arara, copiloto de conversa para Windows: legenda em português de qualquer chamada, resposta sugerida a partir das suas notas e a sua fala traduzida em voz. Ao lado, a janela da chamada com uma pergunta em inglês traduzida e a sugestão de resposta">
 </p>
-
-<h1 align="center">Arara</h1>
 
 <p align="center">
   Copiloto de conversa para Windows: legenda em português, sugestão de resposta tirada das suas notas e a sua fala traduzida em voz.
