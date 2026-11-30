@@ -1026,7 +1026,7 @@ sealed class Controller
         if (!Listen.Listening || Settings.ToldStillListening) return;
         Settings.ToldStillListening = true; Settings.Save();
         // Fork: the window it reopens is the call window, not the notes.
-        Toast(L("Arara还在听"), "Clique no ícone do Copiloto na bandeja para abrir a janela da chamada de novo.", ShowNotes);
+        Toast(L("Arara还在听"), "Clique no ícone do Arara na bandeja para abrir a janela da chamada de novo.", ShowNotes);
     }
 
     /// The onboarding sample: heard straight from the file (Arara's own sound is left out of

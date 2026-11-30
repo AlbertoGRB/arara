@@ -161,7 +161,7 @@ static class FixViews
         };
     }
 
-    static readonly SolidColorBrush AccentWash = Frozen(0xFE, 0xF6, 0xF3);
+    static readonly SolidColorBrush AccentWash = Frozen(0xF4, 0xF7, 0xFE);
 
     /// The last fix decision said back for a few seconds, with 撤销 (null when there is none).
     public static FrameworkElement? Toast(LiveFixes fixes)
@@ -170,7 +170,7 @@ static class FixViews
         var row = Ui.Row(14, Ui.Text(t.Text, 13, Brushes.White, wrap: false));
         if (fixes.CanUndo)
         {
-            var undo = Ui.Text(L("撤销"), 13, new SolidColorBrush(Color.FromRgb(0xFF, 0xB5, 0x9C)), FontWeights.SemiBold, wrap: false);
+            var undo = Ui.Text(L("撤销"), 13, new SolidColorBrush(Color.FromRgb(0xA9, 0xC1, 0xFF)), FontWeights.SemiBold, wrap: false);
             undo.Cursor = Cursors.Hand;
             undo.Margin = new Thickness(14, 0, 0, 0);
             undo.MouseLeftButtonDown += (_, e) => { e.Handled = true; fixes.Undo(); };

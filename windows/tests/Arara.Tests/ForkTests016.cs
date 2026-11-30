@@ -28,7 +28,8 @@ static partial class Tests
     }
 
     /// The old name is gone from what goes public: code, project files, translations, scripts.
-    /// Built from pieces, so this file doesn't trip itself.
+    /// Built from pieces, so this file doesn't trip itself. The fork's first name counts only with a
+    /// capital C, as a name on screen: the lowercase one is the mutex's id and stays.
     public static void NoOldNameIsLeft()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -42,7 +43,7 @@ static partial class Tests
             .Where(f => !f.Contains($"{sep}obj{sep}") && !f.Contains($"{sep}bin{sep}") && !f.Contains($"{sep}build{sep}"))
             .Where(f => f.Contains($"{sep}windows{sep}") || f.Contains($".lproj{sep}Localizable.strings"))
             .Where(f => Path.GetExtension(f) is ".cs" or ".csproj" or ".props" or ".manifest" or ".strings" or ".stringsdict" or ".ps1" or ".py" or ".md" or ".tsv" or ".json");
-        var found = files.Where(f => old.Any(o => File.ReadAllText(f).Contains(o, StringComparison.OrdinalIgnoreCase)))
+        var found = files.Where(f => File.ReadAllText(f) is var t && (old.Any(o => t.Contains(o, StringComparison.OrdinalIgnoreCase)) || t.Contains("Copi" + "loto", StringComparison.Ordinal)))
             .Select(f => Path.GetRelativePath(dir.FullName, f)).ToList();
         Check(found.Count == 0, "the old name in: " + string.Join(", ", found));
     }

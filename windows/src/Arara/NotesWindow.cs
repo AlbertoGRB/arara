@@ -286,10 +286,10 @@ sealed class NotesWindow : Window
             {
                 // 打开麦克风 (the Mac's bar has it while editing; this bar takes clicks anyway).
                 var mic = Ui.IconButton(Icons.Mic, app.MicOn ? L("关闭麦克风") : L("打开麦克风"), () => app.SetMic(!app.MicOn),
-                                        app.MicOn ? NightAccent : Palette.NightText, 32, 15, onDark: true);
+                                        app.MicOn ? NightLive : Palette.NightText, 32, 15, onDark: true);
                 if (app.MicOn) mic.Background = new SolidColorBrush(Color.FromArgb(0x33, 0xE8, 0x55, 0x2B));
                 buttons.Children.Add(Gap(mic, 6));
-                var stop = Ui.IconButton("M7,7 H13 V13 H7 Z", "Encerrar", app.RequestStop, NightAccent, 32, 14, fill: true, onDark: true);
+                var stop = Ui.IconButton("M7,7 H13 V13 H7 Z", "Encerrar", app.RequestStop, NightLive, 32, 14, fill: true, onDark: true);
                 stop.Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
                 buttons.Children.Add(Gap(stop, 6));
             }
@@ -490,7 +490,7 @@ sealed class NotesWindow : Window
     }
 
     /// Text on the dark card: the accent lifted for contrast, and the original a light grey.
-    static readonly SolidColorBrush NightAccent = new(Color.FromRgb(0xFF, 0x8A, 0x5C)), NightBody = new(Color.FromRgb(0xD9, 0xDC, 0xE1));
+    static readonly SolidColorBrush NightAccent = new(Color.FromRgb(0x8F, 0xB0, 0xFF)), NightLive = new(Color.FromRgb(0xFF, 0x8A, 0x5C)), NightBody = new(Color.FromRgb(0xD9, 0xDC, 0xE1));
 
     // MARK: The suggestion (specs 002, 008, 015)
 
@@ -754,7 +754,7 @@ sealed class NotesWindow : Window
     int beat;
     static readonly Color SkeletonBase = Color.FromRgb(0xEE, 0xF0, 0xF3), SkeletonLight = Color.FromRgb(0xF7, 0xF8, 0xFA);
     // The Mac's placeholder grey, its accentPale at 70% on white, and its chip fill.
-    static readonly SolidColorBrush Placeholder = Frozen(0xB8, 0xBD, 0xC6), ListeningRow = Frozen(0xFE, 0xF1, 0xEC), ChipFill = Frozen(0xF2, 0xF3, 0xF5);
+    static readonly SolidColorBrush Placeholder = Frozen(0xB8, 0xBD, 0xC6), ListeningRow = Frozen(0xEE, 0xF3, 0xFD), ChipFill = Frozen(0xF2, 0xF3, 0xF5);
     // How tall each sound bar stands, step by step; each bar runs two steps ahead of the one before.
     static readonly double[] levels = [0.35, 0.7, 1, 0.6, 0.3, 0.85, 0.5];
 
@@ -956,7 +956,7 @@ sealed class NotesWindow : Window
     {
         var tag = Ui.Row(5, Ui.Text(who, 12, ink ?? Palette.AccentText, FontWeights.SemiBold, wrap: false), new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x73, 0xE8, 0x55, 0x2B)), BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x73, 0x1F, 0x4F, 0xD8)), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), VerticalAlignment = VerticalAlignment.Center,
             Child = Ui.Text(L("同传"), 10, Palette.AccentText, wrap: false),
         });
@@ -1010,7 +1010,7 @@ sealed class NotesWindow : Window
         header.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(live);
         grid.Children.Add(header);
-        return Ui.Floating(new Border { Padding = new Thickness(22, 14, 14, 16), Child = grid }, new SolidColorBrush(Color.FromArgb(0xF2, 0x1B, 0x1D, 0x22)), 16, dark: true);
+        return Ui.Floating(new Border { Padding = new Thickness(22, 14, 14, 16), Child = grid }, new SolidColorBrush(Color.FromArgb(0xF2, 0x0B, 0x1B, 0x3F)), 16, dark: true);
     }
 
     /// The bar as on the Mac: who and the original on one small line, the translation big and bold.

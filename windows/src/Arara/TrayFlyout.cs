@@ -153,7 +153,7 @@ sealed class TrayFlyout : Window
         else
         {
             var label = Ui.Row(10, Ui.Dot(Palette.Live, 8), Ui.Text("Começar a ouvir", 15, Brushes.White, Palette.Strong, wrap: false), DarkKey(Hotkey.Label.Replace('+', ' ')));
-            var start = new Button { Content = label, Height = 48, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Palette.Ink, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center };
+            var start = new Button { Content = label, Height = 48, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Palette.Primary, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center };
             start.Template = Surface(12, dim: true);
             start.Click += (_, _) => Do(() => _ = app.ToggleListening());
             System.Windows.Automation.AutomationProperties.SetName(start, "Começar a ouvir");
@@ -203,7 +203,7 @@ sealed class TrayFlyout : Window
         foot.ColumnDefinitions.Add(new ColumnDefinition());
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         foot.ColumnDefinitions.Add(new ColumnDefinition());
-        var open = Ui.Button("Abrir o Copiloto", () => Do(() => app.ShowMain()), Ui.Kind.Standard, Icons.Home, 44);
+        var open = Ui.Button("Abrir o Arara", () => Do(() => app.ShowMain()), Ui.Kind.Standard, Icons.Home, 44);
         var quit = Ui.Button("Sair", () => Do(() => _ = app.Quit()), Ui.Kind.Standard, Icons.Power, 44);
         open.HorizontalAlignment = quit.HorizontalAlignment = HorizontalAlignment.Stretch;
         Grid.SetColumn(quit, 2);
