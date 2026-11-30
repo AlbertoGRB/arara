@@ -536,7 +536,7 @@ static class Ui
     /// A segmented control: one choice of a few, the chosen one raised on a grey track.
     /// No blur on the raised one (the notes panel redraws in software): a white fill and a hairline.
     /// `fill` spreads the options over the full width in equal parts, as the notes panel's 纪要 / 文字记录.
-    public static FrameworkElement Segmented(IEnumerable<(string value, string label)> options, string selected, Action<string> changed, bool fill = false, double height = 30)
+    public static FrameworkElement Segmented(IEnumerable<(string value, string label)> options, string selected, Action<string> changed, bool fill = false, double height = 30, double pad = 14)
     {
         var track = new Border { Background = Palette.Mica, CornerRadius = new CornerRadius(10), Padding = new Thickness(3) };
         Panel row = fill ? new UniformGrid { Rows = 1 } : new StackPanel { Orientation = Orientation.Horizontal };
@@ -554,7 +554,7 @@ static class Ui
         }
         foreach (var (value, label) in options)
         {
-            var b = new Button { Content = Text(label, 13, Palette.Body, wrap: false), Height = height, HorizontalAlignment = fill ? HorizontalAlignment.Stretch : HorizontalAlignment.Left, Padding = new Thickness(14, 0, 14, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center };
+            var b = new Button { Content = Text(label, 13, Palette.Body, wrap: false), Height = height, HorizontalAlignment = fill ? HorizontalAlignment.Stretch : HorizontalAlignment.Left, Padding = new Thickness(pad, 0, pad, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center };
             b.Template = Template(plain: false, radius: 8);
             b.Click += (_, _) => { Paint(value); changed(value); };
             buttons.Add((b, value));

@@ -152,11 +152,12 @@ sealed partial class MainWindow
     {
         var listening = app.Listen.Listening;
         var r = Rows();
-        var key = $"{page}|{listening}|{HomeState.Status(r)}|{HomeState.Worst(r)}";
+        var key = $"{page}|{listening}|{HomeState.Status(r)}|{HomeState.Worst(r)}|{app.Settings.Theme}|{app.ThemeWaiting}";
         if (key == footKey) return;
         footKey = key;
         footClock = null;
         var stack = new StackPanel();
+        stack.Children.Add(ThemePicker());
         if (listening) stack.Children.Add(Wide(ListeningButton(44, 14, out footClock)));
         else if (page != "inicio") stack.Children.Add(Wide(StartButton(44, 15, keys: false)));
         var status = new Button
@@ -172,6 +173,18 @@ sealed partial class MainWindow
         AutomationProperties.SetName(status, $"{HomeState.Status(r)}. Ver as conexões");
         stack.Children.Add(status);
         navFoot.Content = stack;
+    }
+
+    /// Spec 020: the theme at hand at the menu's foot, as in Configurações › Idioma e tema.
+    FrameworkElement ThemePicker()
+    {
+        var label = Ui.Text(app.ThemeWaiting ? "Tema: muda quando a chamada acabar" : "Tema", 12, Palette.Secondary);
+        label.Margin = new Thickness(4, 0, 0, 6);
+        var choice = Ui.Segmented([(ThemeChoice.System, "Windows"), (ThemeChoice.Light, "Claro"), (ThemeChoice.Dark, "Escuro")],
+            ThemeChoice.Parse(app.Settings.Theme), app.SetTheme, fill: true, height: 28, pad: 4);
+        choice.ToolTip = "Windows: segue o modo claro ou escuro do Windows";
+        AutomationProperties.SetName(choice, "Tema");
+        return new StackPanel { Margin = new Thickness(0, 0, 0, 12), Children = { label, choice } };
     }
 
     /// The ink button with the live dot: "Começar a ouvir", and the shortcut on the big one.

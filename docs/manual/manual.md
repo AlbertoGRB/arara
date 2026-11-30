@@ -97,6 +97,8 @@ Aqui entram todas as suas chaves de uma vez (como criar cada uma: capítulo 5). 
    - **Igual ao Windows** (o padrão) segue o modo claro ou escuro do Windows;
    - **Claro** e **Escuro** fixam um dos dois.
 
+   Depois, o tema fica no pé do menu à esquerda da janela do Arara, em **Tema**. Ali, **Windows** é o mesmo que "Igual ao Windows".
+
 ![Primeiro passo: as chaves de cada serviço e o tema](img/passo-1.png)
 
 Embaixo, **Como fica** mostra o que o Arara vai usar com as chaves verificadas. Ele mostra o serviço principal e a reserva de cada função: ouvir, sugestões e voz. Por exemplo, com OpenAI e ElevenLabs:
@@ -362,7 +364,7 @@ O Arara encerra sozinho quando o app da reunião larga o microfone, ou depois de
 
 ### Outras opções úteis
 
-- **Configurações › Idioma e tema**: para qual idioma traduzir, o idioma do resumo, o idioma do app e o tema. O tema pode ser **Igual ao Windows**, **Claro** ou **Escuro**. Escolhido durante uma chamada, ele muda quando a chamada acaba.
+- **Configurações › Idioma e tema**: para qual idioma traduzir, o idioma do resumo, o idioma do app e o tema. O tema pode ser **Igual ao Windows**, **Claro** ou **Escuro**, e também fica no pé do menu à esquerda. Escolhido durante uma chamada, ele muda quando a chamada acaba.
 - **Configurações › Lista de palavras**: nomes, siglas e termos técnicos que o Arara deve escrever do jeito certo.
 - **Configurações › Ao ouvir**: a barra de legendas embaixo da tela, o tamanho do texto e o atalho de começar e parar.
 
