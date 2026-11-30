@@ -356,6 +356,10 @@ static partial class Tests
             "Maria, pode prosseguir.", "Maria, pode ir.", "Maria, pode resumir.", "Maria, pode complementar.", "Maria, pode abrir sua tela.",
             "Maria, please go ahead.", "Maria, me fala um pouco sobre você.", "Maria, conta aí.", "Maria, qual é a sua opinião.",
             "Maria, conta como foi depois da migração.", "Maria, conta mais.",
+            "Maria, go ahead, we'll take questions later.", "Maria, share your screen, and we'll discuss the numbers later.",
+            "Maria, pode começar, as perguntas ficam pra depois.", "Maria, pode apresentar, e a gente deixa as dúvidas pra mais tarde.",
+            "Maria, pode falar o que você fez ontem e o que vai fazer amanhã.", "Maria, explica o plano para amanhã.", "Maria, conta como ficou depois.",
+            "Maria, pode explicar o que acontece depois disso.", "Maria, give us a second example.",
         })
             Equal("Maria Silva", MeetingPeople.Addressed(line, People013), $"a request: {line}");
         foreach (var line in new[]
@@ -366,6 +370,8 @@ static partial class Tests
             "Maria, talk to me after the call.", "Maria, show me later.", "Maria, tell me later.", "Maria, me conta depois.", "Maria, nos conta depois.",
             "Maria, me conta mais tarde.", "Maria, fala mais tarde comigo.", "Maria, conta mais tarde.", "Maria, conta como certo.",
             "Maria, você pode falar comigo depois.", "Maria, pode irritar o cliente.",
+            "Maria, pode ir embora, a gente fecha aqui.", "Maria, pode ir almoçar.", "Maria, pode ir que eu fecho.", "Maria, pode dar certo.",
+            "Maria, pode dar errado se a gente não testar.", "Maria, pode passar, eu já vi.", "Maria, pode abrir mão disso.",
         })
             Equal(null, MeetingPeople.Addressed(line, People013), $"no request: {line}");
     }
@@ -412,11 +418,20 @@ static partial class Tests
             "Senha: 'sem fim", "Hash de senha: bcrypt",
             "Senhas do servidor: abc123, def456, ghi789", "Passwords: hunter2, letmein", "Senhas: admin123; root456", "Senha: abc, def",
             "PGPASSWORD=abc123 psql -h db", "adminPassword: hunter2", "\"dbPassword\": \"s3cr3t\"", "clientSecret: abc123xyz", "senha1: abc123; senha2: def456",
-            "**Senha:** abc123", "Senha do https://painel.x.com: abc123",
+            "**Senha:** abc123", "Senha do https://painel.x.com: abc123", "db_password=abc123", "PWD: abc123",
+            "A senha do servidor antigo de homologação que ficava na sala dois do prédio novo, aquele perto da cantina que fechou no ano passado, " +
+                "e que ninguém mais usa desde que a gente migrou tudo para a nuvem em dois mil e vinte e quatro: abc123",
         })
         {
             var c = VaultBase.Clean(line + ". Fim.");
-            Check(c.EndsWith(": [removido]. Fim.") || c.EndsWith("=[removido]. Fim.") || c.EndsWith(":** [removido]. Fim."), $"the value is gone, whatever its label: {c}");
+            var last = line.Split([' ', ':', '=', '"', '\'', '`', ',', ';'], StringSplitOptions.RemoveEmptyEntries)[^1];
+            Check(c.EndsWith("[removido]. Fim.") && !c.Contains(last), $"the value is gone, whatever its label: {c}");
+        }
+        foreach (var line in new[] { "senha1: abc123; senha2: def456", "Senhas do servidor: abc123, def456, ghi789", "Senhas: \"abc123\", \"def456\"",
+            "Senhas: `abc123`, `def456`", "Senha: `abc123` ou `def456`" })
+        {
+            var c = VaultBase.Clean(line);
+            Check(!c.Contains("abc123") && !c.Contains("def456") && !c.Contains("ghi789"), $"every value of a list: {c}");
         }
     }
 
@@ -427,9 +442,19 @@ static partial class Tests
         Equal("- Senha:\n  - [removido]", VaultBase.Clean("- Senha:\n  - abc123"), "in a list");
         Equal("Senha do banco:\r\n\r\n[removido]\r\nFim.", VaultBase.Clean("Senha do banco:\r\n\r\nabc123\r\nFim."), "after a blank line, with Windows line ends");
         Equal("DATABASE_URL=postgres://postgres:[removido]@localhost:5432/db", VaultBase.Clean("DATABASE_URL=postgres://postgres:abc123@localhost:5432/db"), "in a link");
+        Equal("REDIS_URL=redis://:[removido]@cache:6379/0", VaultBase.Clean("REDIS_URL=redis://:s3nhaRedis@cache:6379/0"), "in a link with no user");
+        Equal("Senhas:\n- [removido]\n- [removido]\n- [removido]\nDepois.", VaultBase.Clean("Senhas:\n- abc123\n- def456\n- ghi789\nDepois."), "a list under the label");
+        Equal("**Senhas:**\n- [removido]\n- [removido]", VaultBase.Clean("**Senhas:**\n- Gmail: abc123\n- GitHub: def456"), "a list of accounts");
+        Equal("Senha:\n1. [removido]", VaultBase.Clean("Senha:\n1. abc123"), "a numbered list");
+        Equal("- Senha:\n  - [removido]\n- Usuário: alberto", VaultBase.Clean("- Senha:\n  - abc123\n- Usuário: alberto"), "under a list item, only its own items");
+        Equal("## Login\nTela de troca de senha:\n## Arquitetura\nUsei Next.js.", VaultBase.Clean("## Login\nTela de troca de senha:\n## Arquitetura\nUsei Next.js."), "a heading isn't a value");
         const string work = "Resenha: ótimo livro. Secretaria: Ana Lima. Secretária executiva: Bia. " +
-            "Política de senhas documentada em https://docs.supabase.com/guides/auth/passwords e no Notion.";
-        Equal(work, VaultBase.Clean(work), "a review, a secretary and a link about passwords stay");
+            "Política de senhas documentada em https://docs.supabase.com/guides/auth/passwords e no Notion.\n" +
+            "Ele desenha a arquitetura: API em .NET, fila no RabbitMQ e banco Postgres. Depois revisamos.\n" +
+            "Como desenhar a solução:\nComecei pelo modelo de dados.\n" +
+            "O sistema foi redesenhado em 2024: telas novas. A tela foi desenhada para mobile: React Native. Desenhamos o fluxo assim: login e agenda. " +
+            "Ele fez tudo secretamente: sem avisar.";
+        Equal(work, VaultBase.Clean(work), "a review, a secretary, drawing and a link about passwords stay");
         var line = string.Concat(Enumerable.Repeat("senha ", 20000));
         var clock = System.Diagnostics.Stopwatch.StartNew();
         VaultBase.Clean(line);

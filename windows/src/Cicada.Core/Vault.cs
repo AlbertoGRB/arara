@@ -197,18 +197,8 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // A password's value, always (Alberto, 29/11/2026): every exception for how passwords are
-        // handled ("Hash de senha: bcrypt") let a password through.
-        // - The label: whatever comes before the colon or "=" on the line, glued to the word too
-        //   ("PGPASSWORD=", "adminPassword:", "senha1:"). The "://" of a link isn't a colon.
-        //   "Resenha" and "secretaria" aren't passwords.
-        // - The value: the quoted one, or the rest of the sentence, lists and all ("Senhas: abc,
-        //   def"). On the next line when the line ends at the colon ("**Senha:**⏎abc").
-        // - At most 200 characters of label, so a huge line without a colon stays fast.
-        (new(@"(?im)(secret(?!ar|ár)|(?<!re)senha|password|passwd|pwd)((?:[^:=\n]|:(?=//)){0,200}?(?::(?!//)|=)(?:\*\*|__|\*|_)?[ \t]*(?:\r?\n[ \t]*(?:[-*+>][ \t]+)?){0,3})" +
-            @"(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|\S[^\n]*?(?=\.?[ \t]*\r?$|\.[ \t]))"), "$1$2[removido]"),
-        // The password in a link ("postgres://user:abc123@host").
-        (new(@"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@"), "$1[removido]@"),
+        // The password in a link ("postgres://user:abc123@host", "redis://:abc123@cache").
+        (new(@"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s/@]+@"), "$1[removido]@"),
         // An API key's value, whatever it looks like (spec 008: "api_key=").
         (new(@"(?i)(?<![A-Za-z0-9])(api[_ -]?key|access[_ -]?key)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
         // A token's, when it looks like one (8+ characters with a digit) or is quoted: "token: JWT em
@@ -234,9 +224,105 @@ public sealed class VaultBase
     /// Keys, e-mails, CNPJ, CPF and phones out; a link keeps its address without its query.
     public static string Clean(string text)
     {
+        text = Passwords(text);
         foreach (var (pattern, with) in Private) text = pattern.Replace(text, with);
         return text;
     }
+
+    // MARK: Passwords
+
+    const string Removed = "[removido]";
+
+    // The word, on its own ("Senha", "senhas", "senha1", "Passwords") or glued to a name the way code
+    // glues it ("adminPassword", "PGPASSWORD", "db_password"). Not inside a word: "desenha",
+    // "resenha", "supersecretvalue". "Secretaria" and "secretamente" aren't passwords either.
+    static readonly Regex PasswordWord = new(
+        @"(?<![\p{L}\p{N}])(?i:senha|password|passwd|pwd|secret(?!ar|ár|amente))" +
+        @"|(?<=[\p{Ll}\p{N}])(?:Senha|Password|Passwd|Pwd|Secret)" +
+        @"|(?<=[\p{Lu}\p{N}])(?:SENHA|PASSWORD|PASSWD|PWD|SECRET)" +
+        @"|(?<=_)(?i:senha|password|passwd|pwd|secret)");
+
+    static readonly Regex ListItem = new(@"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?");
+
+    /// A password's value goes, always (Alberto, 29/11/2026): every exception for how passwords
+    /// are handled ("Hash de senha: bcrypt") let one through. Line by line: the first ":" or "="
+    /// after the word, whatever the label before it ("Senha do Wi-Fi do escritório:"), and the
+    /// value up to the end of the sentence, quotes and lists and all ("Senhas: abc, def"). A line
+    /// that ends at the colon has its value below it. A line with no colon after the word has none
+    /// after a later one either, so a huge line costs one pass.
+    static string Passwords(string text)
+    {
+        var lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            int from = 0, below = i;
+            while (PasswordWord.Match(lines[i], from) is { Success: true } m)
+            {
+                var line = lines[i];
+                int sep = Separator(line, m.Index + m.Length);
+                if (sep < 0) break;
+                int v = sep + 1;
+                while (v < line.Length && line[v] is '*' or '_') v++; // "**Senha:**"
+                while (v < line.Length && line[v] is ' ' or '\t') v++;
+                if (v == line.Length || line[v] == '\r') { below = Below(lines, i); break; }
+                lines[i] = line[..v] + Removed + line[(v + ValueEnd(line, v))..];
+                from = v + Removed.Length;
+            }
+            i = below;
+        }
+        return string.Join('\n', lines);
+    }
+
+    // The first ":" or "=" from `start`; the "://" of a link isn't one.
+    static int Separator(string line, int start)
+    {
+        for (int i = start; i < line.Length; i++)
+            if (line[i] == '=' || line[i] == ':' && !line.AsSpan(i + 1).StartsWith("//")) return i;
+        return -1;
+    }
+
+    // Where the value starting at `v` ends: at the end of the sentence (". ", a final "." or the end
+    // of the line), with a quoted part taken whole ("\"a. b\"").
+    static int ValueEnd(string line, int v)
+    {
+        int i = v;
+        while (i < line.Length && line[i] != '\r')
+        {
+            char c = line[i];
+            if (c is '"' or '\'' or '`' && line.IndexOf(c, i + 1) is var close && close > i) { i = close + 1; continue; }
+            if (c == '.' && (i + 1 == line.Length || char.IsWhiteSpace(line[i + 1]))) break;
+            i++;
+        }
+        while (i > v && line[i - 1] is ' ' or '\t') i--;
+        return i - v;
+    }
+
+    // The value under a label that ends the line at the colon, after up to 2 blank lines: the next
+    // line, or the list under it ("Senhas:⏎- abc⏎- def"): the whole list, or under a list item the
+    // items deeper than it, the first item always. A heading isn't a value. Returns the last line
+    // it took.
+    static int Below(string[] lines, int at)
+    {
+        int j = at + 1;
+        while (j < lines.Length && j <= at + 2 && lines[j].Trim().Length == 0) j++;
+        if (j >= lines.Length || lines[j].Trim().Length == 0 || lines[j].TrimStart().StartsWith('#')) return at;
+        if (!ListItem.IsMatch(lines[j]))
+        {
+            lines[j] = lines[j][..Indent(lines[j])] + Removed + Cr(lines[j]);
+            return j;
+        }
+        int depth = ListItem.IsMatch(lines[at]) ? Indent(lines[at]) : -1, last = j;
+        for (int k = j; k < lines.Length && ListItem.Match(lines[k]) is { Success: true } item && (k == j || Indent(lines[k]) > depth); k++)
+        {
+            lines[k] = item.Value + Removed + Cr(lines[k]);
+            last = k;
+        }
+        return last;
+    }
+
+    static int Indent(string line) => line.Length - line.TrimStart(' ', '\t').Length;
+
+    static string Cr(string line) => line.EndsWith('\r') ? "\r" : "";
 
     // MARK: Search
 

@@ -90,15 +90,19 @@ public static class MeetingPeople
         + @"|tell us|tell me|walk us|walk me|talk to us|talk to me|talk about|share|explain|describe|give us|give me|show us|show me|introduce"
         + @"|go ahead|your turn|over to you|the floor is yours"
         + @"|(?:voce )?(?:pode|poderia)(?: nos| me| se| pra gente| para a gente)? (?:falar|comentar|contar|explicar|mostrar|compartilhar|apresentar|descrever|dizer|detalhar|responder|comecar|continuar|seguir"
-        + @"|dar|passar|trazer|ir|prosseguir|resumir|complementar|elaborar|abrir)"
+        + @"|dar(?! certo| errado| conta| tchau| um tempo| uma pausa)|passar(?!\s*[,.!]|\s*$| na frente| mal)|trazer|ir(?=\s*[.!]|\s*$| em frente| adiante)"
+        + @"|prosseguir|resumir|complementar|elaborar|abrir(?! mao))"
         + @"|(?:me |nos )?conta (?:pra|para|como(?! certo| errado| ponto| falta)|um pouco|sobre|mais|ai)|me conta|nos conta|(?:me |nos )?conte (?:pra|para|como|um pouco|sobre|mais)|me conte|nos conte"
         + @"|(?:me |nos )?fal[ae] (?:um pouco|sobre|da|do|de|pra gente|para a gente|ai|mais)|o que voce acha|o que acha|qual (?:e )?(?:a )?sua opiniao"
         + @"|explica|explique|descreve|descreva|mostra|mostre|apresenta|apresente|me diz|sua vez|fique a vontade"
         + @"|puedes|podrias|cuentanos|adelante|tu peux|pourrais|a toi|a vous";
-    // A request put off isn't the word now: "give me a second", "me conta depois", "talk to me after
-    // the call", "fala mais tarde comigo". "Conta como foi depois da migração" still is.
-    const string Later = @"[^.?!]*\b(?:give (?:me|us) (?:a |one )?(?:sec|second|minute|moment|min)\b|later\b|after (?:the|this) (?:call|meeting)"
-        + @"|mais tarde|amanha|outra hora|depois(?:\s+(?:da|dessa|desta)\s+(?:reuniao|call|chamada)|\s+disso)?\s*(?:[.!]|$))";
+    // A request put off isn't the word now, in the clause right after the name: "give me a second,",
+    // "me conta depois", "talk to me after the call", "fala mais tarde comigo". "Later" further on
+    // doesn't put it off: "go ahead, we'll take questions later", "conta como ficou depois",
+    // "give us a second example".
+    const string Later = @"[^.?!,]*?\b(?:give (?:me|us) (?:a |one )?(?:sec|second|seconds|minute|minutes|moment|min)(?=\s*(?:[,.!]|$)|\s+(?:to|while|please|and)\b)"
+        + @"|(?:conta|conte|fala|fale|falar|explica|explicar|mostra|mostrar|manda|mandar|tell|show|send|talk|ping)(?: (?:me|us|to me|to us|comigo|pra mim|para mim|com a gente))?"
+        + @" (?:depois|mais tarde|outra hora|later|after (?:the|this) (?:call|meeting))\b)";
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when
