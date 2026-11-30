@@ -22,7 +22,7 @@ public sealed class TranscriptLine
     [JsonPropertyName("t")] public double T { get; set; }
     /// 电脑和会议室: "room" when the room mic heard it; absent for the computer's audio (and older records).
     [JsonPropertyName("via")] public string? Via { get; set; }
-    /// Experimental voice id on the Mac; Windows doesn't tell voices apart yet.
+    /// Whose voice it is (VoiceClusterer): the same id for the same person all call long.
     [JsonPropertyName("voice")] public int? Voice { get; set; }
 
     /// What the line says once its fixes are in: shown, searched, exported and read by the notes.
@@ -54,10 +54,47 @@ public sealed record LineFix
     [JsonIgnore] public bool Applied => Ask != true && Off != true;
 }
 
+/// Fork (spec 009): one answer of the call, or why there was none. `T` is when the question was
+/// said (seconds from the start, as a line's), `Notes` the vault notes its pieces came from.
+public sealed class SuggestionRecord
+{
+    [JsonPropertyName("answer")] public string? Answer { get; set; }
+    [JsonPropertyName("heard")] public string Heard { get; set; } = "";
+    /// Spec 012: the line the question was said in, so the file names who asked (by the name the
+    /// voice has when it is written). Absent in older records.
+    [JsonPropertyName("line")] public string? Line { get; set; }
+    /// Fase 6: there was no profile.md when it was answered, so the file doesn't say "só o perfil".
+    [JsonPropertyName("noProfile")] public bool NoProfile { get; set; }
+    [JsonPropertyName("notes")] public List<string>? Notes { get; set; }
+    [JsonPropertyName("outside")] public bool Outside { get; set; }
+    [JsonPropertyName("problem")] public string? Problem { get; set; }
+    [JsonPropertyName("question")] public string Question { get; set; } = "";
+    [JsonPropertyName("seconds")] public double Seconds { get; set; }
+    [JsonPropertyName("t")] public double T { get; set; }
+}
+
 public sealed class VoiceGuess
 {
     [JsonPropertyName("evidence")] public string Evidence { get; set; } = "";
+    /// Spec 013: the name came from the meeting app's window (its captions or its list), which
+    /// stays on the PC: no AI gets it.
+    [JsonPropertyName("meeting")] public bool Meeting { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
+    /// Spec 012: the name as the person said it, when the meeting's list wrote it longer ("Maria" →
+    /// "Maria Silva"); what the AI already heard.
+    [JsonPropertyName("said")] public string? Said { get; set; }
+
+    /// The name an AI may get: what the person said, never what was read from the window.
+    [JsonIgnore] public string? ForAi => Meeting ? null : Said ?? Name;
+}
+
+/// Fork (spec 015): which preparation a meeting had, kept by name too, so the list still says it
+/// after the preparation is deleted.
+public sealed class SessionPrep
+{
+    [JsonPropertyName("company")] public string Company { get; set; } = "";
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("role")] public string Role { get; set; } = "";
 }
 
 public sealed class Session
@@ -69,6 +106,10 @@ public sealed class Session
     [JsonPropertyName("importing")] public bool? Importing { get; set; }
     [JsonPropertyName("lines")] public List<TranscriptLine> Lines { get; set; } = [];
     [JsonPropertyName("notes")] public MeetingNotes? Notes { get; set; }
+    /// Fork (spec 013): the people the meeting app listed, in the order they were first seen.
+    [JsonPropertyName("participants")] public List<string>? Participants { get; set; }
+    /// Fork (spec 015): the interview preparation in use while it was heard (014), if any.
+    [JsonPropertyName("prep")] public SessionPrep? Prep { get; set; }
     [JsonPropertyName("renamed")] public bool? Renamed { get; set; }
     /// Mac: heard through the microphone (会议室模式). Windows doesn't record rooms yet.
     [JsonPropertyName("room")] public bool? Room { get; set; }
@@ -76,6 +117,8 @@ public sealed class Session
     [JsonPropertyName("sourceFile")] public string? SourceFile { get; set; }
     [JsonPropertyName("sourcePath")] public string? SourcePath { get; set; }
     [JsonPropertyName("startedAt")] public DateTimeOffset StartedAt { get; set; }
+    /// Fork (spec 009): every answer the call got, so its file in the vault keeps them too.
+    [JsonPropertyName("suggestions")] public List<SuggestionRecord>? Suggestions { get; set; }
     [JsonPropertyName("title")] public string Title { get; set; } = "";
     [JsonPropertyName("voiceGuesses")] public Dictionary<string, VoiceGuess>? VoiceGuesses { get; set; }
     [JsonPropertyName("voiceNames")] public Dictionary<string, string>? VoiceNames { get; set; }

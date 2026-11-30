@@ -280,7 +280,7 @@ sealed class Onboarding : Window
     /// Another service than Ling is chosen (用不了 Ling？): step 1 asks for its key instead.
     bool Other => app.Settings.AiProvider != "ling";
     /// What the page offers; a custom address is set up in 设置 › AI 服务.
-    static readonly string[] Others = ["openrouter", "zenmux"];
+    static readonly string[] Others = ["openai", "openrouter", "zenmux"];
 
     void Switch(string provider)
     {
@@ -359,7 +359,7 @@ sealed class Onboarding : Window
         // 继续 is always allowed once a key is in: a failed check stays in 还差几步 and the settings.
         if (text.Length == 0 && app.Ling.HasKey) { Go(1); return; }
         if (!text.StartsWith("sk-")) { Status(false, L("要粘贴 sk- 开头的那串")); return; }
-        // The prefix says whose key it is (SettingsWindow.SaveKey does the same).
+        // The prefix says whose key it is (SettingsView.SaveKey does the same).
         if (AICheck.Owner(text) is { } whose)
         {
             var (owner, management) = whose;

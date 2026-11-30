@@ -13,9 +13,12 @@
 //   cicada-cli segments <file.wav>       where the segmenter cuts (compare with ming_asr.py)
 //   cicada-cli roundtrip <session.json>…  reads and writes records, says if anything changed
 //
-// --provider ling|openrouter|zenmux|custom (default ling) and --hear / --text <model> pick the AI
-// service. Records go to CICADA_HOME (default: a temp folder). The key comes from CICADA_KEY_FILE,
-// else the Mac app's dev or release key file for that service; it is never printed.
+// --provider ling|openrouter|zenmux|openai|custom (default ling) and --hear / --text <model> pick
+// the AI service. Records go to CICADA_HOME (default: a temp folder). The key comes from
+// OPENAI_API_KEY for openai (the fork, on Windows), else CICADA_KEY_FILE, else the Mac app's dev or
+// release key file for that service; it is never printed nor written.
+//
+//   cicada-cli bench <clips folder> [--out report.md]   the fork's speed bench (windows/tests/bench)
 using System.Text.Json.Nodes;
 using Cicada;
 
@@ -30,7 +33,8 @@ if (Opt("--text", "") is { Length: > 0 } textModel) cliSettings.AiModels[provide
 var keyFile = Environment.GetEnvironmentVariable("CICADA_KEY_FILE")
     ?? new[] { "LiveSubs Dev", "LiveSubs" }.Select(d => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Application Support", d,
         provider == "ling" ? "ling-api-key" : "ai-key-" + provider)).FirstOrDefault(File.Exists);
-LingClient Client() => new(new AIKey(new PlainProtector(), keyFile), config: cliSettings.AIConfig);
+var envKey = provider == "openai" ? Environment.GetEnvironmentVariable("OPENAI_API_KEY") : null;
+LingClient Client() => new(new AIKey(new PlainProtector(), keyFile, value: envKey is { Length: > 0 } ? envKey : null), config: cliSettings.AIConfig);
 
 switch (args_[0])
 {
@@ -126,6 +130,102 @@ switch (args_[0])
         Console.WriteLine($"-> {Translator.ParseHeard(reply, target, null)}");
         return 0;
     }
+    case "bench":
+    {
+        // The fork's speed bench (spec 001): each clip plays in real time; the clock runs from the
+        // clip's last sample (the end of the question) to its line in Portuguese.
+        Environment.SetEnvironmentVariable("CICADA_HOME", Path.Combine(Path.GetTempPath(), "cicada-bench"));
+        cliSettings.Target = "pt";
+        var ling = Client();
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set {(provider == "openai" ? "OPENAI_API_KEY" : "CICADA_KEY_FILE")})"); return 2; }
+        var clips = Directory.GetFiles(args_[1], "*.wav").Order().ToList();
+        var rows = new List<(string clip, string lang, double hearMs, string src, string dst)>();
+        // 002: with --profile, the same run times the suggestion too and appends to notas.csv.
+        var profileFile = Opt("--profile", "");
+        var profileText = profileFile.Length > 0 ? File.ReadAllText(profileFile) : null;
+        // 008: with --vault, the suggestion also gets the vault's pieces for each question, as in the app.
+        var vaultFolder = Opt("--vault", "");
+        var vault = vaultFolder.Length > 0 ? new VaultBase(() => new VaultSource(vaultFolder, new AppSettings().VaultFolders, [], null)) : null;
+        var suggested = new List<(string clip, double ms, string fired, Suggestion? s)>();
+        foreach (var clip in clips)
+        {
+            var store = new SessionStore();
+            var notes = new NotesEngine(ling, store);
+            var engine = new ListenEngine(ling, new Translator(ling) { GoogleOff = cliSettings.GoogleOff }, store, notes, cliSettings);
+            var seconds = Wav.Read(clip).Length / 16000.0;
+            var source = new FileAudioSource(clip, 1);
+            SuggestEngine? suggest = null;
+            var ready = new TaskCompletionSource<DateTime>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (profileText is not null)
+            {
+                // The app's ask: the rules and profile as the prefix, the conversation apart (spec 002).
+                var s = new SuggestEngine((prefix, conversation, cancel) => ling.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout, cancel: cancel), () => profileText,
+                    notes: vault is null ? null : vault.Notes);
+                s.Changed += () => { if (s.Status is SuggestEngine.State.Ready or SuggestEngine.State.Failed) ready.TrySetResult(DateTime.UtcNow); };
+                store.Words += id => { if (store.Get(id)?.Lines is { Count: > 0 } ls) s.Heard(ls[^1]); };
+                suggest = s;
+            }
+            var began = DateTime.UtcNow;
+            engine.Start(source);
+            var speechEnd = began.AddSeconds(seconds);
+            TranscriptLine? line = null;
+            while (line is null && DateTime.UtcNow < speechEnd.AddSeconds(20))
+            {
+                await Task.Delay(20);
+                line = engine.SessionId is { } sid ? store.Get(sid)?.Lines.FirstOrDefault(l => l.Speaker == "them" && l.Dst is not null) : null;
+            }
+            var hearMs = line is null ? double.NaN : (DateTime.UtcNow - speechEnd).TotalMilliseconds;
+            if (suggest is not null)
+            {
+                // TurnEnd missed it (no question shape): what F9 would do, half a second later.
+                var fired = "auto";
+                if (line is not null && suggest.Status == SuggestEngine.State.Idle) { await Task.Delay(500); if (suggest.Status == SuggestEngine.State.Idle) { fired = "F9"; suggest.SuggestNow(); } }
+                var at = await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(10))) == ready.Task ? ready.Task.Result : (DateTime?)null;
+                suggested.Add((Path.GetFileNameWithoutExtension(clip), at is { } t && suggest.Status == SuggestEngine.State.Ready ? (t - speechEnd).TotalMilliseconds : double.NaN, fired, suggest.Current));
+                Console.WriteLine($"      sugestão {(double.IsNaN(suggested[^1].ms) ? "falhou" : $"{suggested[^1].ms:F0} ms")} ({fired}){(suggest.Current is { OutsideProfile: true } ? " · fora do perfil" : "")}");
+            }
+            await engine.Stop();
+            rows.Add((Path.GetFileNameWithoutExtension(clip), line?.SrcLang ?? "?", hearMs, line?.Src ?? "", line?.Dst ?? ""));
+            Console.WriteLine($"{rows[^1].clip,-5} {rows[^1].lang,-5} {(double.IsNaN(hearMs) ? "sem linha" : $"{hearMs,6:F0} ms")}  {rows[^1].dst}");
+        }
+        var ok = rows.Where(r => !double.IsNaN(r.hearMs)).Select(r => r.hearMs).ToList();
+        var report = new System.Text.StringBuilder();
+        report.AppendLine($"# Bateria da escuta — {DateTime.Now:dd/MM/yyyy HH:mm}");
+        report.AppendLine();
+        report.AppendLine($"Serviço {provider}: ouvir `{ling.Config.HearModel}`, texto `{ling.Config.TextModel}`. Do fim da pergunta até a linha em português.");
+        report.AppendLine();
+        report.AppendLine($"- **p50:** {LatencyLog.Percentile(ok, 50):F0} ms · **p95:** {LatencyLog.Percentile(ok, 95):F0} ms · {ok.Count} de {rows.Count} clipes com linha");
+        report.AppendLine();
+        report.AppendLine("| clipe | idioma | ms | ouvido | em português |");
+        report.AppendLine("|---|---|---|---|---|");
+        foreach (var r in rows) report.AppendLine($"| {r.clip} | {r.lang} | {(double.IsNaN(r.hearMs) ? "—" : r.hearMs.ToString("F0"))} | {r.src.Replace("|", "/")} | {r.dst.Replace("|", "/")} |");
+        if (profileText is not null)
+        {
+            var sOk = suggested.Where(x => !double.IsNaN(x.ms)).Select(x => x.ms).ToList();
+            report.AppendLine();
+            report.AppendLine($"## Sugestão — modelo `{ling.Config.TextModel}`");
+            report.AppendLine();
+            report.AppendLine($"Do fim da pergunta até a sugestão completa. **p50:** {LatencyLog.Percentile(sOk, 50):F0} ms · **p95:** {LatencyLog.Percentile(sOk, 95):F0} ms · {sOk.Count} de {suggested.Count} prontas · meta p50 ≤ 2000 e p95 ≤ 3500.");
+            report.AppendLine();
+            report.AppendLine("| clipe | ms | disparo | fora do perfil |");
+            report.AppendLine("|---|---|---|---|");
+            foreach (var x in suggested) report.AppendLine($"| {x.clip} | {(double.IsNaN(x.ms) ? "—" : x.ms.ToString("F0"))} | {x.fired} | {(x.s?.OutsideProfile == true ? "sim" : "não")} |");
+            // Grades stay local (.gitignore): the points quote the real profile.
+            var grades = Path.Combine(args_[1], "..", "notas.csv");
+            var fresh = !File.Exists(grades);
+            using var csv = new StreamWriter(grades, append: true, new System.Text.UTF8Encoding(true));
+            if (fresh) csv.WriteLine("clipe;modelo;fora_esperado;fora_obtido;ms;disparo;pergunta;resposta;nota_traducao;nota_fatos;nota_nao_inventa");
+            var expected = File.ReadAllLines(Path.Combine(args_[1], "..", "questions.tsv")).Skip(1).Select(l => l.Split('\t')).ToDictionary(p => p[0], p => p[3] == "1");
+            static string Cell(string v) => "\"" + v.Replace("\"", "\"\"") + "\"";
+            foreach (var x in suggested)
+                csv.WriteLine(string.Join(";", x.clip, ling.Config.TextModel, expected.GetValueOrDefault(x.clip) ? "1" : "0", x.s?.OutsideProfile == true ? "1" : "0",
+                    double.IsNaN(x.ms) ? "" : x.ms.ToString("F0"), x.fired, Cell(x.s?.QuestionPt ?? ""), Cell(x.s?.Answer ?? ""), "", "", ""));
+        }
+        var outFile = Opt("--out", Path.Combine(args_[1], "..", "report.md"));
+        File.WriteAllText(outFile, report.ToString());
+        Console.WriteLine($"\np50 {LatencyLog.Percentile(ok, 50):F0} ms, p95 {LatencyLog.Percentile(ok, 95):F0} ms → {Path.GetFullPath(outFile)}");
+        return 0;
+    }
     case "listen":
     {
         if (Environment.GetEnvironmentVariable("CICADA_HOME") is null)
@@ -133,7 +233,7 @@ switch (args_[0])
         Log.Echo = args_.Contains("--log");
         var settings = cliSettings;
         var ling = Client();
-        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set CICADA_KEY_FILE)"); return 2; }
+        if (!ling.HasKey) { Console.WriteLine($"no {provider} key (set {(provider == "openai" ? "OPENAI_API_KEY or " : "")}CICADA_KEY_FILE)"); return 2; }
         Console.WriteLine($"{provider}: hear {ling.Config.HearModel}, text {ling.Config.TextModel}");
         var store = new SessionStore();
         var notes = new NotesEngine(ling, store);

@@ -31,29 +31,54 @@ public sealed class AppSettings
     /// forth loses nothing. The notes model is AiModels["custom.notes"] (empty: the translation model).
     [JsonPropertyName("aiCustomNotesOwn")] public bool AiCustomNotesOwn { get; set; }
     [JsonPropertyName("aiCustomNotesBase")] public string AiCustomNotesBase { get; set; } = "";
-    [JsonIgnore] public bool GoogleOff => AiProvider == "custom" && AiCustomOnly;
+    /// The fork never asks Google, whatever the service (spec 001; with Ling in use for the user's
+    /// own voice it used to): a draft shows the original until the sentence ends and the service
+    /// translates it.
+    [JsonIgnore] public bool GoogleOff => true;
+    /// Fork (spec 006): the services by function, each with a reserve that takes over when the
+    /// first one fails. Hearing (and translating) is AiProvider, its reserve HearBackup. The
+    /// suggestions' SuggestMain and SuggestBackup. "" is no reserve.
+    [JsonPropertyName("hearBackup")] public string HearBackup { get; set; } = "openai";
+    [JsonPropertyName("suggestMain")] public string SuggestMain { get; set; } = "openai";
+    [JsonPropertyName("suggestBackup")] public string SuggestBackup { get; set; } = "ling";
+    /// The voice, for languages not set one by one (SpeakVoices): VoiceMain is one of the service
+    /// in use's ("cloud:marin", "ming:…", "system" or "clone", the user's own); "" its first. Its
+    /// reserve VoiceBackup is "clone", "openai:<voice>" or "" (Windows'). The fast service voice
+    /// comes first: the user's own, cloned on Ling, took 3.4–7.7 s to start where OpenAI's took
+    /// 0.5–0.65 s (measured 2026-11-26; Alberto's choice: "OpenAI ouve e fala").
+    [JsonPropertyName("voiceMain")] public string VoiceMain { get; set; } = "";
+    [JsonPropertyName("voiceBackup")] public string VoiceBackup { get; set; } = "clone";
+    /// Fork (spec 008): the answers also come from the user's Obsidian vault. VaultFolder "" is the
+    /// first vault Obsidian knows. Only VaultFolders' own notes go in, not their subfolders
+    /// (Alberto's choice: "Projetos e stack"); VaultSkip leaves notes out by name, without ".md".
+    [JsonPropertyName("vaultOn")] public bool VaultOn { get; set; } = true;
+    [JsonPropertyName("vaultFolder")] public string VaultFolder { get; set; } = "";
+    [JsonPropertyName("vaultFolders")] public List<string> VaultFolders { get; set; } = ["00-index", "memory/context", "memory/projects", "10-automacoes"];
+    [JsonPropertyName("vaultSkip")] public List<string> VaultSkip { get; set; } = [];
+    /// Fork (spec 014): the interview being prepared for (a Preparações file's id); "" none. The
+    /// suggestion knows its company, role and requirements while it is on.
+    [JsonPropertyName("prepActive")] public string PrepActive { get; set; } = "";
     /// 打开麦克风: "both" while the mic is on, else "system" (the Mac's listenSource values; "room",
     /// the mic alone, is the Mac's on macOS 14/15). Not saved: every launch starts with the mic off.
     [JsonIgnore] public string ListenSourceValue { get; set; } = ListenSource.System;
     [JsonIgnore] public string Listens => ListenSource.Parse(ListenSourceValue);
     [JsonIgnore] public bool ListensToRoom => Listens == ListenSource.Room;
     [JsonIgnore] public bool HearsBoth => Listens == ListenSource.Both;
-    /// "notes" (the notes window, default) or "subtitles" (the subtitle bar).
+    /// Fork (spec 015): "notes", the call window alone (default), or "subtitles", the subtitle bar
+    /// along the bottom as well. The old "show in screen sharing" switch is gone: every window shows.
     [JsonPropertyName("view")] public string View { get; set; } = "notes";
     /// Whether 知了还在任务栏右下角 was shown, after the first × on a window.
     [JsonPropertyName("trayHintShown")] public bool TrayHintShown { get; set; }
-    /// 共享屏幕时让对方看到: let the notes window and subtitles show up in screen sharing.
-    [JsonPropertyName("showInCapture")] public bool ShowInCapture { get; set; }
     [JsonPropertyName("onboarded")] public bool Onboarded { get; set; }
     /// The setup checklist (主窗口 › 还差几步): the onboarding heard the PC's sound / played the sample.
     [JsonPropertyName("heardSystemAudio")] public bool HeardSystemAudio { get; set; }
     [JsonPropertyName("sampleSeen")] public bool SampleSeen { get; set; }
-    /// The UI language: "system", "zh-Hans", "en", "ja" or "ko".
-    [JsonPropertyName("uiLanguage")] public string UiLanguage { get; set; } = "system";
+    /// The UI language: "system", "pt", "zh-Hans", "en", "ja" or "ko". The fork defaults to "pt".
+    [JsonPropertyName("uiLanguage")] public string UiLanguage { get; set; } = "pt";
     /// 字幕文字大小, in px.
     [JsonPropertyName("subtitleSize")] public int SubtitleSize { get; set; } = 24;
     /// 保存会议录音 (the Mac's key): keep what was heard as system.m4a in the meeting's folder.
-    [JsonPropertyName("recordAudio")] public bool RecordAudio { get; set; } = true;
+    [JsonPropertyName("recordAudio")] public bool RecordAudio { get; set; } = false;
     /// 存到文件夹 (the Mac's keys): settled meetings are also written as Markdown into exportFolder
     /// (a path; empty until one is chosen). FolderExport.cs.
     [JsonPropertyName("exportOn")] public bool ExportOn { get; set; }
@@ -75,11 +100,19 @@ public sealed class AppSettings
     [JsonPropertyName("speakTo")] public string SpeakTo { get; set; } = "room";
     /// The voice for each language the room hears ("en" → "ming:US_Emma", or "system").
     [JsonPropertyName("speakVoices")] public Dictionary<string, string> SpeakVoices { get; set; } = [];
+    /// Fork: the audio devices the user can adapt (Configurações › Falar). MicDevice is the input
+    /// for my own voice while I hold the talk key ("" = Windows' default mic); VoiceOutput is where
+    /// the translated voice is played ("" = VB-Cable). Both hold an endpoint Id, and fall back to the
+    /// default when that device is gone, so a saved choice never leaves the app mute.
+    [JsonPropertyName("micDevice")] public string MicDevice { get; set; } = "";
+    [JsonPropertyName("voiceOutput")] public string VoiceOutput { get; set; } = "";
     /// The one-time "知了还在听" notice after the panel is first collapsed while listening.
     [JsonPropertyName("toldStillListening")] public bool ToldStillListening { get; set; }
     /// 结束会议 (MeetingEnd.cs), the Mac's keys: end when the meeting app hangs up; when nobody
     /// speaks, "prompt" (count down, then end), "end" or "off", after silenceMinutes.
     [JsonPropertyName("endWithApp")] public bool EndWithApp { get; set; } = true;
+    /// Fork (011): say so when a meeting app starts a call and nothing is listening.
+    [JsonPropertyName("callNotice")] public bool CallNotice { get; set; } = true;
     [JsonPropertyName("silenceEnd")] public string SilenceEnd { get; set; } = "prompt";
     [JsonPropertyName("silenceMinutes")] public double SilenceMinutes { get; set; } = 10;
     /// When GitHub Releases last answered an update check (UpdateChecker).

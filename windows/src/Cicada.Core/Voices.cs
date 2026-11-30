@@ -151,25 +151,31 @@ public sealed class VoiceClusterer
 /// What the transcript shows for the other side's lines (the Mac's SpeakerLabels). A voice gets a
 /// number only once it has `ShownAfter` lines, and only when at least two voices have, so a
 /// one-to-one call stays 对方. Numbers follow the order voices got there, so a number never moves.
+/// Fork (spec 012): two lines, not the Mac's five, so a call with three people shows who is who
+/// within its first minute.
 public static class SpeakerLabels
 {
-    public const int ShownAfter = 5;
+    public const int ShownAfter = 2;
 
     /// 说话人识别 is on (AppSettings.SpeakerVoices; TranscriptExport.voices on the Mac): when off,
     /// notes and exports name no speakers. Kept in step by the app.
     public static bool Voices { get; set; } = true;
 
     /// Speaker number → the name the user gave it, else Ling's guess (SpeakerLabels.names); an
-    /// empty name the user set clears the guess.
-    public static Dictionary<int, string> Names(Session s)
+    /// empty name the user set clears the guess. For an AI (`ai`), no name read from the meeting's
+    /// window (spec 013).
+    public static Dictionary<int, string> Names(Session s, bool ai = false)
     {
         var outp = new Dictionary<int, string>();
-        if (s.VoiceNames is null && s.VoiceGuesses is null) return outp;
+        // Read once: the store replaces these dictionaries instead of writing in them (SessionStore.NameVoice).
+        var names = s.VoiceNames;
+        var guesses = s.VoiceGuesses;
+        if (names is null && guesses is null) return outp;
         foreach (var (v, n) in VoiceNumbers(s.Lines))
         {
             var key = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (s.VoiceNames?.TryGetValue(key, out var mine) == true) { if (mine.Length > 0) outp[n] = mine; }
-            else if (s.VoiceGuesses?.TryGetValue(key, out var g) == true) outp[n] = g.Name;
+            if (names?.TryGetValue(key, out var mine) == true) { if (mine.Length > 0) outp[n] = mine; }
+            else if (guesses?.TryGetValue(key, out var g) == true && (ai ? g.ForAi : g.Name) is { Length: > 0 } guess) outp[n] = guess;
         }
         return outp;
     }

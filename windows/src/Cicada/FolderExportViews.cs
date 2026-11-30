@@ -33,7 +33,7 @@ static class FolderExportUi
     /// "文档 › Cicada".
     public static string ShortPath(string folder) => FolderExportFormat.ShortPath(folder, ShellName);
 
-    /// Not SettingsWindow.OpenFolder: that makes the folder, and on a drive that's gone it would throw.
+    /// Not SettingsView.OpenFolder: that makes the folder, and on a drive that's gone it would throw.
     public static void Open(string folder)
     {
         if (!Directory.Exists(folder)) return;
@@ -97,7 +97,7 @@ static class FolderExportUi
 
 /// 设置 › 隐私与启动 › 会后存一份 (the Mac has it in 通用, under the records' location, which on
 /// Windows is this page).
-sealed partial class SettingsWindow
+sealed partial class SettingsView
 {
     IEnumerable<FrameworkElement> ExportCards()
     {
@@ -118,6 +118,10 @@ sealed partial class SettingsWindow
             place.Add(Ui.Button(L("打开"), () => FolderExportUi.Open(folder), height: 32));
             place.Add(Ui.Button(L("更改…"), ChooseExportFolder, height: 32));
             cards.Add(Card(null, L("位置"), shortPath, Ui.Row(8, [.. place])));
+            // Fork (spec 009): the answers go in each meeting's file, the questions outside the profile in one note.
+            var gaps = Path.Combine(folder, FolderExportFormat.GapsFile);
+            cards.Add(Card(null, "Perguntas sem base", "As respostas vão na nota de cada chamada. As perguntas fora do perfil entram nesta nota, para você escrever a resposta verdadeira.",
+                File.Exists(gaps) ? Ui.Button("Abrir", () => OpenGaps(folder, gaps), height: 32) : new Border()));
             var left = ex.Unwritten.Count;
             if (left > 0) cards.Add(Card(null, L("以前的会议"), LF("还有 %lld 场没存", left), Ui.Button(L("也存一份"), ex.WriteAll, height: 32)));
         }
@@ -130,6 +134,14 @@ sealed partial class SettingsWindow
             // Section sets each part's margin: the indent goes on a wrapper.
             yield return new Border { Padding = new Thickness(6, 0, 0, 0), Child = last };
         }
+    }
+
+    /// In Obsidian when the folder is in a vault, else selected in Explorer.
+    static void OpenGaps(string folder, string file)
+    {
+        if (FolderExportFormat.Vault(folder) is null) { FolderExportUi.Reveal(file); return; }
+        try { Process.Start(new ProcessStartInfo("obsidian://open?path=" + Uri.EscapeDataString(file)) { UseShellExecute = true }); }
+        catch (Exception e) { Log.Debug($"folder export: gaps not opened {e.GetType().Name}"); FolderExportUi.Reveal(file); }
     }
 
     /// Access denied looks the same whoever said no; inside the folders controlled folder access
@@ -175,7 +187,7 @@ sealed partial class SettingsWindow
 
     void ChooseExportFolder()
     {
-        if (FolderExportUi.Choose(this, app.FolderExport.Folder) is { } folder) app.FolderExport.Choose(folder);
+        if (FolderExportUi.Choose(Host, app.FolderExport.Folder) is { } folder) app.FolderExport.Choose(folder);
         Render();
     }
 

@@ -29,7 +29,7 @@ try { Directory.Delete(Paths.Root, true); } catch { }
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 
-static class Tests
+static partial class Tests
 {
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
     static void Equal<T>(T expected, T actual, string what)
@@ -50,8 +50,8 @@ static class Tests
         Equal(SetupPlan.Step.Upgrade, SetupPlan.Decide(false, download, home, "1.3.9", "1.4.0"), "older installed: upgrade");
         Equal(SetupPlan.Step.Open, SetupPlan.Decide(false, download, home, "1.4.0", "1.4.0"), "same version: open it");
         Equal(SetupPlan.Step.Open, SetupPlan.Decide(false, download, home, "1.10.0", "1.9.0"), "never downgrade");
-        Equal("知了", SetupPlan.ShortcutName("zh-Hans"), "Chinese shortcut");
-        Equal("Cicada", SetupPlan.ShortcutName("ja"), "other languages");
+        Equal("Copiloto de Conversa", SetupPlan.ShortcutName("zh-Hans"), "the fork's name");
+        Equal("Copiloto de Conversa", SetupPlan.ShortcutName("ja"), "in every language");
     }
 
     public static void StringsLoadFromAReader()
@@ -453,7 +453,7 @@ static class Tests
         var ling = Client(new Fake(_ => Reply("{}")));
         var audio = new FakeAudio();
         var store = new SessionStore { Audio = audio };
-        var settings = new AppSettings { Target = "zh-CN", SpeakerVoices = false };
+        var settings = new AppSettings { Target = "zh-CN", SpeakerVoices = false, RecordAudio = true };
         var main = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), settings);
         var room = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), settings, roomSide: true);
         var pc = new GappySource((0.5, true), (2.5, false));
@@ -484,7 +484,7 @@ static class Tests
         var ling = Client(fake);
         var store = new SessionStore { Audio = new FakeAudio() };
         var audio = (FakeAudio)store.Audio;
-        var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "zh-CN", SpeakerVoices = false });
+        var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "zh-CN", SpeakerVoices = false, RecordAudio = true });
         var source = new GappySource((0.5, true), (2.5, false), (0.5, true));
         var ended = new TaskCompletionSource();
         source.Ended += _ => ended.TrySetResult();
@@ -1355,9 +1355,10 @@ static class Tests
     {
         TranscriptLine L(int i, int? v, string text = "we should ship it") => new() { Id = $"h{i}", Speaker = "them", Src = text, Voice = v };
         var lines = new List<TranscriptLine>();
+        // Fork (spec 012): ShownAfter is two lines, not the Mac's five.
         for (int i = 0; i < 5; i++) lines.Add(L(i, 7));
         Equal(0, SpeakerLabels.Numbers(lines).Count, "one voice alone: still 对方");
-        for (int i = 5; i < 9; i++) lines.Add(L(i, 3));
+        for (int i = 5; i < 5 + SpeakerLabels.ShownAfter - 1; i++) lines.Add(L(i, 3));
         lines.Add(L(9, 3, "yeah"));
         Equal(0, SpeakerLabels.Numbers(lines).Count, "\"yeah\" doesn't count towards a name");
         lines.Add(L(10, 3, "我们下周一定上线"));
@@ -2016,7 +2017,7 @@ static class Tests
         var ling = new AppSettings().AIConfig();
         Equal(("Ming-3.0-audio-flash", "Ling-3.1-flash"), (ling.HearModel, ling.TextModel), "Ling");
         Equal("Ling-3.0-flash", new AppSettings { Model = "Ling-3.0-flash" }.AIConfig().TextModel, "Ling keeps its own key");
-        Equal("ling", AIProvider.Named("openai").Id, "OpenAI isn't offered: Ling");
+        Equal("openai", AIProvider.Named("openai").Id, "the fork offers OpenAI");
         Equal(0.6, AIProvider.Ling.Spacing, "Ling's gate");
         Equal(0.1, AIProvider.ZenMux.Spacing, "the aggregators'");
     }
@@ -2202,7 +2203,8 @@ static class Tests
         var s = new AppSettings { AiProvider = "custom", AiCustomOnly = true };
         Check(s.GoogleOff, "on with the custom service");
         s.AiProvider = "zenmux";
-        Check(!s.GoogleOff && s.AiCustomOnly, "kept but inert with another service");
+        // Fork: Google is off with every service (TheForkNeverAsksGoogle); the choice is kept.
+        Check(s.GoogleOff && s.AiCustomOnly, "kept with another service");
         Check(Json.Write(new AppSettings { AiCustomOnly = true }).Contains("\"aiCustomOnly\": true"), "the Mac's key");
         Check(Json.Read<AppSettings>("{\"aiCustomOnly\":true}")!.AiCustomOnly, "read back");
     }
@@ -2947,6 +2949,11 @@ static class Tests
         Equal("ming:US_Emma,ming:UK_George,ming:UK_Charlotte,system,clone", string.Join(",", VoiceCatalog.Options("en", ling, clone: true).Select(v => v.Id)), "offered last, once recorded");
         Check(!VoiceCatalog.Options("en", ling).Any(v => v.Id == "clone"), "not before");
         Equal("clone", VoiceCatalog.Chosen(s, "en", ling, true, clone: true), "used when recorded on Ling");
+        // Fork (2026-11-26): the service's voice first, it starts seconds sooner; the user's own when
+        // it is the voice's principal.
+        Equal(VoiceCatalog.DefaultId("de", ling, true), VoiceCatalog.Chosen(new AppSettings(), "de", ling, true, clone: true), "not by itself in a language not set");
+        Equal("clone", VoiceCatalog.Chosen(new AppSettings { VoiceMain = "clone" }, "de", ling, true, clone: true), "in every language as the principal");
+        Equal("system", VoiceCatalog.Chosen(new AppSettings { SpeakVoices = { ["en"] = "system" } }, "en", ling, true, clone: true), "a voice picked for a language still wins");
         Equal("ming:US_Emma", VoiceCatalog.Chosen(s, "en", ling, true, clone: false), "the default without the recording");
         Equal("cloud:Kore", VoiceCatalog.Chosen(s, "en", zen, true, clone: false), "and on another service");
         Check(AIProvider.Ling.Clones && !AIProvider.ZenMux.Clones && !AIProvider.OpenRouter.Clones && !AIProvider.Custom.Clones, "only Ling clones");
@@ -3012,18 +3019,78 @@ static class Tests
             for (var i = 8000; i < pcm.Length - 8000; i++) pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
             return Wav.Bytes(pcm);
         }
-        var passage = VoiceCloneCheck.Passage("zh-CN")[..40];
-        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(9), _ => Task.FromResult<string?>(passage))).outcome, "under 10 s");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
-        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(12), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
-        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(14), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in 13 s");
+        Check(VoiceCloneCheck.Passage("pt-BR").StartsWith("Oi, pessoal"), "a Portuguese speaker reads a Portuguese passage, not the English one");
+        Check(VoiceCloneCheck.Passage("en").StartsWith("Hello everyone"), "other languages fall to the English passage");
+        var passage = VoiceCloneCheck.Passage("zh-CN");
+        Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(Spoken(8), _ => Task.FromResult<string?>(passage))).outcome, "under the 8 s minimum");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(11), _ => Task.FromResult<string?>("嗯"))).outcome, "nothing recognisable");
+        Equal(VoiceCloneCheck.Outcome.NotHeard, (await VoiceCloneCheck.Check(Spoken(11), _ => throw new LingException(LingException.Kind.Network))).outcome, "the hearing failed");
+        Equal(VoiceCloneCheck.Outcome.Slow, (await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>("大家好我是主持人今天讨论"))).outcome, "12 characters in about 11 s");
         var (ok, text, kept) = await VoiceCloneCheck.Check(Spoken(12), _ => Task.FromResult<string?>(" " + passage + " "));
         Equal((VoiceCloneCheck.Outcome.Ready, passage), (ok, text), "an ordinary reading is kept with its words");
         Equal(11.4, Math.Round((kept.Length - 44) / 32000.0, 2), "and without its quiet ends (11 s read, 0.2 s kept each side)");
-        // 9.5 s read and a 3 s pause before 读完了: 12.5 s recorded, but under 10 s of reading.
-        var paused = Spoken(10.5).Concat(new byte[16000 * 3 * 2]).ToArray();
+        // 7.5 s read and a 3 s pause before 读完了: 10.5 s recorded, but under 8 s of reading.
+        var paused = Spoken(7.5).Concat(new byte[16000 * 3 * 2]).ToArray();
         BitConverter.GetBytes(paused.Length - 44).CopyTo(paused, 40);
         Equal(VoiceCloneCheck.Outcome.TooShort, (await VoiceCloneCheck.Check(paused, _ => Task.FromResult<string?>(passage))).outcome, "the minimum is of the reading");
+        // Read on for 20 s: still kept, but only what Ling clones from (it drops words, then goes
+        // mute, past ~16 s).
+        var (longOk, _, longKept) = await VoiceCloneCheck.Check(Spoken(20), _ => Task.FromResult<string?>(passage));
+        Equal(VoiceCloneCheck.Outcome.Ready, longOk, "a long reading is kept");
+        Check((longKept.Length - 44) / 32000.0 <= VoiceReference.MaxSeconds, $"at most {VoiceReference.MaxSeconds} s of it ({(longKept.Length - 44) / 32000.0:F2} s)");
+    }
+
+    public static void CutsALongReadingAtAPause()
+    {
+        // 0.5 s quiet, reading, a 0.5 s pause 2 s before Ling's limit, more reading to 19.5 s, 0.5 s
+        // quiet: 20 s in all, past the limit.
+        var pause = VoiceReference.MaxSeconds - 2;
+        var pcm = new short[16000 * 20];
+        for (var i = 0; i < pcm.Length; i++)
+        {
+            var t = i / 16000.0;
+            if (t >= 0.5 && t < pause || t >= pause + 0.5 && t < 19.5) pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
+        }
+        var cut = VoicePace.Best(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
+        var seconds = (cut.Length - 44) / 32000.0;
+        Check(seconds <= VoiceReference.MaxSeconds, $"no longer than {VoiceReference.MaxSeconds} s ({seconds:F2})");
+        // Trimmed it starts 0.3 s later, so the reading before the pause ends at pause − 0.3 s and
+        // 0.2 s of the pause is kept after it: cut there, not mid-word at the limit.
+        Check(Math.Abs(seconds - (pause - 0.1)) < 0.05, $"cut in the pause ({seconds:F2} s)");
+        Equal(0, (int)BitConverter.ToInt16(cut, cut.Length - 2), "ends quiet");
+        var shortOne = Wav.Bytes(new short[16000 * 5]);
+        Check(VoicePace.Best(shortOne, VoiceReference.MaxSeconds).SequenceEqual(shortOne), "a shorter one is left as it is");
+    }
+
+    public static void KeepsTheMostFluentStretchOfALongReading()
+    {
+        // 30.5 s read with no time limit: a halting start (three bits with 1 s pauses), 12.7 s read
+        // straight through from 10.3 s, a 0.5 s pause, the rest. Ling takes 15 s: the straight run is
+        // kept, not the first 15 s.
+        var pcm = new short[(int)(16000 * 30.5)];
+        for (var i = 0; i < pcm.Length; i++)
+        {
+            var t = i / 16000.0;
+            if (t is >= 0.5 and < 3 or >= 4 and < 6 or >= 7 and < 9 or >= 10.3 and < 23 or >= 23.5 and < 30)
+                pcm[i] = (short)(Math.Sin(i * 0.05) * 9000);
+        }
+        var kept = VoicePace.Best(VoicePace.Trim(Wav.Bytes(pcm)), VoiceReference.MaxSeconds);
+        var seconds = (kept.Length - 44) / 32000.0;
+        // The 12.7 s run and 0.2 s of quiet each side.
+        Check(Math.Abs(seconds - 13.1) < 0.06, $"the straight run ({seconds:F2} s)");
+        Check(VoicePace.SpeechSpan(VoicePace.Samples(kept), 16000) is > 12.6 and < 12.8, "with no pause inside");
+    }
+
+    public static void AClickDoesNotThrowTheReadingAway()
+    {
+        // 10 s read softly (a laptop's microphone, −43 dB) and a full-scale click after it (the mouse
+        // on 读完了): measured against the click, the voice counted as quiet and 25 s readings came
+        // back as under a second, "too short".
+        var pcm = new short[16000 * 12];
+        for (var i = 16000; i < 16000 * 11; i++) pcm[i] = (short)(Math.Sin(i * 0.05) * 300);
+        for (var i = 16000 * 11 + 8000; i < 16000 * 11 + 8160; i++) pcm[i] = 32000;
+        var seconds = (VoicePace.Trim(Wav.Bytes(pcm)).Length - 44) / 32000.0;
+        Check(seconds > 10, $"the reading is kept ({seconds:F2} s)");
     }
 
     public static void TrimsTheQuietEndsOfTheRecording()
@@ -3787,7 +3854,7 @@ static class Tests
             }
             return Status(404, "{\"code\":\"not_found\"}");
         });
-        var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", server, folder);
+        var client = new ShareClient(new PlainProtector(), "windows", "9.9.9", server, folder) { Base = new Uri("https://share.test/") };
         var s = ShareSession();
         var shared = await client.Share(s, new ShareOptions { Password = "ruby-41-lake" }) as ShareOutcome.Shared;
         Check(shared is not null, "shared");

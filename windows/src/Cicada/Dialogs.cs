@@ -46,10 +46,10 @@ static class Dialogs
     }
 
     /// One of a few options, each a bordered row (the Mac's FolderChoice): its index, or null when
-    /// cancelled. The first is chosen to start with.
-    public static int? Pick(Window? owner, string title, IReadOnlyList<(string Title, string? Detail)> options, string ok)
+    /// cancelled. `selected` (the first by default) is chosen to start with.
+    public static int? Pick(Window? owner, string title, IReadOnlyList<(string Title, string? Detail)> options, string ok, int selected = 0)
     {
-        int pick = 0;
+        int pick = Math.Clamp(selected, 0, Math.Max(0, options.Count - 1));
         var list = new StackPanel();
         var rows = new List<Border>();
         void Restyle()

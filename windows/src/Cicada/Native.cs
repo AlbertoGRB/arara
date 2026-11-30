@@ -4,18 +4,16 @@ using System.Windows.Interop;
 
 namespace Cicada.App;
 
-/// Win32 bits WPF doesn't expose: windows that never take focus and stay out of screen captures,
-/// and DPAPI for the key file.
+/// Win32 bits WPF doesn't expose: windows that never take focus, and DPAPI for the key file.
+/// Fork (spec 015): every window shows in screenshots and screen sharing; none asks to be left out.
 static class Native
 {
     const int GWL_EXSTYLE = -20;
     const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_TOPMOST = 0x00000008;
     const int WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3;
-    const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
-    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
 
     /// A second launch has the foreground (the user just opened it); this lets the running Cicada
@@ -53,15 +51,6 @@ static class Native
         // A one-pixel frame margin is what gives a frameless window DWM's shadow.
         var m = new Margins { Left = 0, Right = 0, Top = 1, Bottom = 0 };
         DwmExtendFrameIntoClientArea(hwnd, ref m);
-    }
-
-    /// Out of screenshots and screen sharing (Windows 10 2004+), unless the user lets the other side see it.
-    public static bool SetCaptureVisible(Window window, bool visible)
-    {
-        var hwnd = new WindowInteropHelper(window).EnsureHandle();
-        var ok = SetWindowDisplayAffinity(hwnd, visible ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE);
-        if (!ok) Log.Debug($"window: display affinity failed {Marshal.GetLastWin32Error()}");
-        return ok;
     }
 }
 

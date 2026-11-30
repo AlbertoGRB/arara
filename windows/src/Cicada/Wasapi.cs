@@ -268,6 +268,9 @@ sealed class DeviceRecorder
     public string? Error { get; private set; }
     /// The last packet's peak, 0–1 (scaled as the Mac's recorder meter): for a level bar.
     public volatile float Level;
+    /// Fork: samples so far. A microphone can open without an error and send nothing at all (a
+    /// Bluetooth headset's, measured 2026-11-26: 0 s in 1.5 s while the laptop's gave 1.5 s).
+    public int Captured { get { lock (samples) return samples.Count; } }
 
     public DeviceRecorder(string id) { this.id = id; }
 

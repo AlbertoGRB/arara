@@ -27,7 +27,7 @@ public sealed class PlainProtector : IKeyProtector
 /// Windows each file holds DPAPI-sealed bytes, "dpapi:" + base64, readable only by this Windows
 /// user. `service` says which one is in use, so switching services never deletes another's key;
 /// `file` pins one file (the CLI reads the Mac app's in place).
-public sealed class AIKey(IKeyProtector protector, string? file = null, Func<string>? service = null)
+public sealed class AIKey(IKeyProtector protector, string? file = null, Func<string>? service = null, string? value = null)
 {
     readonly Func<string> service = service ?? (() => "ling");
     public string File_ => file ?? Paths.KeyFile(service());
@@ -35,7 +35,8 @@ public sealed class AIKey(IKeyProtector protector, string? file = null, Func<str
     readonly Dictionary<string, string?> cache = [];
     readonly object gate = new();
 
-    public string? Read() => ReadAt(File_);
+    /// `value`: a key that lives only in memory (the fork's CLI reads OPENAI_API_KEY).
+    public string? Read() => value ?? ReadAt(File_);
 
     /// Another service's saved key, without switching to it (改用 Ling asks whether Ling has one).
     public string? Read(string service) => file is null ? ReadAt(Paths.KeyFile(service)) : null;
@@ -183,6 +184,9 @@ public sealed class LingClient
     public AICheck.Reason? SimulateCheck { get; set; }
     /// Debug pipe only: report this OpenRouter balance instead of the real one.
     public double? SimulateBalance { get; set; }
+    /// Debug pipe only (spec 006): every chat and voice request fails this way at once, without
+    /// leaving the PC, so a function's reserve can be seen taking over.
+    public LingException.Kind? SimulateFailure { get; set; }
     public event Action? Changed;
 
     public LingClient(AIKey key, HttpMessageHandler? handler = null, Func<AIConfig>? config = null, GateClock? clock = null)
@@ -314,6 +318,8 @@ public sealed class LingClient
         try
         {
             if (c.IsLing) await Chat("Reply with OK.", "Reply.", Priority.Speak, maxTokens: 5, timeout: 10, model: "Ling-3.0-tiny");
+            // Gemini 3.x reasons a little even at "minimal": five tokens can all go to that.
+            else if (c.Provider.TextOnly) await Chat("Reply with OK.", "Reply.", Priority.Speak, maxTokens: 200, timeout: 20);
             else if (c.Provider.Id != "custom") await Chat("Reply with OK.", "Reply.", Priority.Speak, maxTokens: 5, timeout: 20);
             else
             {
@@ -356,6 +362,8 @@ public sealed class LingClient
         catch (Exception) { r.Fail(AICheck.StepId.Reach, AICheck.Reason.Unreachable); }
         // The address and the key work: hearing is its own question (the text model may be the one gone).
         if (c.IsLing || r.Failure is { Step: AICheck.StepId.Reach or AICheck.StepId.Key }) return;
+        // Text only (spec 006): nothing to hear; the answer just given proves the model exists.
+        if (c.Provider.TextOnly) { await FetchCatalog(); return; }
         if (c.HearModel.Length == 0) r.Fail(AICheck.StepId.Hear, AICheck.Reason.Deaf);
         else if (c.HearBase is null) r.Fail(AICheck.StepId.Hear, AICheck.Reason.BadAddress);
         else
@@ -630,8 +638,13 @@ public sealed class LingClient
             ["stream"] = false,
         };
         c.Shape(body, maxTokens, templateKwargs: !noTemplateKwargs.ContainsKey(b));
-        if (json) body["response_format"] = new JsonObject { ["type"] = "json_object" };
+        if (json && c.Provider.JsonMode) body["response_format"] = new JsonObject { ["type"] = "json_object" };
         var url = new Uri(new Uri(b), "chat/completions");
+        if (SimulateFailure is { } fail)
+        {
+            Log.Debug($"ai {c.Provider.Id}: {priority} simulated {fail}");
+            throw new LingException(fail);
+        }
 
         var waits = RetryWaits(priority, audio is not null, patient);
         var g = GateFor(b);
@@ -683,6 +696,35 @@ public sealed class LingClient
         }
     }
 
+    /// Fork (spec 014): the model that looks a company up, OpenAI's "more accurate" text model: it
+    /// runs once per preparation, before the call, so accuracy matters more than speed.
+    public const string ResearchModel = "gpt-5.4-mini";
+
+    /// Fork (spec 014): one answer written from a web search, through OpenAI's Responses API and its
+    /// web_search tool, with every page it read (CompanyResearch.Read). Only OpenAI; never stored
+    /// there (`store: false`). Asked before a call, never during one.
+    public async Task<JsonNode> Research(string instructions, string input, double timeout = 150, CancellationToken cancel = default)
+    {
+        var c = Config;
+        if (c.Provider.Id != "openai" || c.Base is null || CurrentKey() is not { } k) throw new LingException(LingException.Kind.NoKey);
+        if (KeyState == KeyState.Invalid) throw new LingException(LingException.Kind.InvalidKey);
+        var body = new JsonObject
+        {
+            ["model"] = ResearchModel,
+            ["instructions"] = instructions,
+            ["input"] = input,
+            ["tools"] = new JsonArray(new JsonObject { ["type"] = "web_search" }),
+            ["include"] = new JsonArray("web_search_call.action.sources"),
+            ["reasoning"] = new JsonObject { ["effort"] = "low" },
+            ["max_output_tokens"] = 4000,
+            ["store"] = false,
+        };
+        var started = DateTime.UtcNow;
+        var root = await Post(new Uri(new Uri(c.Base), "responses"), body.ToJsonString(), k, timeout, cancel);
+        Log.Debug($"ai openai: research ok {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+        return root;
+    }
+
     /// Seconds before each retry of a 429 (Ling.swift › retryWaits). Notes can wait; the rest fail
     /// fast, except heard audio. A meeting's: on Windows a lost reply loses the words (on the Mac
     /// recognition is local and only the translation is lost), and Ling's 429s came in runs of up to
@@ -713,6 +755,13 @@ public sealed class LingClient
         return wait <= MaxPause ? wait : null;
     }
 
+    /// A 429 that says the account is out of credit (`insufficient_quota`), not that it is asking too fast.
+    static async Task<bool> OutOfQuota(HttpResponseMessage res, CancellationToken cancel)
+    {
+        try { return (await res.Content.ReadAsStringAsync(cancel)).Contains("insufficient_quota"); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException) { return false; }
+    }
+
     /// A Retry-After header in seconds: a delay or a date. Null when there is none.
     public static double? RetryAfterSeconds(System.Net.Http.Headers.RetryConditionHeaderValue? value, DateTimeOffset now) =>
         value?.Delta is { } d ? Math.Max(0, d.TotalSeconds)
@@ -734,6 +783,11 @@ public sealed class LingClient
         if (KeyState == KeyState.Invalid) throw new LingException(LingException.Kind.InvalidKey);
         var c = Config;
         if (!c.HasVoices) throw new LingException(LingException.Kind.NoKey);
+        if (SimulateFailure is { } fail)
+        {
+            Log.Debug($"ai {c.Provider.Id}: voice simulated {fail}");
+            throw new LingException(fail);
+        }
         var body = SpeechBody(c, text, voice, languageId, reference);
         await Acquire(GateFor(c.VoiceBase), Priority.Speak, c.Provider.Spacing, cancel);
         var started = DateTime.UtcNow;
@@ -756,7 +810,9 @@ public sealed class LingClient
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     Observe(new LingException(LingException.Kind.InvalidKey), 0, audio: false);
                     throw new LingException(LingException.Kind.InvalidKey);
-                case HttpStatusCode.TooManyRequests: throw new LingException(LingException.Kind.RateLimited);
+                case HttpStatusCode.TooManyRequests:
+                    if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
+                    throw new LingException(LingException.Kind.RateLimited);
                 default: Log.Debug($"ai {c.Provider.Id}: voice HTTP {(int)res.StatusCode}"); throw new LingException(LingException.Kind.Http, (int)res.StatusCode);
             }
             var kind = res.Content.Headers.ContentType?.MediaType ?? "";
@@ -765,6 +821,9 @@ public sealed class LingClient
             if (kind.Contains("event-stream") || c.IsLing)
             {
                 using var reader = new StreamReader(stream);
+                // Fork: a stream that ends without audio used to leave no trace (the cloned voice came
+                // back mute and the log said nothing). The first line that wasn't audio says why.
+                string? other = null;
                 while (true)
                 {
                     string? line;
@@ -773,10 +832,11 @@ public sealed class LingClient
                     if (line is null) break;
                     var pcm = SpeechChunk(line, out var done);
                     if (done) break;
-                    if (pcm is null) continue;
+                    if (pcm is null) { other ??= SpeechNote(line); continue; }
                     if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
                     yield return pcm;
                 }
+                if (chunks == 0) Log.Debug($"ai {c.Provider.Id}: voice came back without audio after {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms{(other is null ? "" : $" ({other})")}");
             }
             else if (kind.Contains("json"))
             {
@@ -829,8 +889,8 @@ public sealed class LingClient
         }
         else
         {
-            // OpenRouter documents no `stream` (it streams the bytes anyway); ZenMux needs it.
-            if (c.Provider.Id != "openrouter") body["stream"] = true;
+            // OpenRouter and OpenAI document no `stream` (they stream the bytes anyway); ZenMux needs it.
+            if (c.Provider.Id is not ("openrouter" or "openai")) body["stream"] = true;
             var ids = c.Voices.Select(v => v.Id).ToList();
             body["voice"] = voice is not null && ids.Contains(voice) ? voice : ids.FirstOrDefault() ?? c.CustomVoice ?? "Kore";
         }
@@ -856,6 +916,23 @@ public sealed class LingClient
         if (Str(obj["audio"]) is not { Length: > 0 } b64) return null;
         try { return Convert.FromBase64String(b64); } catch (FormatException) { return null; }
     }
+
+    /// What a voice-stream line without audio says, for the log: its type and code, never a message
+    /// (a service's message can echo the sentence, and the log never holds meeting text).
+    public static string? SpeechNote(string line)
+    {
+        if (!line.StartsWith("data:")) return null;
+        JsonNode? node;
+        try { node = JsonNode.Parse(line[5..]); } catch (JsonException) { return "not JSON"; }
+        if (node is not JsonObject o) return "not an object";
+        var error = o["error"] as JsonObject;
+        var parts = new[] { Str(o["type"]), (error?["code"] ?? o["code"])?.ToJsonString(), error is not null || o["error"] is not null ? "error" : null }
+            .Where(p => !string.IsNullOrEmpty(p)).Select(Word).ToList();
+        return parts.Count > 0 ? string.Join(" / ", parts) : $"{o.Count} keys";
+    }
+
+    /// A type or a code as the log may keep it: a short token, else only its length.
+    static string Word(string? s) => s is { Length: <= 40 } && s.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or '"') ? s : $"{s?.Length ?? 0} chars";
 
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
@@ -927,6 +1004,8 @@ public sealed class LingClient
                 // Chat reports it to the check (Observe), which stops every request after it.
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden: throw new LingException(LingException.Kind.InvalidKey);
                 case HttpStatusCode.TooManyRequests:
+                    // OpenAI answers 429 to an account with no credit left too: waiting won't help, so it is a 402.
+                    if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
                     throw new LingException(LingException.Kind.RateLimited, 429, RetryAfterSeconds(res.Headers.RetryAfter, DateTimeOffset.UtcNow));
                 default:
                     Log.Debug($"ling: HTTP {(int)res.StatusCode}");

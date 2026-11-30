@@ -4,35 +4,39 @@ using Microsoft.Win32;
 
 namespace Cicada.App;
 
-/// Ctrl+Alt+L anywhere: start or end listening. A message-only window receives WM_HOTKEY.
+/// A key anywhere (RegisterHotKey): Ctrl+Alt+L starts or ends listening; the fork's F9 asks for a
+/// suggestion. A message-only window receives WM_HOTKEY.
 sealed class Hotkey : IDisposable
 {
     public const string Label = "Ctrl+Alt+L";
-    const int Id = 0xC1CA, WmHotkey = 0x0312;
+    public const uint F9 = 0x78;
+    const int WmHotkey = 0x0312;
     const uint ModAlt = 0x1, ModControl = 0x2, ModNoRepeat = 0x4000, VkL = 0x4C;
     readonly HwndSource source;
     readonly Action pressed;
+    readonly int id;
     /// False when another app already holds the combination (Settings says so).
     public bool Registered { get; }
 
-    public Hotkey(Action pressed)
+    public Hotkey(Action pressed, int id = 0xC1CA, uint modifiers = ModControl | ModAlt, uint vk = VkL, string label = Label)
     {
         this.pressed = pressed;
+        this.id = id;
         source = new HwndSource(new HwndSourceParameters("CicadaHotkey") { ParentWindow = new IntPtr(-3) /* HWND_MESSAGE */, Width = 0, Height = 0 });
         source.AddHook(Hook);
-        Registered = RegisterHotKey(source.Handle, Id, ModControl | ModAlt | ModNoRepeat, VkL);
-        Log.Debug($"hotkey: {(Registered ? "registered" : "taken")} {Label}");
+        Registered = RegisterHotKey(source.Handle, id, modifiers | ModNoRepeat, vk);
+        Log.Debug($"hotkey: {(Registered ? "registered" : "taken")} {label}");
     }
 
     IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotkey && wParam.ToInt32() == Id) { handled = true; pressed(); }
+        if (msg == WmHotkey && wParam.ToInt32() == id) { handled = true; pressed(); }
         return IntPtr.Zero;
     }
 
     public void Dispose()
     {
-        if (Registered) UnregisterHotKey(source.Handle, Id);
+        if (Registered) UnregisterHotKey(source.Handle, id);
         source.Dispose();
     }
 
@@ -92,9 +96,9 @@ static class AudioDevice
     public static string? DefaultName() => Endpoints.Default(Endpoints.Flow.Render)?.Name;
 }
 
-/// The meeting apps reading a microphone now (MicUse in Cicada.Core reads the entries): what
-/// Windows keeps for Settings › 隐私和安全性 › 麦克风, whose LastUsedTimeStop is 0 while an app has
-/// the mic open. Both desktop apps (NonPackaged) and Store apps (the new Teams).
+/// The meeting apps and browsers reading a microphone now (MicUse in Cicada.Core reads the
+/// entries): what Windows keeps for Settings › 隐私和安全性 › 麦克风, whose LastUsedTimeStop is 0
+/// while an app has the mic open. Both desktop apps (NonPackaged) and Store apps (the new Teams).
 static class MicReaders
 {
     const string Root = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
@@ -121,7 +125,7 @@ static class MicReaders
             using (var desktop = root.OpenSubKey("NonPackaged")) if (desktop is not null) Read(desktop);
         }
         catch (Exception e) { Log.Debug($"mic users: unreadable ({e.GetType().Name})"); }
-        return MicUse.Calls(entries);
+        return MicUse.Calls(entries, browsers: true);
     }
 }
 

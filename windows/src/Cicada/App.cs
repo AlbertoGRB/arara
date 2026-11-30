@@ -52,11 +52,19 @@ sealed class Controller
     /// The key of the AI service in use (one file per service).
     public readonly AIKey Key;
     public readonly LingClient Ling;
+    /// Fork (spec 006): the services by function, each with its reserve.
+    public readonly AIServices Services;
     public readonly SessionStore Store = new();
     public readonly NotesEngine Notes;
     public readonly Translator Translator;
     public readonly ListenEngine Listen;
     public readonly SpeakEngine Speak;
+    /// Fork (spec 002): the suggested answers.
+    public readonly SuggestEngine Suggest;
+    /// Fork (spec 012): names the other side's voices from their introductions.
+    public readonly SpeakerNamer Namer;
+    /// Fork (spec 008): the Obsidian vault the answers also come from.
+    public readonly VaultBase Vault;
     public readonly WindowsVoice WindowsVoice = new();
     public readonly UpdateChecker Updates;
     public readonly Vocabulary Vocabulary;
@@ -103,11 +111,15 @@ sealed class Controller
     public bool UpdatePageOpened { get; private set; }
     Action? balloonClicked;
     Hotkey? hotkey;
+    /// Fork (spec 002): F9 asks for a suggestion; null when F9 is the talk key.
+    Hotkey? suggestKey;
+    DispatcherTimer? suggestTick;
+    public bool SuggestKeyReady => suggestKey?.Registered ?? false;
     TrayFlyout? flyout;
     Window? menuHost;
-    NotesWindow? notesWindow;
+    /// Fork (spec 015): the call window, and the subtitle bar shown along with it when chosen.
+    NotesWindow? notesWindow, subtitleBar;
     MainWindow? mainWindow;
-    SettingsWindow? settingsWindow;
     Dispatcher Dispatch => application.Dispatcher;
     // 结束会议 (MeetingEnd.cs): `Ending` while a meeting is about to end by itself, `AutoEnded` after
     // one did (the tray says so, and the next call starts a new meeting).
@@ -120,6 +132,20 @@ sealed class Controller
     public Dictionary<string, string>? FakeCalls;
     public (double Silence, double Countdown, double Grace)? EndTimes;
     bool readingCalls;
+    /// Fork (spec 013): the meeting app's captions and participants, read every 2 s while listening;
+    /// one count of votes per call.
+    CaptionVotes captionVotes = new();
+    bool readingMeeting;
+    (string? App, int People, bool Captions) meetingSeen;
+    /// Dev: a meeting window showing these participants and caption lines instead of the real ones.
+    public List<string>? FakePeople, FakeCaptions;
+    static double Clock() => Environment.TickCount64 / 1000.0;
+    /// Fork (spec 014): the interview prepared for while it is on, and what the suggestion knows of
+    /// it (read on the suggestion's thread).
+    public InterviewPrep? ActivePrep { get; private set; }
+    volatile string activeJob = "";
+    /// Dev: the last preparation the pipe asked for: what it is doing, why it failed, which it made.
+    string? devPrepStep, devPrepProblem, devPrepLast;
 
     public Controller(Application application)
     {
@@ -129,15 +155,22 @@ sealed class Controller
         Key = new AIKey(new DpapiProtector(), service: () => Settings.AiProvider);
         Ling = new LingClient(Key, config: Settings.AIConfig) { ProxyHint = () => ProxyProbe.Hint(WinProxy.SystemOn) };
         Ling.Changed += Changed;
+        Services = new AIServices(Ling, Settings, id => new LingClient(new AIKey(new DpapiProtector(), service: () => id), config: () => AIConfig.For(Settings, id))
+            { ProxyHint = () => ProxyProbe.Hint(WinProxy.SystemOn) });
+        Services.Changed += Changed;
         SpeakerLabels.Voices = Settings.SpeakerVoices;
         Notes = new NotesEngine(Ling, Store);
-        Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff };
+        Translator = new Translator(Ling) { GoogleOff = Settings.GoogleOff, HearRoute = Services.Hear };
         Translator.Changed += Changed;
         Listen = new ListenEngine(Ling, Translator, Store, Notes, Settings);
-        Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Spoken,
+        Speak = new SpeakEngine(Ling, Translator, Store, Settings, () => Listen.Reply ?? Listen.Spoken,
             () => Listen.Listening && Listen.SessionId is { } id && Store.Get(id) is { } s ? (id, s.StartedAt) : null, WindowsVoice);
+        // Fork: my voice answers in the other side's last real line's language (ReplyLanguage).
+        Listen.Mine = () => Speak.MyLanguage;
         Speak.Changed += () => Dispatch.BeginInvoke(() => { speakBar ??= new SpeakBar(this); speakBar.Refresh(); });
         Speak.Reference = OwnVoice;
+        Speak.Cloner = () => Services.Cloner;
+        Speak.VoiceReserve = () => Services.VoiceReserve;
         Listen.Voiceprint = new WinVoiceprint();
         // No voices on the room side: its numbers would collide with the PC's.
         // The talk key's echo check: the meeting playing through a press is sent back otherwise.
@@ -156,6 +189,66 @@ sealed class Controller
         Notes.Changed += Changed;
         Store.Changed += _ => Changed();
         Store.Words += id => Dispatch.BeginInvoke(() => HeardWords(id));
+        // Fork (spec 002): every line recorded or grown goes to the suggestion engine, both sides
+        // (the PC's and the room's engines write to the same store). Text goes to the suggestions'
+        // service (spec 006), its reserve when it fails. The request gives up half a second before
+        // the engine does, so a principal that is too slow counts as failed and the next
+        // suggestion goes straight to the reserve. Fork (speed): one not back in SuggestEngine.Hedge
+        // seconds is asked of the reserve too, and the first good one wins.
+        // Spec 008: the pieces of the vault that talk about the question go with it; the meetings
+        // the app exports into the vault are never read back.
+        Vault = new VaultBase(() => Settings.VaultOn && VaultBase.Root(Settings.VaultFolder, Settings.ExportFolder) is { } root
+            ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder) : null);
+        Suggest = new SuggestEngine(
+            (prefix, conversation, cancel) => Services.Suggest.Race(async c => (Json: await c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), By: (string?)c.Provider.Id),
+                _ => SuggestEngine.Hedge, r => SuggestPrompt.Parse(r.Json, 0) is not null, cancel),
+            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
+            notes: Vault.Notes);
+        _ = Task.Run(() => { try { Vault.Size(); } catch (Exception e) { Log.Debug($"vault: not read {e.GetType().Name}"); } });
+        // Spec 009: each answer stays with the meeting it was asked in, so its file in the vault has it.
+        Suggest.CallId = () => Listen.Listening ? Listen.SessionId : null;
+        Suggest.Recorded += Store.AddSuggestion;
+        Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
+        Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
+        // Spec 012: a voice named (or renamed) after the question still says who asked.
+        Store.Changed += _ => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
+        Store.Words += id => { if (Store.Get(id)?.Lines is { Count: > 0 } lines) Suggest.Heard(lines[^1]); };
+        // Spec 012: the suggestion sees who said each line by name, and a line where someone says
+        // their name ("I'm Maria") names their voice for the call. Only those lines go out again,
+        // to the suggestions' service. Spec 013: a name read from the meeting's window doesn't.
+        Suggest.Who = () => Listen.SessionId is { } sid
+            ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s, ai: true), SpeakerLabels.Voices)) ?? new Dictionary<string, string>()
+            : new Dictionary<string, string>();
+        // Spec 014: the interview prepared for, as it was left.
+        UsePrep(PrepStore.Load(Settings.PrepActive), save: false);
+        Suggest.Job = () => activeJob;
+        // Spec 013: a name heard in an introduction is written as the meeting lists it ("Maria" →
+        // "Maria Silva").
+        Namer = new SpeakerNamer(
+            (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel),
+                _ => SpeakerNamer.Timeout / 2, json => json.Contains('{'), cancel),
+            (call, voice, name, line) => Store.GuessVoice(call, voice, MeetingPeople.Match(name, Store.Read(call, s => s.Participants?.ToList()) ?? []) ?? name, line, said: name));
+        Store.Words += id =>
+        {
+            if (!Settings.SpeakerVoices) return;
+            var heard = Store.Read(id, s => s.Lines.Count == 0 ? null : new
+            {
+                Line = s.Lines[^1].Copy(),
+                Named = s.Lines[^1].Voice is { } v && SpeakerNames.Named(s, v),
+                ByUser = s.Lines[^1].Voice is { } u && SpeakerNames.ByUser(s, u),
+                People = s.Participants?.ToList() ?? [],
+            });
+            if (heard is null) return;
+            // Spec 013: the meeting's captions name a voice before an introduction does, and over
+            // the AI's guess, never over the user's own name.
+            if (id == Listen.SessionId && captionVotes.Heard(heard.Line, Clock(), heard.People) is { } fromCaptions && !heard.ByUser && heard.Line.Voice is { } voice)
+            {
+                Store.GuessVoice(id, voice, fromCaptions, heard.Line.Id, meeting: true);
+                Log.Debug($"names: voice {voice} named by the meeting app");
+                return;
+            }
+            Namer.Heard(id, heard.Line, heard.Named);
+        };
         // 存到文件夹: written once a record is settled, rewritten when it changes. Its state is the
         // dispatcher's, as the Mac's is the main actor's.
         FolderExport = new FolderExporter(Store, Settings)
@@ -165,7 +258,7 @@ sealed class Controller
             Settling = Notes.Settling,
             NotifyDenied = NotifyFolderDenied,
         };
-        FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => settingsWindow?.ExportChanged()); };
+        FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => OpenSettings?.ExportChanged()); };
         Store.Saved += id => Dispatch.BeginInvoke(() => FolderExport.Saved(id));
         Notes.FinalDone += id => Dispatch.BeginInvoke(() => FolderExport.Settled(id));
         Updates = new UpdateChecker(Settings.UpdateLastChecked, at => Dispatch.BeginInvoke(() => { Settings.UpdateLastChecked = at; Settings.Save(); })) { Current = Version };
@@ -187,6 +280,16 @@ sealed class Controller
         Store.Audio = new MediaFoundationAudio();
         Store.FinishLeftovers();
         hotkey = new Hotkey(() => Dispatch.BeginInvoke(() => _ = ToggleListening()));
+        // Fork (spec 002). F9 can't be both: the talk key wins and the window says why F9 is idle.
+        if (Settings.TalkKey != "f9") suggestKey = new Hotkey(() => Dispatch.BeginInvoke(Suggest.SuggestNow), id: 0xC1CB, modifiers: 0, vk: Hotkey.F9, label: "F9");
+        suggestTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        suggestTick.Tick += (_, _) =>
+        {
+            Suggest.Tick();
+            // Spec 015: the call line (011) sits in the call window now.
+            if (Listen.Listening) notesWindow?.ShowLine(LiveLine());
+        };
+        suggestTick.Start();
         PushToTalk.Current = TalkKey.Named(Settings.TalkKey);
         talk = new PushToTalk(() => Settings.Speak);
         talk.Pressed += () => Dispatch.BeginInvoke(PressBegan);
@@ -201,14 +304,15 @@ sealed class Controller
         application.Activated += (_, _) => FolderExport.Retry();
         // A dev build isn't what a release replaces: it checks only when pointed at a test feed.
         UpdateChecker.CleanDownloads();
-        if (!Paths.Dev || Environment.GetEnvironmentVariable("CICADA_UPDATE_FEED") is { Length: > 0 }) { checksUpdates = true; Updates.Start(); }
+        // The fork: no feed, no timer (UpdateChecker.Feed); a test feed still works in dev.
+        if (Updates.Feed is not null) { checksUpdates = true; Updates.Start(); }
         var watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        watch.Tick += (_, _) => _ = WatchEnd();
+        watch.Tick += (_, _) => { _ = WatchEnd(); _ = ReadMeeting(); };
         watch.Start();
         if (AutoStart.Enabled) AutoStart.Refresh();
         // The Mac shows its main window when opened by hand; a Windows user who double-clicks the
         // exe expects a window too, not just a tray icon. Not set up yet: the onboarding on top.
-        if (!Background || !Settings.Onboarded) ShowRecords();
+        if (!Background || !Settings.Onboarded) ShowMain();
         if (!Settings.Onboarded)
         {
             var later = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -218,6 +322,7 @@ sealed class Controller
         else
         {
             if (Ling.HasKey) _ = Ling.Check();
+            CheckFunctionServices();
             NotifyCableSpeaker();
             if (Arrived == "--updated") Toast(LF("知了已更新到 %@", Version), L("会议记录、设置和 Ling key 都在。"));
             else if (Arrived is not null) FromInstaller();
@@ -246,21 +351,23 @@ sealed class Controller
     /// The installer ran again with this version (or an older one) already here: bring the main window.
     public void FromInstaller()
     {
-        ShowRecords();
-        Toast(L("知了已经装好了"), L("下载的安装包可以删掉。"), ShowRecords);
+        ShowMain();
+        Toast(L("知了已经装好了"), L("下载的安装包可以删掉。"), () => ShowMain());
     }
 
     void Changed() => Dispatch.BeginInvoke(() =>
     {
         WatchProxy();
+        SyncSubtitleBar();
         notesWindow?.Refresh();
+        subtitleBar?.Refresh();
         mainWindow?.Refresh();
         if (flyout?.IsVisible == true) flyout.Refresh();
         UpdateTray();
     });
 
     /// Only update news re-renders settings: Changed fires on every line heard.
-    void UpdatesChanged() => Dispatch.BeginInvoke(() => { Changed(); settingsWindow?.UpdatesChanged(); NotifyUpdate(); });
+    void UpdatesChanged() => Dispatch.BeginInvoke(() => { Changed(); OpenSettings?.UpdatesChanged(); NotifyUpdate(); });
 
     /// One Windows notification per version, for people who never open the tray panel; a click
     /// installs. Held while listening or speaking: StopListening tells.
@@ -284,11 +391,12 @@ sealed class Controller
         tray.Icon = idleIcon;
         tray.Text = L("知了");
         tray.Visible = true;
-        // Left click: the panel, or while listening the notes window (both live in this corner, so
-        // the panel would cover the notes). Right click: the menu, any time.
+        // Left click: the panel, a shortcut (015, parte C); while listening it covers the call window
+        // until it loses focus, and brings it back with "Mostrar a janela da chamada". Right click:
+        // the menu, any time.
         tray.MouseUp += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(() => { if (Listen.Listening && Settings.View == "notes") ToggleNotes(); else ShowFlyout(); });
+            if (e.Button == Forms.MouseButtons.Left) Dispatch.BeginInvoke(ShowFlyout);
             else if (e.Button == Forms.MouseButtons.Right) Dispatch.BeginInvoke(ShowMenu);
         };
         // Cleared before the run: a click may show the next notification, with its own action.
@@ -337,7 +445,7 @@ sealed class Controller
     }
 
     /// On every change: the tray's problem, and its one notification a meeting. Only while
-    /// listening, and only when the notes panel isn't up (its banner says so; the subtitle bar has
+    /// listening, and only when the call window isn't up (its banner says so; the subtitle bar has
     /// none). Never a dialog: it would take the focus from the meeting app.
     void CheckProblem()
     {
@@ -347,7 +455,7 @@ sealed class Controller
             Problem = p;
             Log.Debug($"tray: problem {(p is null ? "-" : Ling.Health.Failure?.Why.ToString())}");
         }
-        if (p is null || problemNotified || !Listen.Listening || (NotesVisible && Settings.View == "notes")) return;
+        if (p is null || problemNotified || !Listen.Listening || NotesVisible) return;
         problemNotified = true;
         Toast(p, LF("%@。点按去设置", AIProblem()?.Detail ?? ""), ShowAISettings);
         Log.Debug($"tray: notified problem {Ling.Health.Failure?.Why}");
@@ -388,14 +496,17 @@ sealed class Controller
             var head = new MenuItem { Header = Ui.Row(8, Ui.Dot(Palette.Live, 6), Ui.Text($"{L("正在听")} · {Languages.Clock((DateTimeOffset.Now - live.StartedAt).TotalSeconds)}", 13, Palette.Secondary, wrap: false)), IsEnabled = false };
             menu.Items.Add(head);
             menu.Items.Add(Item(L("结束"), RequestStop, Hotkey.Label.Replace('+', ' '), Palette.AccentText));
-            if (Settings.View == "notes") menu.Items.Add(NotesVisible ? Item(L("隐藏纪要窗"), ToggleNotes) : Item(L("显示纪要"), ShowNotes));
+            menu.Items.Add(NotesVisible ? Item("Esconder a janela da chamada", ToggleNotes) : Item("Mostrar a janela da chamada", ShowNotes));
         }
         else menu.Items.Add(Item(L("开始听"), () => _ = ToggleListening(), Hotkey.Label.Replace('+', ' ')));
         // 麦克风: one checkable item for what 听哪里's three were.
         var micItem = Item(L("麦克风"), () => SetMic(!MicOn));
         micItem.IsCheckable = true; micItem.IsChecked = MicOn;
         menu.Items.Add(micItem);
-        menu.Items.Add(Settings.View == "subtitles" ? Item(L("换成纪要"), () => SetView("notes")) : Item(L("换成字幕条"), () => SetView("subtitles")));
+        // A setting, shown as one (the bar only shows while listening): checked when it is on.
+        var barItem = Item("Barra de legendas ao ouvir", () => SetView(Settings.View == "subtitles" ? "notes" : "subtitles"));
+        barItem.IsCheckable = true; barItem.IsChecked = Settings.View == "subtitles";
+        menu.Items.Add(barItem);
         menu.Items.Add(new Separator());
         if (Updates.Available is { } update) menu.Items.Add(Item(LF("有新版本 %@", update.Version), InstallUpdate, ink: Palette.AccentText));
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
@@ -564,6 +675,14 @@ sealed class Controller
     {
         if (Listen.Listening || starting) return;
         if (!Ling.HasKey) { StartListening(source()); return; }
+        // Fork (spec 006): a principal that is out doesn't stop the start while a reserve can
+        // hear: the reserve takes the audio, and the settings say which one is in use.
+        if (Ling.Health.Failure is not null && HearReserve is { } reserve)
+        {
+            Log.Debug($"listen: start, {Ling.Provider.Id} {Ling.Health.Failure?.Why}, the reserve {reserve.Provider.Id} hears");
+            StartListening(source());
+            return;
+        }
         starting = true;
         try
         {
@@ -623,11 +742,15 @@ sealed class Controller
     }
 
     bool starting;
+
+    /// The hearing reserve, when it has a key that works and can hear (spec 006).
+    LingClient? HearReserve => Services.Hear.Chain().Skip(1).FirstOrDefault(c => c.CanHear && c.Health.Failure is null);
+
     /// How long 开始听 waits for a fresh look at an unreachable service before asking.
     static readonly TimeSpan QuickLook = TimeSpan.FromSeconds(2);
 
     /// A window of ours to put a dialog over; null (the screen's centre) from the tray.
-    Window? VisibleWindow() => new Window?[] { settingsWindow, mainWindow, onboarding }.FirstOrDefault(w => w?.IsVisible == true && w.WindowState != WindowState.Minimized);
+    Window? VisibleWindow() => new Window?[] { mainWindow, onboarding }.FirstOrDefault(w => w?.IsVisible == true && w.WindowState != WindowState.Minimized);
 
     /// The user's 结束 (buttons, menu, hotkey): a meeting with lines ends only after asking, in the
     /// notes window or subtitle bar, which never take focus, so no modal dialog fights them for it.
@@ -656,7 +779,12 @@ sealed class Controller
         Ending = null;
         problemNotified = false;
         endWatch = new MeetingEndWatch(EndConfig(), DateTimeOffset.Now);
+        // One reset per call, here: the room side joins this same meeting and writes to the same store.
+        Suggest.Reset();
+        captionVotes = new();
+        meetingSeen = default;
         Listen.Start(source, room: source is GatedSource);
+        if (ActivePrep is { } prep && Listen.SessionId is { } sid) Store.SetPrep(sid, prep);
         if (Settings.HearsBoth && source is SystemAudioTap) StartRoomSide();
         ShowNotes();
     }
@@ -705,15 +833,18 @@ sealed class Controller
         SetEnding(endWatch.Waiting);
     }
 
-    /// Every 2 s: while listening, whether the meeting is over; after one ended by itself, whether a
-    /// meeting app started the next call. The registry is read off the UI thread.
+    /// Every 2 s: which calls are on (the call window's line, fork 011); while listening,
+    /// whether the meeting is over; after one ended by itself, whether a meeting app started the next
+    /// call; otherwise whether one started a call, to say so once. The registry is read off the UI thread.
     async Task WatchEnd()
     {
-        bool live = Listen.Listening && endWatch is not null, after = !Listen.Listening && AutoEnded;
-        if (readingCalls || !(live || after) || (!live && !Settings.EndWithApp)) return;
+        if (readingCalls) return;
         readingCalls = true;
-        Dictionary<string, string> found = Settings.EndWithApp ? FakeCalls ?? await Task.Run(MicReaders.Calls) : new();
+        var found = FakeCalls ?? await Task.Run(MicReaders.Calls);
         readingCalls = false;
+        var before = CallsNow;
+        CallsNow = found;
+        speakersOnCable = Listen.Listening && Endpoints.SpeakerIsCable();
         var calls = Settings.EndWithApp ? found : new();
         var now = DateTimeOffset.Now;
         if (Listen.Listening && endWatch is { } w)
@@ -724,11 +855,147 @@ sealed class Controller
             SetEnding(w.Waiting);
             if (reason is not null) await AutoEnd(reason, w);
         }
-        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && calls.Count > 0)
+        else if (!Listen.Listening && AutoEnded && Settings.EndWithApp && MicUse.Starts(calls))
         {
             Log.Debug("meeting end: a meeting app started a call, starting a new meeting");
             StartListening(NewSource());
         }
+        else if (!Listen.Listening && Settings.CallNotice && MicUse.Started(before, found) is { } name)
+        {
+            Log.Debug($"call notice: {name}");
+            Toast($"{name} está numa chamada", $"Clique para começar a ouvir ({Hotkey.Label})", () => { if (!Listen.Listening) _ = ToggleListening(); });
+        }
+    }
+
+    /// Fork (spec 013): every 2 s while listening with voices on, the meeting window's participants
+    /// (kept with the call) and captions (matched against the lines heard). UI Automation is read off
+    /// the UI thread, one reading at a time: a meeting app that hangs only stops the next ones.
+    async Task ReadMeeting()
+    {
+        if (readingMeeting || !Listen.Listening || !Settings.SpeakerVoices || Listen.SessionId is not { } id) return;
+        readingMeeting = true;
+        try
+        {
+            var r = FakePeople is not null || FakeCaptions is not null
+                ? new MeetingWindows.Reading("dev", FakePeople ?? [], FakeCaptions ?? [])
+                : await Task.Run(MeetingWindows.Read);
+            if (id != Listen.SessionId) return;
+            var people = MeetingPeople.List(r.People);
+            if (people.Count > 0) Store.SetParticipants(id, people);
+            var known = Store.Read(id, s => s.Participants?.ToList()) ?? [];
+            var pairs = MeetingPeople.Pairs(r.Captions, known);
+            captionVotes.Saw(pairs, Clock());
+            var seen = (r.App, people.Count, pairs.Count > 0);
+            if (seen != meetingSeen)
+            {
+                meetingSeen = seen;
+                Log.Debug($"meeting window: {r.App ?? "none"}, {people.Count} participants, captions {(pairs.Count > 0 ? "on" : "off")}");
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log.Debug($"meeting window: not read ({e.GetType().Name})"); }
+        finally { readingMeeting = false; }
+    }
+
+    /// Fork (011): the meeting apps and browsers reading a mic at the last reading (every 2 s).
+    public IReadOnlyDictionary<string, string> CallsNow { get; private set; } = new Dictionary<string, string>();
+    bool speakersOnCable;
+
+    /// Fork (spec 012): who said a line of the meeting being listened to, by name or number; null
+    /// when nobody knows (or it is mine).
+    public string? WhoSaid(string? line) => line is not null && Listen.SessionId is { } sid
+        ? Store.Read(sid, s => SpeakerNames.Lines(s.Lines, SpeakerNames.Of(s), SpeakerLabels.Voices).GetValueOrDefault(line))
+        : null;
+
+    /// Fork (spec 012): the user names a voice of `session`, or corrects the name the AI heard; it
+    /// is for the whole call and its file in the vault.
+    public void RenameVoice(Window owner, string session, int voice)
+    {
+        var (now, number, people) = Store.Read(session, s => (SpeakerNames.Of(s).GetValueOrDefault(voice) ?? "", SpeakerLabels.VoiceNumbers(s.Lines).GetValueOrDefault(voice), s.Participants?.ToList() ?? []));
+        // Spec 013: the meeting's own list first, to pick from; typing is for a name not on it.
+        if (people is { Count: > 0 })
+        {
+            var options = people.Select(p => (p, p == now ? "o nome de agora" : (string?)null)).Append(("Outro nome…", "digitar")).ToList();
+            if (Dialogs.Pick(owner, "Quem está falando?", options, "Escolher", Math.Max(0, people.IndexOf(now ?? ""))) is not { } picked) return;
+            if (picked < people.Count)
+            {
+                Store.NameVoice(session, voice, people[picked]);
+                Log.Debug($"names: voice {voice} picked by the user");
+                return;
+            }
+        }
+        var hint = number > 0
+            ? $"Vale para a chamada inteira e para a nota no cofre. Vazio volta a “{Strings.LF("说话人 %lld", number)}”."
+            : "Vale para a chamada inteira e para a nota no cofre. Vazio tira o nome.";
+        if (Dialogs.Prompt(owner, "Nome de quem fala", now ?? "", hint, "Salvar") is not { } answer) return;
+        Store.NameVoice(session, voice, SpeakerNames.Typed(answer));
+        Log.Debug($"names: voice {voice} named by the user");
+    }
+
+    /// Fork (spec 014): prepares an interview (PrepMaker) and keeps it: its file in the app's folder,
+    /// its note in the vault's Cicada/Preparação when meetings are saved there, else beside its file.
+    /// The company is looked up through OpenAI when it has a key; the rest goes the suggestions' way.
+    public async Task<InterviewPrep> Prepare(string company, string job, Action<string>? step = null)
+    {
+        var openai = Services.For("openai");
+        Func<string, string, CancellationToken, Task<CompanyFindings>>? research = openai.Usable
+            ? async (instructions, input, cancel) => CompanyResearch.Read(await openai.Research(instructions, input, PrepMaker.ResearchTimeout, cancel))
+            : null;
+        var maker = new PrepMaker(research,
+            (system, user, cancel) => Services.Suggest.Run(c => c.Chat(system, user, Priority.Notes, json: true, maxTokens: PrepMaker.Tokens, timeout: PrepMaker.WriteTimeout, cancel: cancel), cancel),
+            () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
+            Vault.Find);
+        var p = await Task.Run(() => maker.Make(company, job, DateTimeOffset.Now, step));
+        PrepStore.Save(p);
+        try
+        {
+            p.Note = PrepStore.WriteNote(p, FolderExport.On && FolderExport.Folder is { } f ? Path.Combine(f, "Preparação") : PrepStore.Folder);
+            PrepStore.Save(p);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Debug($"prep: note not written {e.GetType().Name}"); }
+        return p;
+    }
+
+    /// Fork (spec 014): the interview the suggestion knows about from now on; null: none.
+    public void UsePrep(InterviewPrep? p, bool save = true)
+    {
+        ActivePrep = p;
+        activeJob = p is null ? "" : PrepWork.ForSuggestion(p);
+        if (save)
+        {
+            Settings.PrepActive = p?.Id ?? "";
+            Settings.Save();
+            Log.Debug(p is null ? "prep: none in use" : "prep: one in use");
+        }
+        // Spec 015: switched on during the call, the meeting had it too.
+        if (p is not null && Listen.Listening && Listen.SessionId is { } sid) Store.SetPrep(sid, p);
+        notesWindow?.Refresh();
+        mainWindow?.Refresh();
+    }
+
+    /// Fork (spec 015): Preparar entrevista is a page of the main window.
+    public void ShowPrep() => ShowMain("preparar");
+
+    /// Dev: a preparation as the window makes it, followed through `state`.
+    public void DevPrepare(string company, string job)
+    {
+        devPrepProblem = null; devPrepLast = null; devPrepStep = "começando";
+        _ = Run();
+        async Task Run()
+        {
+            try { var p = await Prepare(company, job, s => devPrepStep = s); devPrepStep = "pronta"; devPrepLast = p.Id; UsePrep(p); }
+            catch (PrepException e) { devPrepProblem = e.Message; devPrepStep = null; }
+            catch (Exception e) { devPrepProblem = e.GetType().Name; devPrepStep = null; }
+        }
+    }
+
+    /// Fork (011): the call window's line while listening.
+    public LiveStatus.Line LiveLine()
+    {
+        var now = DateTimeOffset.Now;
+        var words = endWatch is { } w ? (now - w.LastSpeech).TotalSeconds : double.MaxValue;
+        var elapsed = Listen.SessionId is { } id && Store.Get(id) is { } s ? (now - s.StartedAt).TotalSeconds : 0;
+        var ending = Ending is { } p ? $"{EndingTitle(p)} · termina em {EndingLeft(p)} s" : null;
+        return LiveStatus.Of(MicUse.Said(CallsNow), Math.Min(Listen.SilentFor, words), elapsed, speakersOnCable, ending);
     }
 
     void SetEnding(MeetingEndWatch.Pending? p)
@@ -753,7 +1020,7 @@ sealed class Controller
         }
         var now = DateTimeOffset.Now;
         var at = w.LastSpeech.AddSeconds(5);
-        if (reason.Kind == "app" && now.AddSeconds(-w.Settings.AppGrace) > at) at = now.AddSeconds(-w.Settings.AppGrace);
+        if (reason.Kind is "app" or "browser" && now.AddSeconds(-w.Settings.AppGrace) > at) at = now.AddSeconds(-w.Settings.AppGrace);
         if (at > now) at = now;
         Log.Debug($"meeting end: ended by itself ({reason}), end time {(int)(now - at).TotalSeconds} s ago");
         await StopListening(at, auto: true);
@@ -767,9 +1034,12 @@ sealed class Controller
         Log.Debug("meeting end: kept going");
     }
 
-    public string EndingTitle(MeetingEndWatch.Pending p) => p.Reason.Kind == "app"
-        ? LF("%@ 已挂断", p.Reason.Name)
-        : LF("已经 %lld 分钟没人说话", Math.Max(1, (int)Math.Round(EndConfig().SilenceAfter / 60)));
+    public string EndingTitle(MeetingEndWatch.Pending p) => p.Reason.Kind switch
+    {
+        "app" => LF("%@ 已挂断", p.Reason.Name),
+        "browser" => $"O {p.Reason.Name} largou o microfone", // fork (010), Portuguese only
+        _ => LF("已经 %lld 分钟没人说话", Math.Max(1, (int)Math.Round(EndConfig().SilenceAfter / 60))),
+    };
 
     public static int EndingLeft(MeetingEndWatch.Pending p) => Math.Max(0, (int)Math.Round((p.Deadline - DateTimeOffset.Now).TotalSeconds));
 
@@ -794,7 +1064,8 @@ sealed class Controller
     {
         if (!Listen.Listening || Settings.ToldStillListening) return;
         Settings.ToldStillListening = true; Settings.Save();
-        Toast(L("知了还在听"), L("点任务栏右下角的知了图标再打开纪要。"), ShowNotes);
+        // Fork: the window it reopens is the call window, not the notes.
+        Toast(L("知了还在听"), "Clique no ícone do Copiloto na bandeja para abrir a janela da chamada de novo.", ShowNotes);
     }
 
     /// The onboarding sample: heard straight from the file (Cicada's own sound is left out of
@@ -815,8 +1086,10 @@ sealed class Controller
     // MARK: Speaking (同声传译)
 
     public bool NotesVisible => notesWindow?.IsVisible == true;
-    /// Where the notes panel is on screen, when it shows as a panel: the talk bar keeps out of it.
-    public Rect? NotesBounds => NotesVisible && Settings.View == "notes"
+    /// Fork (spec 015): the subtitle bar along the bottom, shown with the call window when chosen.
+    public bool SubtitleBarVisible => subtitleBar?.IsVisible == true;
+    /// Where the call window is on screen: the talk bar keeps out of it.
+    public Rect? NotesBounds => NotesVisible
         ? new Rect(notesWindow!.Left, notesWindow.Top, notesWindow.ActualWidth, notesWindow.ActualHeight) : null;
 
     public void SetFakeMic(string? path) { fakeMic = path; Log.Debug($"speak: fake mic {(path is null ? "off" : "on")}"); }
@@ -840,7 +1113,7 @@ sealed class Controller
     {
         if (!Settings.Speak || Speak.State is SpeakEngine.Phase.Recording or SpeakEngine.Phase.Translating) return;
         if (!Ling.HasKey) { Speak.Report(Ling.Config.IsLing ? L("需要 Ling key 才能说") : LF("需要 %@ 的 key 才能说", Ling.Config.Name)); return; }
-        if (Endpoints.Cable() is null) { Speak.Report(L("还没装虚拟麦克风，去设置里装一下")); return; }
+        if (VoiceOut() is null) { Speak.Report(L("还没装虚拟麦克风，去设置里装一下")); return; }
         // With a fake mic the WAV is what is sent; a dev talk mic still opens, to run the real capture.
         if (fakeMic is null || talkMic is not null)
         {
@@ -850,6 +1123,7 @@ sealed class Controller
                 if (fakeMic is null) { Speak.Report(err == "denied" ? L("Windows 不让知了用麦克风：设置 › 隐私和安全性 › 麦克风") : L("麦克风打不开")); return; }
             }
         }
+        GroundTruth.Write("fala_inicio");
         Speak.BeginRecording();
         // What you say isn't someone in the room.
         foreach (var r in roomSources) r.Muted = true;
@@ -881,9 +1155,29 @@ sealed class Controller
     }
 
     /// The talk key's microphone. Dev: `talkmic <name>` picks any input (the VM's only one is CABLE Output).
+    /// The user's own pick (Configurações › Falar) comes next, by Id; then Windows' default mic.
     Endpoints.Device? TalkMic() => talkMic is { } name
         ? Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Description == name || d.Name.StartsWith(name))
+        : Settings.MicDevice is { Length: > 0 } micId && Endpoints.All(Endpoints.Flow.Capture).FirstOrDefault(d => d.Id == micId) is { } picked ? picked
         : Endpoints.Microphone();
+
+    /// Fork: where the translated voice is played — the device the user chose (Configurações › Falar),
+    /// or VB-Cable when none is chosen or the chosen one is gone. Null only when there is no output at all.
+    public Endpoints.Device? VoiceOut() =>
+        Settings.VoiceOutput is { Length: > 0 } id && Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == id) is { } d ? d : Endpoints.Cable();
+
+    /// Fork: where a 试听/preview is heard. The sample plays where the translated voice will go — the
+    /// output the user chose (Configurações › Falar) — but never the VB-Cable, which feeds the meeting
+    /// and not the user's own ears. Falls back to a real speaker so the sample is audible even while the
+    /// cable is Windows' default device: that silent default was the "找不到扬声器" the preview used to hit.
+    public Endpoints.Device? PreviewOut()
+    {
+        if (Settings.VoiceOutput is { Length: > 0 } id
+            && Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => d.Id == id) is { } picked
+            && !Endpoints.IsCable(picked)) return picked;
+        if (Endpoints.Default(Endpoints.Flow.Render) is { } def && !Endpoints.IsCable(def)) return def;
+        return Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => !Endpoints.IsCable(d)) ?? Endpoints.Default(Endpoints.Flow.Render);
+    }
 
     /// Ends the press's recording: what it heard, and whether through echo cancellation.
     (short[] pcm, bool echoCancelled) StopTalkMic()
@@ -934,10 +1228,10 @@ sealed class Controller
         if (pcm.Length < Segmenter.Rate * 3 / 10) { Speak.Cancel(); return; }
         // Held but nothing said (a muted mic): Ming would make something up from the hiss.
         if (pcm.Max(x => Math.Abs((int)x)) < 300) { Speak.Report(L("没听到你说话，没有发出去")); return; }
-        _ = Speak.Speak(Wav.Bytes(pcm), new DeviceSpeaker(Endpoints.Cable), echoCancelled);
+        _ = Speak.Speak(Wav.Bytes(pcm), new DeviceSpeaker(VoiceOut), echoCancelled);
     }
 
-    public enum PreviewResult { Played, Stopped, NoSpeaker, NoVoice, FellBack, Failed }
+    public enum PreviewResult { Played, Stopped, NoSpeaker, NoVoice, FellBack, Reserve, Failed }
     DeviceSpeaker? previewing;
     public bool Previewing => previewing is not null;
     public void StopPreview() => previewing?.Stop();
@@ -947,7 +1241,9 @@ sealed class Controller
     public async Task<PreviewResult> Preview(string language)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
+        // "Testar voz" tries the chosen voice first, whatever failed a minute ago.
+        Speak.Fresh();
+        var speaker = new DeviceSpeaker(PreviewOut);
         PreviewResult result;
         if (!speaker.Ready) result = PreviewResult.NoSpeaker;
         else
@@ -961,6 +1257,7 @@ sealed class Controller
                 result = speaker.Stopped ? PreviewResult.Stopped
                     : !voiced ? (WindowsVoice.Has(language) ? PreviewResult.Failed : PreviewResult.NoVoice)
                     : speaker.Failed ? PreviewResult.NoSpeaker
+                    : Speak.LastVoice == "reserve" ? PreviewResult.Reserve
                     : chosen != VoiceCatalog.SystemId && Speak.LastVoice == "system" ? PreviewResult.FellBack
                     : PreviewResult.Played;
             }
@@ -985,7 +1282,8 @@ sealed class Controller
     public async Task PlayRecording(byte[] wav)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
+        var speaker = new DeviceSpeaker(PreviewOut);
+        Log.Debug($"preview: recording on {PreviewOut()?.Name ?? "no speaker"}");
         if (!speaker.Ready) return;
         previewing = speaker;
         try
@@ -1002,15 +1300,17 @@ sealed class Controller
     public async Task<bool> PreviewOwnVoice(byte[] wav, string text, string language)
     {
         previewing?.Stop();
-        var speaker = new DeviceSpeaker(() => Endpoints.Default(Endpoints.Flow.Render));
-        if (!speaker.Ready || !Ling.Clones) return false;
+        var speaker = new DeviceSpeaker(PreviewOut);
+        Log.Debug($"preview: cloned voice on {PreviewOut()?.Name ?? "no speaker"}");
+        var cloner = Services.Cloner;
+        if (!speaker.Ready || !cloner.Clones) return false;
         previewing = speaker;
         Changed();
         int chunks = 0;
         try
         {
             var reference = ("data:audio/wav;base64," + Convert.ToBase64String(wav), text);
-            await foreach (var pcm in Ling.Speech(VoiceCatalog.Sample(language), null, VoiceCatalog.MingLanguage(language), reference))
+            await foreach (var pcm in cloner.Speech(VoiceCatalog.Sample(language), null, VoiceCatalog.MingLanguage(language), reference))
             {
                 if (speaker.Stopped) break;
                 if (chunks++ == 0) speaker.Begin(24000);
@@ -1028,7 +1328,8 @@ sealed class Controller
     public void SaveOwnVoice(byte[] wav, string text, string language)
     {
         OwnVoice.Save(wav, text);
-        Settings.SpeakVoices[VoiceCatalog.Key(language)] = VoiceCatalog.CloneId;
+        // Spec 007: while the user's own voice is the reserve, a new recording stays the reserve.
+        if (Settings.VoiceBackup != VoiceCatalog.CloneId) Settings.SpeakVoices[VoiceCatalog.Key(language)] = VoiceCatalog.CloneId;
         Settings.Save();
         Log.Debug($"voice clone saved {(wav.Length - 44) / 32000.0:F0} s");
         Changed();
@@ -1071,6 +1372,21 @@ sealed class Controller
         notesWindow ??= new NotesWindow(this);
         notesWindow.Show();
         notesWindow.Refresh();
+        SyncSubtitleBar();
+    }
+
+    /// Fork (spec 015): the subtitle bar is an extra, not a mode: along the bottom while listening
+    /// when "Barra de legendas" is on, whatever the call window does.
+    void SyncSubtitleBar()
+    {
+        if (Settings.View == "subtitles" && Listen.Listening)
+        {
+            subtitleBar ??= new NotesWindow(this, bar: true);
+            if (subtitleBar.IsVisible) return;
+            subtitleBar.Show();
+            subtitleBar.Refresh();
+        }
+        else if (subtitleBar?.IsVisible == true) subtitleBar.Hide();
     }
 
     // MARK: Setup (the main window's 还差几步 and the title bar's pill)
@@ -1114,6 +1430,71 @@ sealed class Controller
 
     public void SetupChanged() => Changed();
 
+    /// Fork (005, Conexões): what the page shows, read now from the keys, the devices, the vault
+    /// and the export folder.
+    public Connections.Facts ConnectionFacts()
+    {
+        static Connections.Service Of(LingClient c)
+        {
+            var h = c.Health;
+            var key = !c.HasKey ? Connections.Key.None
+                : h.IsRunning ? Connections.Key.Checking
+                : h.At is null ? Connections.Key.Unchecked
+                : h.Failure is not null ? (h.NeedsUser ? Connections.Key.Failed : Connections.Key.Busy)
+                : h.IsBusy ? Connections.Key.Busy
+                : Connections.Key.Ok;
+            return new(c.ServiceName, key, h.Failure is { } f ? Connections.Problem(f.Why) : null);
+        }
+        var s = Settings;
+        var hear = Services.Hear.Chain();
+        var suggest = Services.Suggest.Chain();
+        var main = Services.For(s.AiProvider);
+        var (voice, voiceClient) = s.VoiceMain switch
+        {
+            VoiceCatalog.CloneId => ("sua voz", Services.Cloner),
+            VoiceCatalog.SystemId => ("voz do Windows", (LingClient?)null),
+            var v when v.StartsWith(VoiceCatalog.MingPrefix) => ($"Ling · {v[VoiceCatalog.MingPrefix.Length..]}", Services.For("ling")),
+            var v when v.StartsWith(VoiceCatalog.CloudPrefix) => ($"{main.ServiceName} · {v[VoiceCatalog.CloudPrefix.Length..]}", main),
+            _ => (main.Config.Voices.FirstOrDefault()?.Id is { } first ? $"{main.ServiceName} · {first}" : main.ServiceName, main),
+        };
+        var speakers = Endpoints.Default(Endpoints.Flow.Render);
+        var output = VoiceOut();
+        var root = s.VaultOn ? VaultBase.Root(s.VaultFolder, s.ExportFolder) : null;
+        var trouble = FolderExport.Trouble?.Kind;
+        return new Connections.Facts
+        {
+            Hear = Of(hear[0]), HearReserve = hear.Count > 1 ? Of(hear[1]) : null,
+            Suggest = Of(suggest[0]), SuggestReserve = suggest.Count > 1 ? Of(suggest[1]) : null,
+            Voice = voice, VoiceService = voiceClient is null ? null : Of(voiceClient),
+            VoiceIsOwn = s.VoiceMain == VoiceCatalog.CloneId, OwnVoiceRecorded = OwnVoice.Exists,
+            OwnVoiceLanguages = [.. s.SpeakVoices.Where(p => p.Value == VoiceCatalog.CloneId).Select(p => p.Key).Order()],
+            Speak = s.Speak,
+            Speakers = speakers?.Name, SpeakersAreCable = speakers is { } sp && Endpoints.IsCable(sp),
+            Mic = TalkMic()?.Name,
+            VoiceOut = output?.Name, VoiceOutIsCable = output is { } o && Endpoints.IsCable(o), CableInstalled = Endpoints.Cable() is not null,
+            VaultOn = s.VaultOn, Vault = root is null ? null : FolderExportFormat.LastName(root), VaultNotes = root is null ? 0 : Vault.Size().Notes,
+            Profile = File.Exists(SuggestEngine.ProfileFile),
+            ExportOn = FolderExport.On, ExportFolder = FolderExport.Folder is { } folder ? FolderExportFormat.ShortPath(folder) : null,
+            ExportProblem = trouble switch
+            {
+                FolderExporter.Kind.Denied => "sem permissão para gravar na pasta",
+                FolderExporter.Kind.Missing => "a pasta não existe mais",
+                FolderExporter.Kind.Failed => "não deu para gravar agora",
+                _ => null,
+            },
+            InCall = MicUse.Said(FakeCalls ?? MicReaders.Calls()),
+        };
+    }
+
+    /// Conexões › Conferir de novo: every key in use is checked again.
+    public void CheckConnections()
+    {
+        if (Ling.HasKey) _ = Ling.Check();
+        foreach (var id in FunctionServiceIds())
+            if (Services.For(id) is { HasKey: true } c && !c.Health.IsRunning) _ = c.Check();
+        Changed();
+    }
+
     public void ShowRecords() => ShowRecords(null);
 
     /// Debug pipe: a record opened at a tab, and the player in it.
@@ -1129,28 +1510,34 @@ sealed class Controller
         return d;
     }
 
-    public void ShowRecords(string? id)
+    public void ShowRecords(string? id) => ShowMain("reunioes", id);
+
+    /// Fork (spec 015): the main window at a page of its menu ("inicio", "reunioes"), with a meeting chosen.
+    public void ShowMain(string page = "inicio", string? id = null)
     {
-        if (mainWindow is null) { mainWindow = new MainWindow(this, id); mainWindow.Closed += (_, _) => { mainWindow = null; WindowClosed(); }; }
-        else if (id is not null) mainWindow.Select(id);
+        if (mainWindow is null) { mainWindow = new MainWindow(this, page, id); mainWindow.Closed += (_, _) => { mainWindow = null; WindowClosed(); }; }
         if (mainWindow.WindowState == WindowState.Minimized) mainWindow.WindowState = WindowState.Normal;
         mainWindow.Show();
         mainWindow.Activate();
+        mainWindow.ShowPage(page, id);
     }
 
-    public void ShowSettings()
-    {
-        if (settingsWindow is null) { settingsWindow = new SettingsWindow(this); settingsWindow.Closed += (_, _) => { settingsWindow = null; WindowClosed(); }; }
-        settingsWindow.Show();
-        settingsWindow.Activate();
-    }
+    /// Debug pipe: the meetings' filter, as clicked.
+    public void MainFilter(string value) => mainWindow?.SetFilter(value);
+    /// Debug pipe: a tab of the chosen preparation, or the form ("nova").
+    public void MainPrepTab(string tab) => mainWindow?.PrepTab(tab);
 
-    public void SettingsPage(string id) => settingsWindow?.Show(id);
-    /// The open settings window, for the debug pipe's preview and talkkey.
-    public SettingsWindow? OpenSettings => settingsWindow;
+    /// Fork (spec 015): the settings are a page of the main window.
+    public void ShowSettings() => ShowMain("configuracoes");
+
+    public void SettingsPage(string id) => mainWindow?.SettingsAt(id);
+    /// The settings page once it was opened, for the debug pipe's preview and talkkey.
+    public SettingsView? OpenSettings => mainWindow?.OpenSettings;
+    /// The window the settings' dialogs belong to.
+    public Window? MainOwner => mainWindow;
     /// Debug: 改这句… on a record's line; 词表 › 粘贴导入 with `text` pasted in.
     public void DebugEditLine(string id, string line) { ShowRecords(id); mainWindow?.DebugEdit(id, line); }
-    public void DebugPaste(string text) { ShowSettings(); SettingsPage("words"); settingsWindow?.DebugImport(text); }
+    public void DebugPaste(string text) { ShowSettings(); SettingsPage("words"); OpenSettings?.DebugImport(text); }
 
     // MARK: AI 服务
 
@@ -1158,6 +1545,8 @@ sealed class Controller
     public void SetAIProvider(string provider)
     {
         if (AIProvider.Named(provider).Id != provider || provider == Settings.AiProvider) return;
+        // Spec 006: from any menu, the reserve that becomes the one in use hands its place to the old one.
+        if (Settings.HearBackup == provider) Settings.HearBackup = Settings.AiProvider;
         Settings.AiProvider = provider;
         Settings.Save();
         AIChanged();
@@ -1227,7 +1616,8 @@ sealed class Controller
         if (!Ling.HasKey || !h.NeedsUser) return null;
         var name = Ling.ServiceLabel;
         if (h.Failure is not { } f) return h.BalanceLine(name) is { } low ? (low, L("用完后就听不了对方")) : null;
-        var stopped = L("听对方暂时用不了");
+        // Fork (spec 006): the reserve hears meanwhile.
+        var stopped = HearReserve is { } reserve ? $"A reserva ({reserve.Config.Name}) está ouvindo no lugar" : L("听对方暂时用不了");
         return f.Why switch
         {
             AICheck.Reason.Unreachable => (LF("连不上 %@", name), stopped),
@@ -1284,7 +1674,117 @@ sealed class Controller
         Translator.GoogleOff = Settings.GoogleOff;
         Ling.KeyChanged();
         if (Ling.HasKey) _ = Ling.Check();
+        // A key typed while a service was the one in use is in its file: the clients kept for the
+        // functions read it again (they cached "no key").
+        Services.KeysChanged();
+        Services.Hear.Reset();
+        Services.Suggest.Reset();
+        Speak.Fresh();
+        CheckFunctionServices();
         Changed();
+    }
+
+    // MARK: Fork, services by function (spec 006)
+
+    /// The ids the functions name besides the service in use, each once.
+    public IReadOnlyList<string> FunctionServiceIds() =>
+        new[] { Settings.HearBackup, Settings.SuggestMain, Settings.SuggestBackup, Settings.VoiceBackup.Split(':')[0], OwnVoice.Exists ? "ling" : "" }
+            .Where(id => id.Length > 0 && id != Settings.AiProvider && AIProvider.Find(id) is not null).Distinct().ToList();
+
+    /// Each function's other services with a key is checked once (launch, a change): the settings
+    /// show whether its key works before a call needs it.
+    void CheckFunctionServices()
+    {
+        foreach (var id in FunctionServiceIds())
+            if (Services.For(id) is { HasKey: true } c && c.Health.At is null && !c.Health.IsRunning) _ = c.Check();
+    }
+
+    /// Settings › AI 服务 › Por função: `slot` is hearMain, hearBackup, suggestMain, suggestBackup,
+    /// voiceMain or voiceBackup. A principal never is its own reserve: picking the reserve's service
+    /// as the principal swaps them.
+    public void SetFunction(string slot, string value)
+    {
+        var s = Settings;
+        switch (slot)
+        {
+            case "hearMain":
+                if (value == s.AiProvider || AIProvider.Named(value).Id != value) return;
+                SetAIProvider(value);
+                return;
+            case "hearBackup": s.HearBackup = value == s.AiProvider ? "" : value; break;
+            case "suggestMain":
+                if (s.SuggestBackup == value) s.SuggestBackup = s.SuggestMain;
+                s.SuggestMain = value;
+                break;
+            case "suggestBackup": s.SuggestBackup = value == s.SuggestMain ? "" : value; break;
+            // The voice's principal is for every language: the ones set one by one follow it again.
+            case "voiceMain":
+                if (value == VoiceCatalog.CloneId && s.VoiceBackup == VoiceCatalog.CloneId) s.VoiceBackup = "openai:" + AIProvider.OpenAI.Voices[0].Id;
+                s.VoiceMain = value; s.SpeakVoices.Clear();
+                break;
+            case "voiceBackup": s.VoiceBackup = value; break;
+            default: return;
+        }
+        Log.Debug($"ai functions: {slot} -> {(value.Length == 0 ? "none" : value)}");
+        s.Save();
+        Services.Hear.Reset();
+        Services.Suggest.Reset();
+        CheckFunctionServices();
+        Changed();
+    }
+
+    /// A text-only service's model (Settings › Por função); "" goes back to the recommended one.
+    public void SetFunctionModel(string id, string model)
+    {
+        if (AIProvider.Find(id) is not { TextOnly: true }) return;
+        if (model.Length > 0) Settings.AiModels[id] = model; else Settings.AiModels.Remove(id);
+        Settings.Save();
+        Services.For(id).KeyChanged();
+        if (Services.For(id).HasKey) _ = Services.For(id).Check();
+        Changed();
+    }
+
+    /// Another service's key, saved in its own file (never in settings) and checked.
+    public bool SaveServiceKey(string id, string key)
+    {
+        if (AIProvider.Find(id) is null || key.Trim().Length == 0) return false;
+        if (id == Settings.AiProvider) { if (!Key.Save(key)) return false; AIChanged(); return true; }
+        if (!Key.Save(key, id)) return false;
+        var c = Services.For(id);
+        c.KeyChanged();
+        _ = c.Check();
+        Changed();
+        return true;
+    }
+
+    public void RemoveServiceKey(string id)
+    {
+        if (id == Settings.AiProvider || AIProvider.Find(id) is null) return;
+        Key.Remove(id);
+        Services.For(id).KeyChanged();
+        Changed();
+    }
+
+    /// For the debug pipe: each function's chain, who is in use and the last failure (never a key).
+    public JsonObject FunctionState()
+    {
+        JsonObject Route(AIRoute r) => new()
+        {
+            ["chain"] = new JsonArray([.. r.Chain().Select(c => (JsonNode)new JsonObject { ["id"] = c.Provider.Id, ["model"] = c.Config.TextModel, ["key"] = c.HasKey, ["state"] = c.KeyState.ToString(), ["check"] = c.Health.Summary })]),
+            ["inUse"] = r.InUse, ["onReserve"] = r.OnReserve, ["answered"] = r.Answered,
+            ["lastFailure"] = r.LastFailure is { } f ? $"{f.Service} {f.At:HH:mm:ss}" : null,
+        };
+        var v = Services.VoiceReserve;
+        return new JsonObject
+        {
+            ["hear"] = Route(Services.Hear), ["suggest"] = Route(Services.Suggest),
+            ["voice"] = new JsonObject
+            {
+                ["main"] = Speak.ChosenVoice(Speak.Target), ["clone"] = Speak.CloneReady,
+                ["reserve"] = Settings.VoiceBackup == VoiceCatalog.CloneId ? "clone" : v is { } r ? $"{r.Client.Provider.Id}:{r.Voice}" : null,
+                ["reserveSpeaks"] = Settings.VoiceBackup == VoiceCatalog.CloneId ? Speak.CloneReady : v?.Client.Speaks, ["last"] = Speak.LastVoice,
+            },
+        };
     }
 
     /// For the debug pipe: the AI service in use and what its last check found (never the key).
@@ -1313,20 +1813,13 @@ sealed class Controller
     {
         Settings.View = view;
         Settings.Save();
-        if (notesWindow is null) return;
-        notesWindow.Place();
-        notesWindow.Refresh();
-    }
-
-    public void CaptureSettingChanged() => notesWindow?.ApplyCaptureSetting();
-
-    public void SetShowInCapture(bool on)
-    {
-        Settings.ShowInCapture = on;
-        Settings.Save();
-        CaptureSettingChanged();
         Changed();
     }
+
+    /// Dev pipe (spec 015): open the call window's Resumo or Transcrição, or fold them ("closed").
+    public void CallPanel(string how) { ShowNotes(); notesWindow!.SetPanel(how); }
+
+    public void CallDetails(bool on) { ShowNotes(); notesWindow!.SetDetails(on); }
 
     public void SetTarget(string target)
     {
@@ -1407,6 +1900,8 @@ sealed class Controller
         else await stopping;
         Store.Flush();
         hotkey?.Dispose();
+        suggestTick?.Stop();
+        suggestKey?.Dispose();
         talk?.Dispose();
         tray.Visible = false;
         tray.Dispose();
@@ -1443,12 +1938,28 @@ sealed class Controller
         ["key"] = Ling.KeyState.ToString(),
         ["ai"] = AIState(),
         ["view"] = Settings.View,
-        ["showInCapture"] = Settings.ShowInCapture,
+        // Fork (spec 015): the call window, its folded panel ("closed", "notes", "transcript"), and the bar.
+        ["callVisible"] = NotesVisible,
+        ["page"] = mainWindow is { IsVisible: true } main ? main.Page : null,
+        ["filter"] = mainWindow?.Filter,
+        ["callPanel"] = notesWindow?.PanelState,
+        ["barVisible"] = SubtitleBarVisible,
         ["sessions"] = Store.All().Count,
         ["hotkey"] = HotkeyRegistered,
         ["speakerVoices"] = Settings.SpeakerVoices,
         ["confirmingEnd"] = ConfirmingEnd,
         ["voices"] = Listen.SessionId is { } vid && Store.Get(vid) is { } vs ? string.Join(",", vs.Lines.Where(l => l.Speaker == "them").Select(l => SpeakerLabels.Numbers(vs.Lines).TryGetValue(l.Id, out var n) ? n.ToString() : l.Voice is { } v ? $"v{v}" : "-")) : "",
+        // Fork (spec 012): each voice's name, and who the live card shows with how many lines.
+        ["names"] = Listen.SessionId is { } nid ? Store.Read(nid, s => string.Join(",", SpeakerNames.Of(s).OrderBy(kv => kv.Key).Select(kv => $"v{kv.Key}={kv.Value}"))) : "",
+        ["turn"] = Listen.SessionId is { } tid ? Store.Read(tid, s => Turns.Current(s.Lines, SpeakerNames.Of(s)) is { } t
+            ? $"{(t.Mine ? "me" : SpeakerNames.Label(t.Voice, SpeakerLabels.VoiceNumbers(s.Lines), SpeakerNames.Of(s)) ?? "?")}:{string.Join("+", t.Lines.Select(l => l.Id))}" : null) : null,
+        // Fork (spec 013): the meeting's participants as kept with the call.
+        ["participants"] = Listen.SessionId is { } pid ? Store.Read(pid, s => string.Join(",", s.Participants ?? [])) : "",
+        // Fork (spec 014): the interview in use, and the last one the pipe prepared.
+        ["prep"] = ActivePrep?.Id,
+        ["prepStep"] = devPrepStep,
+        ["prepProblem"] = devPrepProblem,
+        ["prepLast"] = devPrepLast,
         ["speak"] = Settings.Speak,
         ["speakState"] = Speak.State.ToString(),
         ["speakTarget"] = Speak.Target,
@@ -1466,6 +1977,7 @@ sealed class Controller
         ["update"] = Updates.Available?.Version,
         ["updateChecked"] = Updates.LastChecked?.ToString("o"),
         ["inCall"] = endWatch is { } w ? string.Join(",", w.InCall.Values) : null,
+        ["callLine"] = Listen.Listening ? LiveLine().ToString() : null,
         ["listenSource"] = Settings.Listens,
         ["mic"] = MicOn,
         ["roomEcho"] = Listen.Echo?.Gate.Echo,
@@ -1480,7 +1992,7 @@ sealed class Controller
 
 /// Debug commands over a named pipe (\\.\pipe\cicada-dev), dev builds only: the Windows
 /// counterpart of the Mac's `tools/lsctl`. One command per connection, one JSON line back.
-///   state | start | stop | feed <wav> | sample | view notes|subtitles | capture on|off
+///   state | start | stop | feed <wav> | sample | view notes|subtitles | callpanel transcript|notes|closed | calldetails on|off | page inicio|preparar|reunioes|configuracoes | filter todas|preparadas | preptab mapa|perguntas|lacunas|empresa|nova
 ///   listensource system|room|both | fakeroom <wav>|off (a WAV the room mic hears; the VM has no mic)
 ///   show notes|records|settings [page]|flyout|menu | quit
 ///   updatefeed <url or file> | checkupdate
@@ -1553,12 +2065,20 @@ static class DebugServer
             case "feed": _ = app.StartChecked(() => new FileAudioSource(arg)); break;
             case "sample": _ = app.PlaySample(); break;
             case "view": app.SetView(arg == "subtitles" ? "subtitles" : "notes"); break;
-            case "capture": app.Settings.ShowInCapture = arg == "on"; app.Settings.Save(); app.CaptureSettingChanged(); break;
+            // Fork (spec 015): the call window's folded panel and its suggestion's Detalhes.
+            case "callpanel": app.CallPanel(arg); break;
+            case "calldetails": app.CallDetails(arg == "on"); break;
+            // The main window's menu (spec 015, parte B): page inicio|preparar|reunioes|configuracoes,
+            // and the meetings' filter: filter todas|preparadas.
+            case "page": app.ShowMain(arg.Length == 0 ? "inicio" : arg); break;
+            case "filter": app.ShowMain("reunioes"); app.MainFilter(arg); break;
+            case "preptab": app.ShowMain("preparar"); app.MainPrepTab(arg); break;
             case "show":
                 if (arg == "records") app.ShowRecords();
                 else if (arg.StartsWith("settings")) { app.ShowSettings(); if (arg.Length > 9) app.SettingsPage(arg[9..]); }
                 else if (arg == "flyout") app.ShowFlyout();
                 else if (arg == "menu") app.ShowMenu();
+                else if (arg == "prep") app.ShowPrep();
                 else if (arg.StartsWith("onboarding")) app.ShowOnboarding(int.TryParse(arg[10..].Trim(), out var n) ? n : null);
                 else app.ShowNotes();
                 break;
@@ -1581,6 +2101,50 @@ static class DebugServer
                     app.Dispatcher().BeginInvoke(() => VoiceCloneDialog.Open(app, app.Speak.Target, file.Length > 0 ? Wav.Bytes(Wav.Read(file)) : null));
                     break;
                 }
+                // Fork: "ownvoice probe <ref.wav>|<what it says>|<out.wav>[|<line to speak>]": a line
+                // (the sample one by default) in a voice cloned from that clip, into a file. The clip is
+                // trimmed and cut as the dialog keeps it (heard again by Ming when cut, since the words
+                // given no longer match). Nothing is kept or played: for finding what the service
+                // accepts as a reference and whether it says a long line whole.
+                if (arg.StartsWith("probe "))
+                {
+                    var q = arg[6..].Split('|', 5);
+                    if (q.Length < 3) return new JsonObject { ["error"] = "ownvoice probe <ref.wav>|<text>|<out.wav>[|<line>[|<max s>]]" };
+                    var max = q.Length > 4 && double.TryParse(q[4].Trim(), System.Globalization.CultureInfo.InvariantCulture, out var m) ? m : VoiceReference.MaxSeconds;
+                    var raw = Wav.Bytes(Wav.Read(q[0].Trim()));
+                    var outFile = q[2].Trim();
+                    var lang = app.Speak.Target;
+                    var say = q.Length > 3 && q[3].Trim() is { Length: > 0 } l ? l : VoiceCatalog.Sample(lang);
+                    _ = Task.Run(async () =>
+                    {
+                        var trimmed = VoicePace.Trim(raw);
+                        var refWav = VoicePace.Best(trimmed, max);
+                        string said;
+                        try { said = refWav.Length == trimmed.Length ? q[1].Trim() : await app.Transcribe(refWav) ?? ""; }
+                        catch (LingException) { said = ""; }
+                        var got = new List<byte>();
+                        string result;
+                        try
+                        {
+                            await foreach (var chunk in app.Services.Cloner.Speech(say, null, VoiceCatalog.MingLanguage(lang), ("data:audio/wav;base64," + Convert.ToBase64String(refWav), said)))
+                                got.AddRange(chunk);
+                            result = $"{got.Count / 48000.0:F1} s of audio";
+                        }
+                        catch (LingException e) { result = $"failed {e.Message}"; }
+                        var samples = new short[got.Count / 2];
+                        Buffer.BlockCopy(got.ToArray(), 0, samples, 0, samples.Length * 2);
+                        File.WriteAllBytes(outFile, Wav.Bytes(samples, 24000));
+                        // Whether the whole line came out: Ming hears the result back and only the word
+                        // counts are logged (never the words).
+                        if (samples.Length > 24000)
+                        {
+                            try { result += $", heard back {VoicePace.Tokens(await app.Transcribe(Wav.Bytes(Wav.Read(outFile))) ?? "").Count} of {VoicePace.Tokens(say).Count} words"; }
+                            catch (LingException e) { result += $", hearing back failed {e.Message}"; }
+                        }
+                        Log.Debug($"ownvoice probe: reference {(raw.Length - 44) / 32000.0:F1} s kept as {(refWav.Length - 44) / 32000.0:F1} s, {said.Length} chars, line {say.Length} chars -> {result}");
+                    });
+                    break;
+                }
                 var p = arg.Split('|', 2);
                 var wav = Wav.Bytes(Wav.Read(p[0]));
                 var given = p.Length > 1 ? p[1].Trim() : null;
@@ -1601,6 +2165,88 @@ static class DebugServer
                 return new JsonObject { ["voice"] = app.Speak.ChosenVoice(kv[0]), ["clone"] = app.Speak.CloneReady };
             }
             case "provider": app.SetAIProvider(arg); break;
+            // Fork (spec 006): "functions" says each function's chain and who is in use; "function
+            // <slot> <id>" sets one (hearMain, hearBackup, suggestMain, suggestBackup, voiceBackup;
+            // "-" for none); "ai-fail <id> <Network|Timeout|InvalidKey|off>" makes that service's
+            // requests fail at once, to watch its reserve take over.
+            case "functions": return app.FunctionState();
+            // Fork: "langs" says the language the other side is taken to speak and the one my voice
+            // goes out in; "tts <service>|<voice>|<lang>|<out.wav>|<text>" writes a test line in one
+            // of a service's voices to a file (a clip in a language Windows has no voice for).
+            case "langs": return new JsonObject { ["spoken"] = app.Listen.Spoken, ["reply"] = app.Listen.Reply, ["speakTarget"] = app.Speak.Target, ["mine"] = app.Speak.MyLanguage };
+            // Fork (spec 008): "vault" says how much of the vault is in; "vault find <question>"
+            // which pieces a question picks; "ask <lang>|<as heard>|<in Portuguese>" hands the
+            // suggestions a line of the other side, as if heard; "suggestion" the answer now.
+            case "vault":
+            {
+                if (arg.StartsWith("find "))
+                    return new JsonObject { ["pieces"] = new JsonArray([.. app.Vault.Find(arg[5..]).Select(p => (JsonNode)new JsonObject { ["note"] = p.Note, ["heading"] = p.Heading, ["chars"] = p.Text.Length })]) };
+                var (notes, pieces) = app.Vault.Size();
+                return new JsonObject { ["on"] = app.Settings.VaultOn, ["root"] = VaultBase.Root(app.Settings.VaultFolder, app.Settings.ExportFolder) is { } r ? FolderExportFormat.LastName(r) : null, ["notes"] = notes, ["pieces"] = pieces };
+            }
+            case "ask":
+            {
+                var q = arg.Split('|', 3);
+                if (q.Length < 3) return new JsonObject { ["error"] = "ask <lang>|<as heard>|<in Portuguese>" };
+                // While listening, at the meeting's clock: the answer is kept with it (spec 009).
+                var at = app.Listen.Listening && app.Store.Get(app.Listen.SessionId ?? "") is { } live ? (DateTimeOffset.Now - live.StartedAt).TotalSeconds : 0;
+                app.Suggest.Heard(new TranscriptLine { Id = "dev-" + Environment.TickCount64, Speaker = "them", SrcLang = q[0].Trim(), Src = q[1].Trim(), Dst = q[2].Trim(), DstLang = "pt", T = at });
+                return new JsonObject { ["status"] = app.Suggest.Status.ToString() };
+            }
+            // Conexões (005): each row's state and detail, as the page shows them.
+            case "connections":
+            {
+                var rows = Connections.Build(app.ConnectionFacts());
+                return new JsonObject
+                {
+                    ["summary"] = Connections.Summary(rows),
+                    ["rows"] = new JsonArray([.. rows.Select(r => (JsonNode)new JsonObject { ["id"] = r.Id, ["state"] = r.State.ToString(), ["detail"] = r.Detail, ["page"] = r.Page })]),
+                };
+            }
+            case "suggestion":
+            {
+                var now = app.Suggest.Current;
+                return new JsonObject
+                {
+                    ["status"] = app.Suggest.Status.ToString(), ["problem"] = app.Suggest.Problem, ["seconds"] = now?.Seconds, ["notes"] = app.Suggest.NotesUsed,
+                    ["outside"] = now?.OutsideProfile, ["by"] = now?.By ?? app.Services.Suggest.InUse, ["question"] = now?.QuestionPt, ["answer"] = now?.Answer,
+                };
+            }
+            case "tts":
+            {
+                var q = arg.Split('|', 5);
+                if (q.Length < 5 || AIProvider.Find(q[0].Trim()) is null) return new JsonObject { ["error"] = "tts <service>|<voice>|<lang>|<out.wav>|<text>" };
+                var client = app.Services.For(q[0].Trim());
+                var (voice, lang, outFile, say) = (q[1].Trim(), q[2].Trim(), q[3].Trim(), q[4].Trim());
+                _ = Task.Run(async () =>
+                {
+                    var got = new List<byte>();
+                    try
+                    {
+                        await foreach (var chunk in client.Speech(say, voice, client.Config.IsLing ? VoiceCatalog.MingLanguage(lang) : null)) got.AddRange(chunk);
+                    }
+                    catch (LingException e) { Log.Debug($"tts: {client.Provider.Id} failed {e.Message}"); return; }
+                    var samples = new short[got.Count / 2];
+                    Buffer.BlockCopy(got.ToArray(), 0, samples, 0, samples.Length * 2);
+                    File.WriteAllBytes(outFile, Wav.Bytes(samples, 24000));
+                    Log.Debug($"tts: {client.Provider.Id} {lang} {samples.Length / 24000.0:F1} s written");
+                });
+                break;
+            }
+            case "function":
+            {
+                var kv = arg.Split(' ', 2);
+                if (kv.Length == 2) app.SetFunction(kv[0], kv[1].Trim() == "-" ? "" : kv[1].Trim());
+                return app.FunctionState();
+            }
+            case "ai-fail":
+            {
+                var kv = arg.Split(' ', 2);
+                if (kv.Length < 2 || AIProvider.Find(kv[0]) is null) return new JsonObject { ["error"] = "ai-fail <id> <Network|Timeout|InvalidKey|off>" };
+                app.Services.For(kv[0]).SimulateFailure = Enum.TryParse<LingException.Kind>(kv[1], true, out var kind) ? kind : null;
+                Log.Debug($"ai-fail {kv[0]} -> {app.Services.For(kv[0]).SimulateFailure?.ToString() ?? "off"}");
+                return app.FunctionState();
+            }
             // switchtoling: the 改用 Ling on a status line (logs why when it isn't offered).
             case "switchtoling": Log.Debug($"switchtoling offered={app.CanSwitchToLing}"); app.SwitchToLing(); break;
             case "ai-check":
@@ -1647,6 +2293,23 @@ static class DebugServer
             case "fakemic": app.SetFakeMic(arg == "off" ? null : arg); break;
             // talkmic <name>: the talk key reads this input (with fakemic the WAV is still what is sent).
             case "talkmic": app.SetTalkMic(arg is "" or "off" ? null : arg); break;
+            // Fork: "miccheck": 1.5 s from every microphone, how much sound came and how loud (numbers
+            // and names only), for "recorded 0 s".
+            case "miccheck":
+                _ = Task.Run(() =>
+                {
+                    foreach (var d in Endpoints.All(Endpoints.Flow.Capture))
+                    {
+                        var r = new DeviceRecorder(d.Id);
+                        r.Start();
+                        Thread.Sleep(1500);
+                        var pcm = r.Stop();
+                        var peak = pcm.Length == 0 ? 0 : pcm.Max(s => Math.Abs((int)s)) / 32768.0;
+                        Log.Debug($"miccheck: {d.Name}: {pcm.Length / 16000.0:F2} s, peak {peak:F3}{(r.Error is { } e ? $", error {e}" : "")}");
+                    }
+                    Log.Debug("miccheck: done");
+                });
+                break;
             case "record": _ = app.RecordCable(arg); break;
             // 回放: "open <id> [transcript]", "play <seconds>|toggle|speed|follow|row <i>" (follow: 回到正在播放; row: a line
             // clicked), "recordaudio on|off".
@@ -1664,7 +2327,7 @@ static class DebugServer
                     case "folder" when p.Length > 1: app.FolderExport.Choose(p[1].Trim().Trim('"')); break;
                     case "choose": // modal: shown after the reply, or the pipe would wait for it
                         app.ShowFolderSettings();
-                        app.Dispatcher().BeginInvoke(() => { if (FolderExportUi.Choose(app.OpenSettings, app.FolderExport.Folder) is { } picked) app.FolderExport.Choose(picked); });
+                        app.Dispatcher().BeginInvoke(() => { if (FolderExportUi.Choose(app.MainOwner, app.FolderExport.Folder) is { } picked) app.FolderExport.Choose(picked); });
                         break;
                     case "all": app.FolderExport.WriteAll(); break;
                     case "retry": app.FolderExport.Retry(); break;
@@ -1713,7 +2376,42 @@ static class DebugServer
             // 改正听错的词 (AppModel.debugCommand's fix commands). A command acts on the meeting being
             // listened to, else the newest; "… @<id>" names another.
             case "silentlisten": app.SilentLang = arg.Length > 0 ? arg : "zh-CN"; app.StartListening(new SilentSource()); break;
-            case "heard": app.Listen.DebugHeard(arg, app.SilentLang ?? "zh-CN"); break;
+            // Fork (spec 012): "v2:Hi, I'm Maria" is a line in voice 2.
+            case "heard":
+                var heardAs = System.Text.RegularExpressions.Regex.Match(arg, @"^v(\d+):\s*(.*)$", System.Text.RegularExpressions.RegexOptions.Singleline);
+                app.Listen.DebugHeard(heardAs.Success ? heardAs.Groups[2].Value : arg, app.SilentLang ?? "zh-CN", heardAs.Success ? int.Parse(heardAs.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null);
+                break;
+            // Fork (spec 012): "<voice> <name>" as if the user typed it; no name takes it away.
+            case "namevoice" when app.Listen.SessionId is { } naming && int.TryParse(arg.Split(' ', 2)[0], out var namedVoice):
+                app.Store.NameVoice(naming, namedVoice, SpeakerNames.Typed(arg.Split(' ', 2) is [_, var givenName] ? givenName : ""));
+                break;
+            // Fork (spec 013): a meeting window as the reader would see it. "participants Maria Silva (Host),João"
+            // lists them, "caption Maria Silva|So what is your stack" adds a name and its caption line,
+            // "real" goes back to the real windows. "uiadump" writes the real windows' shape, no words.
+            case "participants":
+                app.FakePeople = arg == "real" ? null : [.. arg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+                if (arg == "real") app.FakeCaptions = null;
+                break;
+            case "caption":
+                if (arg is "real" or "clear") { app.FakeCaptions = arg == "clear" ? [] : null; break; }
+                app.FakeCaptions ??= [];
+                app.FakeCaptions.AddRange(arg.Split('|', 2, StringSplitOptions.TrimEntries));
+                break;
+            // Fork (spec 014): "prep Acme|<the job's text, \n for a new line>" prepares as the window
+            // does (state › prepStep, prepProblem, prepLast); "prepuse <id>|off" sets the one in use.
+            case "prep":
+                {
+                    var given = arg.Split('|', 2);
+                    app.DevPrepare(given[0], given.Length > 1 ? given[1].Replace("\\n", "\n") : "");
+                    break;
+                }
+            case "prepuse": app.UsePrep(arg == "off" ? null : PrepStore.Load(arg)); break;
+            case "uiadump":
+                {
+                    var file = Path.Combine(Paths.Root, "uia-estrutura.txt");
+                    File.WriteAllText(file, MeetingWindows.Shape());
+                    return new JsonObject { ["file"] = file, ["meetings"] = string.Join(",", MeetingWindows.Find().Select(m => m.App)) };
+                }
             case "target": app.SetTarget(arg.Length > 0 ? arg : "system"); break;  // 翻译成: a code, or system
             case "fixes": app.Settings.FixMisheard = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;
             case "asknames": app.Settings.AskNames = arg != "off"; app.Settings.Save(); app.SettingsChanged(); break;

@@ -6,23 +6,9 @@ using static Cicada.Strings;
 
 namespace Cicada.App;
 
-/// How a meeting is described in lists: "10:03 · 23 分钟 · 待办 2".
+/// The list's day groups. Each meeting's own line is MeetingList.Line (spec 015).
 static class Records
 {
-    public static string Meta(Session s, Controller app)
-    {
-        if (app.Listen.Listening && app.Listen.SessionId == s.Id) return L("正在听");
-        var local = s.StartedAt.ToLocalTime();
-        var day = local.Date == DateTime.Today || local.Date == DateTime.Today.AddDays(-1)
-            ? local.ToString("HH:mm", Culture)
-            : local.ToString(L("M月d日"), Culture);
-        var parts = new List<string> { day, LF("%@ 分钟", Math.Max(1, (int)Math.Round(s.Duration.TotalMinutes))) };
-        // The Mac marks these with a mic and a display; a word reads the same here.
-        if (Places.HeardBoth(s.Lines)) parts.Add(L("电脑和会议室"));
-        if (s.Notes?.Todos.Count is > 0 and var n) parts.Add(LF("待办 %@", n));
-        return string.Join(" · ", parts);
-    }
-
     public static string Group(Session s)
     {
         var d = s.StartedAt.ToLocalTime().Date;
@@ -31,11 +17,13 @@ static class Records
     }
 }
 
-/// 会议记录, as the Mac's main window with no title bar: a grey list of one-line titles grouped by
-/// day, the chosen one on a white pill, and the meeting set out like a document on one white
-/// sheet: when and how long over a big title, 纪要 / 文字记录, the conclusions and to-dos in one
-/// grey block, the summary, then the numbered topics.
-sealed class MainWindow : Window
+/// The main window (spec 015, parte B): a fixed menu on the left (Início, Preparar entrevista,
+/// Reuniões, Configurações) with the way to start listening and how the call stands at its foot.
+/// Reuniões is the Mac's 会议记录 with no title bar: a list of meetings grouped by day, each with its
+/// time, length and people, the chosen one on a white card, and the meeting set out like a document
+/// on one white sheet: when and how long over a big title, who took part, Resumo / Transcrição /
+/// Sem base, the conclusions and to-dos in one grey block, the summary, then the numbered topics.
+sealed partial class MainWindow : Window
 {
     readonly Controller app;
     readonly TextBox search = new();
@@ -48,85 +36,93 @@ sealed class MainWindow : Window
     string? jumpLine;
     string? shownKey;
     bool refreshQueued;
-    readonly ContentControl pill = new() { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-    readonly ColumnDefinition listColumn = new() { Width = new GridLength(260) };
-    readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(120) };
-    readonly double[] levels = new double[8];
+    readonly ColumnDefinition listColumn = new() { Width = new GridLength(320) };
+    /// The menu's clock and the Conexões move once a second; nothing else needs a timer.
+    readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(1) };
     FrameworkElement? left;
-    // The pill is rebuilt only when what it says changes (a rebuild between press and release
-    // would lose the click); the bars and the clock move in place.
-    string? pillKey;
-    readonly List<System.Windows.Shapes.Rectangle> bars = [];
-    TextBlock? clock;
 
-    public MainWindow(Controller app, string? select = null)
+    public MainWindow(Controller app, string page = "inicio", string? select = null)
     {
         this.app = app;
-        selected = select;
-        Title = L("会议记录") + " · " + L("知了");
-        Width = 1180; Height = Math.Min(780, SystemParameters.WorkArea.Height - 24); MinWidth = 860; MinHeight = 520;
-        // One white sheet, as the Mac's main window: no cards, no second layer.
-        Background = Palette.Surface; FontFamily = Palette.Font; Icon = AppIcon.Image;
+        this.page = PageOf(page);
+        selected = this.page == "reunioes" ? select : null;
+        Title = L("知了");
+        Width = 1260; Height = Math.Min(800, SystemParameters.WorkArea.Height - 24); MinWidth = 1020; MinHeight = 560;
+        Background = Palette.Page; FontFamily = Palette.Font; Icon = AppIcon.Image;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        var grid = new Grid();
+        var grid = meetings;
         grid.ColumnDefinitions.Add(listColumn);
         grid.ColumnDefinitions.Add(new ColumnDefinition());
 
         // The search box, with its icon and placeholder drawn over it
-        var placeholder = Ui.Text(L("搜索标题、纪要和原话"), 13, Palette.Secondary, wrap: false);
-        placeholder.IsHitTestVisible = false; placeholder.Margin = new Thickness(31, 0, 0, 0); placeholder.VerticalAlignment = VerticalAlignment.Center;
+        const string searchHint = "Pesquisar títulos, resumos e falas";
+        var placeholder = Ui.Text(searchHint, 13, Palette.Secondary, wrap: false);
+        placeholder.IsHitTestVisible = false; placeholder.Margin = new Thickness(22, 0, 0, 0); placeholder.VerticalAlignment = VerticalAlignment.Center;
         var glass = Ui.Icon(Icons.Search, 16, Palette.Secondary);
-        glass.HorizontalAlignment = HorizontalAlignment.Left; glass.Margin = new Thickness(10, 0, 0, 0); glass.IsHitTestVisible = false;
-        System.Windows.Automation.AutomationProperties.SetName(search, L("搜索标题、纪要和原话"));
+        glass.HorizontalAlignment = HorizontalAlignment.Left; glass.IsHitTestVisible = false;
+        System.Windows.Automation.AutomationProperties.SetName(search, searchHint);
         search.TextChanged += (_, _) => { placeholder.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; Fill(); };
         Ui.StyleField(search);
-        search.Margin = new Thickness(22, 0, 0, 0);
-        placeholder.Margin = new Thickness(22, 0, 0, 0);
-        glass.Margin = new Thickness(0);
+        search.Margin = new Thickness(22, 0, 52, 0);
         var ctrlF = Ui.Keycap("Ctrl F");
         ctrlF.HorizontalAlignment = HorizontalAlignment.Right; ctrlF.IsHitTestVisible = false;
-        search.Margin = new Thickness(22, 0, 52, 0);
         var inside = new Grid { Children = { glass, search, placeholder, ctrlF } };
         search.TextChanged += (_, _) => ctrlF.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var searchBox = Ui.FieldFrame(inside, search);
-        searchBox.Background = Palette.Selected; searchBox.BorderThickness = new Thickness(0); searchBox.Height = 36; searchBox.Padding = new Thickness(12, 0, 6, 0);
-        searchBox.Margin = new Thickness(10, 6, 10, 8);
+        searchBox.BorderBrush = Palette.Stroke; searchBox.Height = 42; searchBox.Padding = new Thickness(12, 0, 6, 0);
+        searchBox.Margin = new Thickness(14, 24, 14, 0);
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(searchBox, true);
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == System.Windows.Input.Key.F && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control) { search.Focus(); search.SelectAll(); e.Handled = true; }
+            if (e.Key == System.Windows.Input.Key.F && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+            {
+                if (this.page != "reunioes") ShowPage("reunioes");
+                search.Focus(); search.SelectAll(); e.Handled = true;
+            }
             else if (e.Key == System.Windows.Input.Key.Escape && search.IsKeyboardFocused) { search.Text = ""; e.Handled = true; }
         };
 
-        // The list pane on the ground's grey, the logo where the title bar was.
-        var logo = AppIcon.Small(20);
-        logo.HorizontalAlignment = HorizontalAlignment.Left; logo.Margin = new Thickness(18, 14, 0, 6);
-        var left = new DockPanel { Background = Palette.Mica };
+        // The list pane on the page's ground, a hairline between it and the meeting.
+        var left = new DockPanel { Background = Palette.Page };
         this.left = left;
-        DockPanel.SetDock(logo, Dock.Top);
+        filterHost.Margin = new Thickness(14, 12, 14, 6);
         DockPanel.SetDock(searchBox, Dock.Top);
-        left.Children.Add(logo);
+        DockPanel.SetDock(filterHost, Dock.Top);
         left.Children.Add(searchBox);
+        left.Children.Add(filterHost);
         left.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(10, 0, 10, 12) });
+        var listPane = new Border { BorderBrush = Palette.Stroke, BorderThickness = new Thickness(0, 0, 1, 0), Child = left };
 
         var right = new Border { Background = Palette.Surface, Child = detail };
         Grid.SetColumn(right, 1);
-        grid.Children.Add(left); grid.Children.Add(right);
-        // The Mac's toolbar pill, centred in the title bar: the brand is the listening switch.
-        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(pill, true);
-        Grid.SetColumnSpan(pill, 2);
-        grid.Children.Add(pill);
-        Content = Ui.Frameless(this, grid);
-        // The pill's clock and level move while listening; nothing else needs a timer.
-        tick.Tick += (_, _) => { if (app.Listen.Listening) Pill(); else { tick.Stop(); Pill(); } };
+        grid.Children.Add(listPane); grid.Children.Add(right);
+
+        // The menu, then the page it shows.
+        var root = new Grid();
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+        root.ColumnDefinitions.Add(new ColumnDefinition());
+        root.Children.Add(NavPane());
+        Grid.SetColumn(pageHost, 1);
+        root.Children.Add(pageHost);
+        Content = Ui.Frameless(this, root);
+        tick.Tick += (_, _) => Tick();
+        IsVisibleChanged += (_, _) => { if (IsVisible) tick.Start(); else tick.Stop(); };
         Closed += (_, _) => { tick.Stop(); ClosePlayer(); };
         playTick.Tick += (_, _) => UpdatePlayer();
         barTick.Tick += (_, _) => Bounce();
         Refresh();
     }
 
-    public void Select(string id, string page = "notes") { selected = id; tab = page; shownKey = null; Fill(); }
+    /// A meeting opened at a tab (notes, transcript, gaps), on the Reuniões page.
+    public void Select(string id, string at = "notes") { page = "reunioes"; Choose(id, at); Fill(); }
+
+    /// A meeting opened from elsewhere (the Início, the call window) shows even when the filter hides it.
+    void Choose(string id, string at = "notes")
+    {
+        selected = id; tab = at; shownKey = null;
+        if (app.Store.Get(id) is { } s && !MeetingList.Shows(s, filter)) filter = MeetingList.All;
+    }
 
     public void Refresh()
     {
@@ -143,13 +139,19 @@ sealed class MainWindow : Window
 
     void Fill()
     {
-        Pill();
+        Nav();
+        if (page == "inicio") { ShowHome(); return; }
+        if (page == "preparar") { ShowPrepPage(); return; }
+        if (page == "configuracoes") { ShowSettingsPage(); return; }
+        if (pageHost.Content != meetings) { pageHost.Content = meetings; shownKey = null; }
         var all = app.Store.All();
-        // No meetings yet: only the welcome. An empty list and search box are noise.
-        listColumn.Width = new GridLength(all.Count == 0 ? 0 : 260);
+        // No meetings yet: one line across the page. An empty list and search box are noise.
+        listColumn.Width = new GridLength(all.Count == 0 ? 0 : 320);
         if (left is not null) left.Visibility = all.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        FilterBar(all);
         var q = search.Text.Trim();
-        var shown = all.Where(s => Matches(s, q)).ToList();
+        var shown = MeetingList.Filter(all, filter).Where(s => Matches(s, q)).ToList();
+        var now = DateTimeOffset.Now;
         list.Children.Clear();
         string? group = null;
         foreach (var s in shown)
@@ -159,14 +161,21 @@ sealed class MainWindow : Window
             {
                 group = g;
                 var h = Ui.Text(g, 12, Palette.Secondary, wrap: false);
-                h.Margin = new Thickness(12, list.Children.Count == 0 ? 8 : 18, 0, 6);
+                h.Margin = new Thickness(14, list.Children.Count == 0 ? 10 : 18, 0, 6);
                 list.Children.Add(h);
             }
-            list.Children.Add(Item(s));
+            list.Children.Add(Item(s, now));
         }
         // An empty page replaces the meeting, so the next real one must draw again.
-        if (all.Count == 0) { selected = null; shownKey = null; detail.Content = Welcome(); return; }
-        if (shown.Count == 0) { shownKey = null; detail.Content = Empty(L("没有找到"), ""); return; }
+        if (all.Count == 0) { selected = null; shownKey = null; detail.Content = Empty("Nenhuma reunião ainda", "Cada chamada que você ouvir fica guardada aqui, com o resumo e a transcrição."); return; }
+        if (shown.Count == 0)
+        {
+            shownKey = null;
+            detail.Content = q.Length == 0 && filter == MeetingList.Prepared
+                ? Empty("Nenhuma entrevista preparada", "As reuniões ouvidas com uma preparação em uso aparecem aqui.")
+                : Empty(L("没有找到"), "");
+            return;
+        }
         if (selected is null || shown.All(s => s.Id != selected)) selected = shown[0].Id;
         foreach (var child in list.Children.OfType<Button>()) Paint(child);
         // Store changes come in a burst while a meeting runs; redraw the open page only if it changed.
@@ -174,29 +183,78 @@ sealed class MainWindow : Window
         ShowDetail();
     }
 
-    Button Item(Session s)
+    /// "Todas" / "Entrevistas preparadas" over the list, rebuilt only when the choice changes.
+    string? filterKey;
+    void FilterBar(List<Session> all)
     {
-        var live = app.Listen.Listening && app.Listen.SessionId == s.Id;
+        var prepared = all.Count(s => MeetingList.Company(s) is not null);
+        var key = $"{filter}|{prepared}";
+        if (key == filterKey) return;
+        filterKey = key;
+        filterHost.Content = Ui.Row(6, Chip(MeetingList.All, "Todas"), Chip(MeetingList.Prepared, prepared > 0 ? $"Entrevistas preparadas {prepared}" : "Entrevistas preparadas"));
+    }
+
+    Button Chip(string value, string label)
+    {
+        var on = filter == value;
         var b = new Button
         {
-            Tag = s.Id, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 11, 12, 11), BorderThickness = new Thickness(0),
+            Content = Ui.Text(label, 13, on ? Brushes.White : Palette.Body, wrap: false), Height = 40, Padding = new Thickness(14, 0, 14, 0),
+            Background = on ? Palette.Ink : Palette.Surface, BorderBrush = on ? Palette.Ink : Palette.Stroke, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
+        };
+        b.Template = Ui.Template(plain: false, radius: 20);
+        b.Click += (_, _) => SetFilter(value);
+        System.Windows.Automation.AutomationProperties.SetName(b, label);
+        System.Windows.Automation.AutomationProperties.SetItemStatus(b, on ? "escolhido" : "");
+        return b;
+    }
+
+    /// Todas or Entrevistas preparadas (also the debug pipe's `filter`).
+    public void SetFilter(string value)
+    {
+        filter = value == MeetingList.Prepared ? value : MeetingList.All;
+        shownKey = null;
+        Fill();
+    }
+
+    public string Filter => filter;
+
+    /// A meeting in the list: its title (with the live dot while heard) and the company of its
+    /// preparation, then when, how long and who.
+    Button Item(Session s, DateTimeOffset now)
+    {
+        var live = app.Listen.Listening && app.Listen.SessionId == s.Id;
+        var title = Ui.Text(SessionStore.DisplayTitle(s), 15, Palette.Ink, FontWeights.Bold, wrap: false);
+        var head = new DockPanel();
+        if (MeetingList.Company(s) is { } company)
+        {
+            var tag = Ui.Badge(company);
+            tag.MaxWidth = 120; tag.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(tag, Dock.Right);
+            head.Children.Add(tag);
+        }
+        head.Children.Add(live ? Ui.Row(8, Ui.LiveDot(7), title) : title);
+        var said = MeetingList.Line(s, now, live, app.Settings.SpeakerVoices);
+        var b = new Button
+        {
+            Tag = s.Id, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14, 11, 14, 11),
+            BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent,
             Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 2), Background = Brushes.Transparent,
-            Content = live ? Ui.Row(8, Ui.LiveDot(6), Ui.Text(SessionStore.DisplayTitle(s), 14, Palette.Ink, wrap: false)) : Ui.Text(SessionStore.DisplayTitle(s), 14, Palette.Ink, wrap: false),
-            ToolTip = Records.Meta(s, app),
+            Content = Ui.Stack(3, head, Ui.Text(said, 13, Palette.Secondary, wrap: false)),
+            ToolTip = said,
         };
         b.Template = RowTemplate();
         b.Click += (_, _) => { selected = s.Id; tab = "notes"; foreach (var child in list.Children.OfType<Button>()) Paint(child); ShowDetail(); };
-        System.Windows.Automation.AutomationProperties.SetName(b, SessionStore.DisplayTitle(s));
+        System.Windows.Automation.AutomationProperties.SetName(b, $"{SessionStore.DisplayTitle(s)}, {said}");
         return b;
     }
 
     void Paint(Button b)
     {
         var on = (string)b.Tag == selected;
-        // The Mac's list: the chosen meeting on a white pill on the grey pane.
+        // The chosen meeting on a white card with a hairline.
         b.Background = on ? Palette.Surface : Brushes.Transparent;
-        var label = b.Content as TextBlock ?? (b.Content as Panel)?.Children.OfType<TextBlock>().FirstOrDefault();
-        if (label is not null) label.FontWeight = on ? FontWeights.Bold : FontWeights.Normal;
+        b.BorderBrush = on ? Palette.Stroke : Brushes.Transparent;
     }
 
     /// A list row: white and raised when chosen, a grey wash under the mouse otherwise.
@@ -204,8 +262,10 @@ sealed class MainWindow : Window
     {
         var t = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border), "bg");
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
         border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         border.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
         t.VisualTree = border;
@@ -217,36 +277,10 @@ sealed class MainWindow : Window
         return t;
     }
 
-    // MARK: Welcome and the pill
+    // MARK: The first steps
 
-    /// No meetings yet (Views.swift › welcome): the logo, one line and the one thing to do; or,
-    /// not set up yet, what is left, each step opening the onboarding where it is.
-    FrameworkElement Welcome()
-    {
-        var s = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 480, Margin = new Thickness(24, 40, 24, 60) };
-        var mark = AppIcon.Small(72);
-        mark.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0xE8, 0x55, 0x2B), Opacity = 0.25, BlurRadius = 26, ShadowDepth = 8, Direction = 270 };
-        s.Children.Add(mark);
-        var left = app.SetupLeft;
-        var title = Ui.Text(left > 0 ? LF("还差 %@ 步就能用", left) : L("还没有会议"), 26, Palette.Ink, FontWeights.Bold, wrap: false);
-        title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 26, 0, 8);
-        s.Children.Add(title);
-        var line = Ui.Text(left > 0 ? L("知了把电脑里放出来的会议声音变成字幕和纪要。") : L("打开会议或视频，开始听后，每一场都会存在这里。"), 15, Palette.Secondary);
-        line.TextAlignment = TextAlignment.Center;
-        s.Children.Add(line);
-        if (left > 0) { s.Children.Add(Checklist()); return s; }
-
-        var label = Ui.Row(10, Ui.Dot(Palette.Live, 9), Ui.Text(L("开始听"), 15, Brushes.White, Palette.Strong, wrap: false),
-            new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 0, 6, 1), Child = Ui.Text(Hotkey.Label.Replace('+', ' '), 12, Palette.NightText, wrap: false) });
-        var start = Capsule(label, Palette.Ink, null, 44, new Thickness(22, 0, 22, 0), () => _ = app.ToggleListening(), L("开始听"));
-        start.HorizontalAlignment = HorizontalAlignment.Center; start.Margin = new Thickness(0, 30, 0, 0);
-        s.Children.Add(start);
-        var sample = Ui.LinkText(L("先听一段示例"), () => _ = app.PlaySample(), 13);
-        sample.Foreground = Palette.Secondary; sample.HorizontalAlignment = HorizontalAlignment.Center; sample.Margin = new Thickness(0, 16, 0, 0);
-        s.Children.Add(sample);
-        return s;
-    }
-
+    /// Not set up yet (Views.swift › welcome's checklist), on the Início: what is left, each step
+    /// opening the onboarding where it is.
     FrameworkElement Checklist()
     {
         var (key, audio, sample) = app.SetupDone;
@@ -291,75 +325,11 @@ sealed class MainWindow : Window
             row.Children.Add(text);
             list.Children.Add(new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0), Child = row });
         }
-        return new Border { Background = Palette.Page, CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 2, 18, 2), Margin = new Thickness(0, 28, 0, 0), Child = list, MinWidth = 440 };
+        return new Border { Background = Palette.Surface, BorderBrush = Palette.Stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(22, 4, 22, 4), Child = list };
         static FrameworkElement Center(FrameworkElement e) { e.HorizontalAlignment = HorizontalAlignment.Center; e.VerticalAlignment = VerticalAlignment.Center; return e; }
     }
 
-    /// The title bar's switch (ListenPill.swift), led by the logo: a white pill while idle or not
-    /// set up, an ink one with the level, the time and 结束 while listening.
-    void Pill()
-    {
-        var listen = app.Listen;
-        var live = listen.Listening && listen.SessionId is { } id ? app.Store.Get(id) : null;
-        var left = app.SetupLeft;
-        var key = live is not null ? (app.Ending is { } e ? $"ending|{app.EndingTitle(e)}|{Controller.EndingLeft(e)}" : "live")
-            : left > 0 ? $"setup|{left}" : $"idle|{app.AutoEnded}";
-        if (live is not null)
-        {
-            if (!tick.IsEnabled) tick.Start();
-            Array.Copy(levels, 1, levels, 0, levels.Length - 1);
-            levels[^1] = Math.Max(listen.Level <= 0 ? 0 : Math.Clamp((20 * Math.Log10(listen.Level) + 50) / 50, 0, 1), levels[^2] * 0.7);
-        }
-        if (key != pillKey)
-        {
-            pillKey = key;
-            pill.Content = live is not null ? LivePill() : IdlePill(left);
-        }
-        for (int i = 0; i < bars.Count && i < levels.Length; i++) bars[i].Height = 3 + levels[i] * 12;
-        if (clock is not null && live is not null) clock.Text = Languages.Clock((DateTimeOffset.Now - live.StartedAt).TotalSeconds);
-    }
-
-    FrameworkElement IdlePill(int left)
-    {
-        bars.Clear(); clock = null;
-        var sep = new Border { Width = 1, Height = 14, Background = Palette.Line, VerticalAlignment = VerticalAlignment.Center };
-        var content = left > 0
-            ? Ui.Row(9, AppIcon.Small(22), Ui.Text(L("知了"), 13, Palette.Ink, FontWeights.Heavy, wrap: false), sep, Ui.Text(LF("还差 %@ 步", left), 13, Palette.AccentText, Palette.Strong, wrap: false), Ui.Text(L("继续设置"), 11, Palette.Secondary, wrap: false))
-            : Ui.Row(9, AppIcon.Small(22), Ui.Text(L("知了"), 13, Palette.Ink, FontWeights.Heavy, wrap: false), sep, Ui.Text(app.AutoEnded ? L("会议已自动结束") : L("开始听"), 13, Palette.Ink, Palette.Strong, wrap: false), Ui.Text(Hotkey.Label.Replace('+', ' '), 11, Palette.Secondary, wrap: false));
-        return Capsule(content, Palette.Surface, Palette.Line, 32, new Thickness(5, 0, 12, 0),
-            left > 0 ? () => { if (app.KeyStepFailed && app.Ling.HasKey) app.ShowAISettings(); else app.ShowOnboarding(); } : () => _ = app.ToggleListening(), left > 0 ? L("继续设置") : L("开始听"));
-    }
-
-    FrameworkElement LivePill()
-    {
-        bars.Clear();
-        var mark = AppIcon.Small(22);
-        UIElement state;
-        if (app.Ending is { } p)
-        {
-            clock = null;
-            state = Ui.Row(10, mark, Ui.Text(app.EndingTitle(p), 13, Brushes.White, Palette.Strong, wrap: false), Ui.Text(LF("%lld 秒后结束", Controller.EndingLeft(p)), 13, new SolidColorBrush(Color.FromRgb(0xF4, 0xA5, 0x8C)), wrap: false));
-        }
-        else
-        {
-            var meter = new StackPanel { Orientation = Orientation.Horizontal, Height = 15, VerticalAlignment = VerticalAlignment.Center };
-            for (int i = 0; i < levels.Length; i++)
-            {
-                var r = new System.Windows.Shapes.Rectangle { Width = 3, Height = 3, RadiusX = 1, RadiusY = 1, Margin = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Bottom, Fill = Palette.Live };
-                bars.Add(r); meter.Children.Add(r);
-            }
-            clock = Ui.Text("00:00", 13, Brushes.White, wrap: false);
-            state = Ui.Row(10, mark, Ui.Text(L("正在听"), 13, Brushes.White, Palette.Strong, wrap: false), meter, clock);
-        }
-        var show = Capsule(state, Brushes.Transparent, null, 32, new Thickness(0), app.ShowNotes, L("显示纪要"));
-        var end = app.Ending is not null
-            ? Capsule(Ui.Text(L("继续记录"), 12, Palette.Ink, Palette.Strong, wrap: false), Brushes.White, null, 24, new Thickness(12, 0, 12, 0), app.KeepRecording, L("继续记录"))
-            : Capsule(Ui.Text(L("结束"), 12, Brushes.White, Palette.Strong, wrap: false), new SolidColorBrush(Color.FromRgb(0x2F, 0x32, 0x3A)), null, 24, new Thickness(12, 0, 12, 0), app.RequestStop, L("结束会议"));
-        end.Margin = new Thickness(10, 0, 0, 0);
-        return new Border { Background = Palette.Ink, CornerRadius = new CornerRadius(16), Height = 32, Padding = new Thickness(5, 0, 4, 0), Child = Ui.Row(0, show, end) };
-    }
-
-    /// A rounded button with no theme chrome: the pill and its parts.
+    /// A rounded button with no theme chrome: the player's parts.
     static Button Capsule(UIElement content, Brush background, Brush? border, double height, Thickness padding, Action click, string name)
     {
         var b = new Button { Content = content, Height = height, Padding = padding, Background = background, BorderBrush = border ?? Brushes.Transparent, BorderThickness = new Thickness(border is null ? 0 : 1), Cursor = System.Windows.Input.Cursors.Hand, Focusable = false };
@@ -391,7 +361,7 @@ sealed class MainWindow : Window
 
     /// What the open page shows; a store change that leaves it the same doesn't redraw it.
     string? PageKey() => selected is not null && app.Store.Get(selected) is { } cur
-        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}"
+        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{MeetingList.With(cur, app.Settings.SpeakerVoices)}|{cur.Suggestions?.Count}"
         : null;
 
     void ShowDetail()
@@ -402,11 +372,10 @@ sealed class MainWindow : Window
         var top = new StackPanel();
 
         // When, how long, and from what into what, above the title.
-        var local = s.StartedAt.ToLocalTime();
         var spoken = s.Lines.Select(l => l.SrcLang).FirstOrDefault(x => x is not null);
         var into = s.Lines.Select(l => l.DstLang).FirstOrDefault(x => x is not null);
-        var meta = new List<string> { local.ToString(L("M月d日"), Culture) + " " + local.ToString("HH:mm", Culture) };
-        meta.Add(live ? L("正在听") : LF("%@ 分钟", Math.Max(1, (int)Math.Round(s.Duration.TotalMinutes))));
+        var meta = new List<string> { MeetingList.When(s.StartedAt, DateTimeOffset.Now, day: true) };
+        meta.Add(live ? "ouvindo agora" : MeetingList.Length(s.Duration));
         if (s.Room == true) meta.Add(Places.HeardBoth(s.Lines) ? L("电脑和会议室") : L("会议室"));
         if (spoken is not null && into is not null) meta.Add($"{Ui.SpokenName(spoken)} → {Ui.TargetName(into)}");
         top.Children.Add(Ui.Text(string.Join(" · ", meta), 13, live ? Palette.AccentText : Palette.Secondary));
@@ -424,6 +393,8 @@ sealed class MainWindow : Window
             titleRow.Children.Add(reset);
         }
         top.Children.Add(titleRow);
+        // Spec 015: who took part and the preparation it had, which opens.
+        if (WithLine(s) is { } with) top.Children.Add(with);
         // 存到文件夹: where its file is, or why it isn't there yet.
         if (!live && FolderExportUi.Line(app, s) is { } exported) top.Children.Add(exported);
         if (PlayerArea(s, live) is { } audio) top.Children.Add(audio);
@@ -431,7 +402,9 @@ sealed class MainWindow : Window
         var footer = player is not null ? PlayerFooter() : null;
 
         // 纪要 / 文字记录 on the left, what to do with it on the right, one hairline under both.
-        FrameworkElement Tabs(double size) => Ui.Tabs([("notes", L("纪要")), ("transcript", s.Lines.Count > 0 ? $"{L("文字记录")} {s.Lines.Count}" : L("文字记录"))], tab, t => { tab = t; ShowDetail(); }, size);
+        var gaps = MeetingList.Unanswered(s).Count;
+        FrameworkElement Tabs(double size) => Ui.Tabs([("notes", L("纪要")), ("transcript", s.Lines.Count > 0 ? $"{L("文字记录")} {s.Lines.Count}" : L("文字记录")),
+            ("gaps", gaps > 0 ? $"Sem base {gaps}" : "Sem base")], tab, t => { tab = t; ShowDetail(); }, size);
         var tabs = Tabs(15);
         var tools = Tools(s, live);
         var bar = Ui.Spread(tabs, tools);
@@ -444,7 +417,7 @@ sealed class MainWindow : Window
         page.Children.Add(top);
         // The notes have no lines to light: the rows (and 回到正在播放) go with the transcript.
         if (tab != "transcript") { rows.Clear(); lit = -1; hovered = null; barTick.Stop(); }
-        var body = tab == "transcript" ? Transcript(s) : Notes(s, live);
+        var body = tab == "transcript" ? Transcript(s) : tab == "gaps" ? Gaps(s) : Notes(s, live);
         body.Margin = new Thickness(0, 28, 0, 0);
         page.Children.Add(body);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = page };
@@ -540,10 +513,6 @@ sealed class MainWindow : Window
             tools.Children.Add(copy);
         }
         tools.Children.Add(Spaced(Small(Ui.Button(L("导出…"), () => Export(s), Ui.Kind.Standard, height: 32)), 8));
-        // Not while the meeting is still going, nor with nothing in it.
-        var share = Small(Ui.Button(L("分享…"), () => app.ShareSheet(s), Ui.Kind.Standard, height: 32));
-        share.IsEnabled = !live && (s.Lines.Count > 0 || hasNotes);
-        tools.Children.Add(Spaced(share, 8));
         Button? more = null;
         more = Ui.Button("···", () =>
         {
@@ -689,15 +658,24 @@ sealed class MainWindow : Window
             : jumpTo is { } t0 && s.Lines.Count > 0 ? s.Lines.MinBy(l => Math.Abs(l.T - t0)) : null;
         // Opened at a line while the recording plays: stay there (回到正在播放 goes back).
         if (nearest is not null && playing) following = false;
-        foreach (var (l, who, ink, place) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices))
+        // Spec 012: who by name, and a name given or corrected here after the call goes to its file too.
+        var names = app.Settings.SpeakerVoices ? app.Store.Read(s.Id, x => SpeakerNames.Of(x)) ?? [] : [];
+        foreach (var (l, who, ink, place, voice) in NotesWindow.Speakers(s.Lines, app.Settings.SpeakerVoices, names))
         {
             var editor = editingLine == l.Id ? new FixViews.Editor(l, s.Id, app.Fixes, editingStart, EditDone) : null;
+            Action? rename = voice is { } v ? () => app.RenameVoice(this, s.Id, v) : null;
             var line = NotesWindow.TranscriptRow(l, who, ink, place, play, revert: f => app.Fixes.Revert(f, l.Id, s.Id),
-                edit: () => EditLine(l, l.Shown), editor: editor);
+                edit: () => EditLine(l, l.Shown), editor: editor, rename: rename);
             var menu = new ContextMenu { FontFamily = Palette.Font };
             var item = new MenuItem { Header = L("改这句…") };
             item.Click += (_, _) => EditLine(l, l.Shown);
             menu.Items.Add(item);
+            if (rename is not null)
+            {
+                var naming = new MenuItem { Header = "Nome de quem fala…" };
+                naming.Click += (_, _) => rename();
+                menu.Items.Add(naming);
+            }
             line.ContextMenu = menu;
             var r = Row(l, (Panel)line, play is not null && editor is null);
             if (ReferenceEquals(l, nearest)) target = r;
@@ -868,7 +846,7 @@ sealed class MainWindow : Window
             if (File.Exists(Recording.Partial(Recording.SystemAudio(s.Id)))) return null;
             if (s.HasAudio || s.SourcePath is not null) return Note(Ui.Text(L("找不到录音，没法播放"), 12, Palette.Secondary));
             if (s.Lines.Count == 0) return null;
-            var link = Ui.LinkText(L("保存会议录音"), () => { app.ShowSettings(); app.SettingsPage("privacy"); }, 12);
+            var link = Ui.LinkText(L("保存会议录音"), () => SettingsAt("privacy"), 12);
             return Note(Ui.Row(4, Ui.Text(L("这场会议没存录音 ·"), 12, Palette.Secondary, wrap: false), link));
         }
         if (playerPath != path)

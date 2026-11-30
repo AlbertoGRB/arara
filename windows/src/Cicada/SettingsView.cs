@@ -8,19 +8,26 @@ namespace Cicada.App;
 
 /// 设置, as the Mac's settings window with no title bar: the categories as plain words on the left,
 /// the chosen one on a white pill, and its page on the right under a big title, the settings in
-/// white cards on the grey ground with each control at the right.
-sealed partial class SettingsWindow : Window
+/// white cards on the grey ground with each control at the right. Fork (spec 015): a page of the
+/// main window, its categories a second menu beside the main one.
+sealed partial class SettingsView : Border
 {
     readonly Controller app;
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(40, 44, 40, 40) };
-    readonly StackPanel nav = new() { Margin = new Thickness(12, 52, 12, 12) };
+    readonly StackPanel nav = new() { Margin = new Thickness(12, 44, 12, 12) };
+    Window? host;
+    bool attached;
+
+    /// The main window it is shown in: the owner of its dialogs.
+    Window Host => Window.GetWindow(this) ?? Application.Current.MainWindow;
     readonly Dictionary<string, FrameworkElement> sections = [];
     readonly PasswordBox keyBox = new();
     bool editingKey;
     // A custom service's notes key (另一个服务), typed until 保存并检查; 更换 shows the field again.
     readonly PasswordBox notesKeyBox = new();
     bool editingNotesKey;
-    string current = "ai";
+    // Fork (005): the settings open on Conexões, everything a call needs on one page.
+    string current = "start";
     // AI 服务: 自己选模型 unfolded, and a model being typed by hand ("hear", "text", "voice").
     bool modelsOpen;
     string? typing;
@@ -31,57 +38,85 @@ sealed partial class SettingsWindow : Window
     /// A pasted key that belongs elsewhere: what it is, and (another service's key) where it fits.
     (string Text, string? Service, string Key)? keyHint;
 
-    public SettingsWindow(Controller app)
+    public SettingsView(Controller app)
     {
         this.app = app;
-        Title = L("设置") + " · " + L("知了");
-        Width = 1000; Height = Math.Min(780, SystemParameters.WorkArea.Height - 24); MinWidth = 760; MinHeight = 480;
-        Background = Palette.Page; FontFamily = Palette.Font; Icon = AppIcon.Image;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Palette.Page;
         System.Windows.Automation.AutomationProperties.SetName(keyBox, L("API key"));
         keyBox.PasswordChanged += (_, _) => KeyPlaceholder();
         System.Windows.Automation.AutomationProperties.SetName(notesKeyBox, L("纪要") + " key");
         notesKeyBox.PasswordChanged += (_, _) => { if (notesKeyPlaceholder is { } h) h.Visibility = notesKeyBox.Password.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(scroll, 1);
-        grid.Children.Add(nav); grid.Children.Add(scroll);
-        Content = Ui.Frameless(this, grid);
+        // The second menu on the page's ground, a hairline between it and the section.
+        grid.Children.Add(new Border { BorderBrush = Palette.Stroke, BorderThickness = new Thickness(0, 0, 1, 0), Child = nav });
+        grid.Children.Add(scroll);
+        Child = grid;
         scroll.ScrollChanged += (_, e) => { if (e.ViewportWidthChange != 0 && scroll.Content is FrameworkElement p) p.Width = PageWidth(); };
-        app.Ling.Changed += OnLingChanged;
-        app.OwnVoice.Changed += OnLingChanged;
-        Closed += (_, _) => { app.Ling.Changed -= OnLingChanged; app.OwnVoice.Changed -= OnLingChanged; };
-        // While a talk key is being chosen no key reaches any app: leaving the window ends it.
-        Deactivated += (_, _) => StopChoosingKey();
-        Closed += (_, _) => { if (choosingKey) app.StopChoosingTalkKey(); };
+        // Shown, it follows the services and the voice; another page of the menu, it stops.
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
         Render();
     }
 
+    void Attach()
+    {
+        if (attached) return;
+        attached = true;
+        app.Ling.Changed += OnLingChanged;
+        app.OwnVoice.Changed += OnLingChanged;
+        app.Services.Changed += OnServicesChanged;
+        // While a talk key is being chosen no key reaches any app: leaving the window ends it.
+        host = Window.GetWindow(this);
+        if (host is not null) host.Deactivated += OnDeactivated;
+        Render();
+    }
+
+    void Detach()
+    {
+        if (!attached) return;
+        attached = false;
+        app.Ling.Changed -= OnLingChanged;
+        app.OwnVoice.Changed -= OnLingChanged;
+        app.Services.Changed -= OnServicesChanged;
+        if (host is not null) host.Deactivated -= OnDeactivated;
+        host = null;
+        StopChoosingKey();
+    }
+
+    void OnDeactivated(object? sender, EventArgs e) => StopChoosingKey();
+
     void OnLingChanged() => Dispatcher.BeginInvoke(Render);
+
+    // A reserve taking over mid-call repaints only the pages that show it, and never under a key being typed.
+    void OnServicesChanged() => Dispatcher.BeginInvoke(() => { if (current == "start" || current == "ai" && editingService is null) Render(); });
 
     void Render()
     {
         var offset = scroll.VerticalOffset;
         sections.Clear();
         var page = new StackPanel { Width = PageWidth(), HorizontalAlignment = HorizontalAlignment.Left };
+        if (current == "start") Section(page, "start", "Conexões", ConnectionCards());
         Section(page, "ai", L("AI 服务"), AICards().ToArray());
+        if (current == "base") Section(page, "base", "Base das respostas", BaseCards());
         Section(page, "lang", L("语言"), Group(
             Card(Icons.Globe, L("翻译成"), null, Ui.Choice(Ui.TargetOptions(), app.Settings.Target, app.SetTarget)),
             Card(null, L("纪要语言"), null, Ui.Choice([("system", L("和字幕一样")), .. Languages.Targets.Select(t => (t.Code, t.Name))], app.Settings.NotesLanguage, v => { app.Settings.NotesLanguage = v; Save(); })),
-            Card(null, L("界面语言"), L("重新打开知了后生效"), Ui.Choice([("system", L("跟随系统")), ("zh-Hans", "简体中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어")], app.Settings.UiLanguage, v => { app.Settings.UiLanguage = v; Save(); }))));
+            Card(null, L("界面语言"), L("重新打开知了后生效"), Ui.Choice([("system", L("跟随系统")), ("pt", "Português"), ("zh-Hans", "简体中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어")], app.Settings.UiLanguage, v => { app.Settings.UiLanguage = v; Save(); }))));
         if (current == "words") Section(page, "words", L("词表"), WordCards());
         var size = new Slider { Minimum = 18, Maximum = 32, Value = app.Settings.SubtitleSize, Width = 200, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(size, L("字幕文字大小"));
         size.ValueChanged += (_, e) => { app.Settings.SubtitleSize = (int)e.NewValue; Save(); };
         Section(page, "listen", L("听的时候"), Group(
-            Card(Icons.Subtitles, L("听的时候显示"), null, Ui.Segmented([("notes", L("纪要")), ("subtitles", L("字幕条"))], app.Settings.View, app.SetView)),
+            // Fork (spec 015): the call window always shows; the bar comes along with it.
+            Card(Icons.Subtitles, "Barra de legendas", "Embaixo da tela, junto com a janela da chamada", Ui.Switch(app.Settings.View == "subtitles", v => app.SetView(v ? "subtitles" : "notes"), "Barra de legendas")),
             Card(null, L("字幕文字大小"), null, size),
             Card(Icons.Keyboard, L("开始或结束"), app.HotkeyRegistered ? L("在任何程序里都能按") : L("这个快捷键被别的程序占用了"), Keys(Hotkey.Label))));
         Section(page, "speak", L("同声传译"), SpeakCards().ToArray());
         Section(page, "end", L("结束会议"), EndCards());
         Section(page, "privacy", L("隐私与启动"), [Group(
-            Card(Icons.Eye, L("共享屏幕时让对方看到"), L("关着时，截图和屏幕共享里看不到纪要和字幕"), Ui.Switch(app.Settings.ShowInCapture, app.SetShowInCapture, L("共享屏幕时让对方看到"))),
             Card(Icons.List, L("说话人识别"), L("按声音标出说话人 1、2…，只在这台电脑上处理"), Ui.Switch(app.Settings.SpeakerVoices, v => { app.Settings.SpeakerVoices = v; Save(); }, L("说话人识别"))),
             Card(Icons.Wave, L("保存会议录音"), L("只存在这台电脑上"), Ui.Switch(app.Settings.RecordAudio, v => { app.Settings.RecordAudio = v; Save(); }, L("保存会议录音"))),
             Card(Icons.Power, L("开机时启动知了"), null, Ui.Switch(AutoStart.Enabled, v => AutoStart.Enabled = v, L("开机时启动知了"))),
@@ -141,6 +176,7 @@ sealed partial class SettingsWindow : Window
 
     FrameworkElement UpdateControl()
     {
+        if (app.Updates.Feed is null) return Ui.Helper("Esta versão não se atualiza sozinha.");
         if (app.Updates.Available is not null)
         {
             var install = Ui.Button(app.Updates.Available.Setup is null ? L("下载") : L("安装并重新打开"), app.InstallUpdate, Ui.Kind.Primary, height: 32);
@@ -157,7 +193,7 @@ sealed partial class SettingsWindow : Window
         nav.Children.Clear();
         (string id, string icon, string label)[] items =
         [
-            ("ai", Icons.Key, L("AI 服务")), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
+            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("base", Icons.Folder, "Base das respostas"), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
             ("speak", Icons.Mic, L("同声传译")), ("end", Icons.Stop, L("结束会议")), ("privacy", Icons.Shield, L("隐私与启动")), ("about", Icons.Info, L("关于")),
         ];
         foreach (var (id, icon, label) in items)
@@ -167,7 +203,7 @@ sealed partial class SettingsWindow : Window
 
             _ = icon;
             content.Children.Add(Ui.Text(label, 14, Palette.Ink, on ? FontWeights.Bold : FontWeights.Normal, wrap: false));
-            var b = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Content = content, Height = 38, Padding = new Thickness(12, 0, 12, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Background = on ? Palette.Surface : Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
+            var b = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Content = content, Height = 40, Padding = new Thickness(12, 0, 12, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Background = on ? Palette.Surface : Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 2) };
             b.Template = NavTemplate();
             b.Click += (_, _) => { current = id; Render(); };
             System.Windows.Automation.AutomationProperties.SetName(b, label);
@@ -203,7 +239,7 @@ sealed partial class SettingsWindow : Window
         if (id == "speak") h = Ui.Spread(h, Ui.Switch(app.Settings.Speak, v => { app.Settings.Speak = v; Save(); }, L("同声传译")));
         // The service menu in the page's header, Ling first and recommended.
         if (id == "ai") h = Ui.Spread(h, Ui.Choice(AIProvider.All.Select(p => (p.Id, p.Id == "ling" ? "Ling" + L("（推荐）") : L(p.Name))), app.Settings.AiProvider,
-            v => { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; app.SetAIProvider(v); }, 220));
+            v => { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; editingService = null; app.SetAIProvider(v); }, 220));
         h.Margin = new Thickness(0, 0, 0, 20);
         sections[id] = h;
         page.Children.Add(h);
@@ -250,6 +286,9 @@ sealed partial class SettingsWindow : Window
         var cards = new List<FrameworkElement>
         {
             Card(Icons.Stop, L("会议应用挂断后结束"), L("Zoom、腾讯会议、飞书、Teams 等"), Ui.Switch(s.EndWithApp, v => { s.EndWithApp = v; Save(); }, L("会议应用挂断后结束"))),
+            // Fork (011), Portuguese only.
+            Card(null, "Avisar quando uma chamada começar", "Um app de reunião abriu o microfone e o app ainda não está ouvindo; clicar no aviso começa a ouvir",
+                Ui.Switch(s.CallNotice, v => { s.CallNotice = v; Save(); }, "Avisar quando uma chamada começar")),
             Card(null, L("没人说话时"), L("按识别出的话算，背景音乐不算"),
                 Ui.Segmented([("prompt", L("提醒后结束")), ("end", L("直接结束")), ("off", L("一直记录"))], s.SilenceEnd, v => { s.SilenceEnd = v; Save(); Render(); })),
         };
@@ -294,14 +333,28 @@ sealed partial class SettingsWindow : Window
                 : Ui.Stack(0, Card(null, LF("线上的人听到的声音（%@）", Ui.TargetName(target)), null, voice), PreviewNoteBox(note.Value)),
             OwnVoiceCard(target, chosen == VoiceCatalog.CloneId));
         yield return Label(L("麦克风"));
+        // Fork (Configurações › Falar): the user adapts the audio in and out. Labels in Portuguese —
+        // fork-only settings the Mac's string tables don't carry.
+        var inputs = new List<(string, string)> { ("", "Padrão do Windows") };
+        inputs.AddRange(Endpoints.All(Endpoints.Flow.Capture).Select(d => (d.Id, d.Name)));
+        var micValue = s.MicDevice is { Length: > 0 } mv && inputs.Any(i => i.Item1 == mv) ? mv : "";
+        var micPick = Card(null, "Meu microfone", "O que entra como a sua voz quando você segura a tecla de falar.",
+            Ui.Choice(inputs, micValue, v => { s.MicDevice = v; Save(); }, 280));
+        var outputs = Endpoints.All(Endpoints.Flow.Render)
+            .Select(d => (d.Id, Endpoints.IsCable(d) ? d.Name + "  ·  VB-Cable" : d.Name)).ToList();
+        var outValue = s.VoiceOutput is { Length: > 0 } ov && outputs.Any(o => o.Item1 == ov) ? ov : Endpoints.Cable()?.Id ?? "";
+        var outPick = Card(null, "A voz traduzida sai em",
+            cable ? "Deixe no VB-Cable para a voz entrar na chamada (e escolha “CABLE Output” como microfone no app da chamada). Escolha outra saída se usar outro sistema de áudio."
+                  : "Escolha a saída, ou instale o VB-Cable abaixo para a voz entrar na chamada.",
+            Ui.Choice(outputs, outValue, v => { s.VoiceOutput = v; Save(); }, 280));
         var mic = Card(null, L("译文送进会议"), cable ? L("在会议软件里把麦克风选成 CABLE Output") : L("需要装免费的 VB-Cable；装的时候 Windows 会请你确认"), cableControl);
         if (cable && Endpoints.SpeakerIsCable())
         {
-            var strip = CableInstaller.SpeakerStrip(this, Render);
+            var strip = CableInstaller.SpeakerStrip(Host, Render);
             strip.Margin = new Thickness(0, 4, 0, 12);
-            yield return Group(mic, strip);
+            yield return Group(micPick, outPick, mic, strip);
         }
-        else yield return Group(mic);
+        else yield return Group(micPick, outPick, mic);
     }
 
     // 按住说话's 更改: waiting for a key, and why the last one pressed can't be it.
@@ -352,7 +405,8 @@ sealed partial class SettingsWindow : Window
     FrameworkElement OwnVoiceCard(string target, bool chosen)
     {
         var own = app.OwnVoice;
-        if (!app.Ling.Config.Provider.Clones)
+        // Fork (spec 006): cloned through Ling's own client whatever service hears; only without a Ling key.
+        if (!app.Services.Cloner.HasKey)
         {
             var title = Ui.Text(L("我自己的声音"), 14, Palette.Secondary);
             return CardWith(title, L("只有 Ling 能用你自己的声音"), Ui.Button(L("去换成 Ling"), () => Show("ai"), height: 32));
@@ -368,7 +422,7 @@ sealed partial class SettingsWindow : Window
             return CardWith(title, LF("已录 %lld 秒 · %@", (int)Math.Round(own.Duration), note), buttons);
         }
         var record = Ui.Button(L("录制"), () => RecordOwnVoice(target), Ui.Kind.Primary, height: 32);
-        record.IsEnabled = app.Ling.Clones;
+        record.IsEnabled = app.Services.Cloner.Clones;
         return CardWith(Ui.Text(L("我自己的声音"), 14, Palette.Ink), L("录 15 秒原声，对方听到你的音色，晚约 3 秒"), record);
     }
 
@@ -407,6 +461,8 @@ sealed partial class SettingsWindow : Window
         Controller.PreviewResult.NoVoice => (LF("这台电脑没有%@的声音，没放出来。", Ui.TargetName(target)), L("在 Windows 设置里添加这个语言的语音，或者换一个 AI 服务的声音。"), true),
         Controller.PreviewResult.NoSpeaker => (L("没放出声音：找不到扬声器。"), L("看看耳机或扬声器有没有连上。"), false),
         Controller.PreviewResult.FellBack => (LF("%@ 的声音没连上，刚才放的是 Windows 自带的。", app.Ling.Config.Name), L("开会时也会这样换过去，不会不出声。"), false),
+        // Fork (spec 006): the chosen voice failed and the reserve spoke instead.
+        Controller.PreviewResult.Reserve => ("A voz escolhida não respondeu. O que tocou foi a voz de reserva.", "Na chamada também passa para a reserva, sem ficar mudo.", false),
         Controller.PreviewResult.Failed => (L("没放出声音。"), L("再试一次，还不行就换一个声音。"), false),
         _ => null,
     };
@@ -434,7 +490,7 @@ sealed partial class SettingsWindow : Window
         cableProgress = null;
         Render();
         if (result != CableInstaller.Result.Installed)
-            Dialogs.Tell(this, L("虚拟麦克风没装上"), result switch
+            Dialogs.Tell(Host, L("虚拟麦克风没装上"), result switch
             {
                 CableInstaller.Result.DownloadFailed => L("下载失败，检查网络后再试。"),
                 CableInstaller.Result.BadPackage => L("下载到的安装包和预期的不一样，为了安全没有安装。"),
@@ -448,8 +504,10 @@ sealed partial class SettingsWindow : Window
     /// what is sent where. The service menu is in the page's header.
     IEnumerable<FrameworkElement> AICards()
     {
+        foreach (var e in FunctionCards()) yield return e;
         var c = app.Ling.Config;
         var p = c.Provider;
+        yield return Label($"Serviço que ouve: {c.Name}");
         if (p.Id == "custom")
         {
             foreach (var e in CustomCards()) yield return e;
@@ -473,6 +531,181 @@ sealed partial class SettingsWindow : Window
         var foot = Ui.Helper(p.Id == "ling" ? LF("听的时候，电脑里的声音会发给 %@。", sent) : L("按所选模型计费。") + LF("听的时候，电脑里的声音会发给 %@。", sent));
         foot.Margin = new Thickness(6, 0, 0, 0);
         yield return foot;
+    }
+
+    // MARK: Fork, services by function (spec 006)
+
+    /// Each other service's key field, kept across repaints like keyBox; the one being changed.
+    readonly Dictionary<string, PasswordBox> serviceKeyBoxes = [];
+    string? editingService;
+
+    static string ServiceName(string id) => AIProvider.Find(id) is { } p ? (p.Id == "custom" ? L(p.Name) : p.Name) : id;
+
+    /// Por função: who hears, who writes the suggestions and who speaks, each with a reserve, and
+    /// which one is in use now; then the key of every other service they name.
+    IEnumerable<FrameworkElement> FunctionCards()
+    {
+        var s = app.Settings;
+        var services = app.Services;
+        yield return Label("Por função");
+        static FrameworkElement Pair(FrameworkElement main, FrameworkElement backup) =>
+            Ui.Row(8, main, Ui.Text("reserva", 12, Palette.Secondary, wrap: false), backup);
+        IEnumerable<(string, string)> Names(IEnumerable<string> ids) => ids.Select(id => (id, ServiceName(id)));
+        string[] hearers = AIServices.Hearers.Contains(s.AiProvider) ? AIServices.Hearers : [s.AiProvider, .. AIServices.Hearers];
+        var hear = Card(null, "Ouvir e traduzir", RouteLine(services.Hear), Pair(
+            Ui.Choice(Names(hearers), s.AiProvider, v => Pick("hearMain", v), 120),
+            Ui.Choice([("", "Nenhuma"), .. Names(AIServices.Hearers.Where(id => id != s.AiProvider))], s.HearBackup == s.AiProvider ? "" : s.HearBackup, v => Pick("hearBackup", v), 120)));
+        var suggest = Card(null, "Sugestões", RouteLine(services.Suggest), Pair(
+            Ui.Choice(Names(AIServices.Writers), s.SuggestMain, v => Pick("suggestMain", v), 120),
+            Ui.Choice([("", "Nenhuma"), .. Names(AIServices.Writers.Where(id => id != s.SuggestMain))], s.SuggestBackup == s.SuggestMain ? "" : s.SuggestBackup, v => Pick("suggestBackup", v), 120)));
+        // The principal is one of the service in use's voices (or the user's own), for every
+        // language; the reserve the user's own or one of OpenAI's, then Windows'.
+        var target = app.Speak.Target;
+        var mains = VoiceCatalog.Options(target, app.Ling.Config, app.WindowsVoice.Has(target), app.Speak.CloneReady)
+            .Select(v => (v.Id, v.Id == VoiceCatalog.CloneId ? "sua voz (Ling)" : v.Id == VoiceCatalog.SystemId ? "Windows" : v.Id.StartsWith(VoiceCatalog.CloudPrefix) ? $"{v.Name} · {L(v.Tags)}" : v.Name));
+        var voice = Card(null, "Voz", VoiceLine(), Pair(
+            Ui.Choice(mains, app.Speak.ChosenVoice(target), v => Pick("voiceMain", v), 150),
+            Ui.Choice([("", "Windows"), (VoiceCatalog.CloneId, "sua voz (Ling)"), .. AIProvider.OpenAI.Voices.Select(v => ("openai:" + v.Id, $"OpenAI {v.Id} · {L(v.Gender)}"))], s.VoiceBackup, v => Pick("voiceBackup", v), 170)));
+        yield return Group(hear, suggest, voice);
+        var keys = app.FunctionServiceIds().Select(ServiceKeyRows).ToArray();
+        if (keys.Length > 0) yield return Group(keys);
+        var note = Ui.Helper("Se a principal falhar (sem conexão, tempo esgotado, chave recusada ou sem crédito), a reserva assume sozinha e a principal volta a ser tentada depois de 1 minuto. O serviço das sugestões recebe a conversa, o seu perfil e os trechos das suas notas; o DeepSeek fica na China.");
+        note.TextWrapping = TextWrapping.Wrap;
+        note.Margin = new Thickness(6, -4, 0, 8);
+        yield return note;
+    }
+
+    /// Spec 015: "Base das respostas", its own section now (it was inside Serviço de IA).
+    FrameworkElement[] BaseCards()
+    {
+        var vaultNote = Ui.Helper($"Entram só as notas das pastas {string.Join(", ", app.Settings.VaultFolders)}, sem as subpastas e sem as reuniões exportadas. A cada pergunta, só os trechos que falam do assunto saem do PC, sem e-mails, telefones, CPF, CNPJ nem chaves.");
+        vaultNote.TextWrapping = TextWrapping.Wrap;
+        return [Group(VaultCard()), vaultNote];
+    }
+
+    /// Spec 008: the Obsidian vault the answers come from, how much of it is in, and a way to
+    /// change or turn it off.
+    FrameworkElement VaultCard()
+    {
+        var s = app.Settings;
+        var root = VaultBase.Root(s.VaultFolder, s.ExportFolder);
+        string line;
+        if (!s.VaultOn) line = "Desligada: só o profile.md";
+        else if (root is null) line = "Nenhum cofre do Obsidian encontrado";
+        else
+        {
+            var (notes, pieces) = app.Vault.Size();
+            line = $"Cofre «{FolderExportFormat.LastName(root)}» · {notes} notas, {pieces} trechos";
+        }
+        var change = Ui.Button("Trocar…", ChooseVault, height: 32);
+        var toggle = Ui.Button(s.VaultOn ? "Desligar" : "Ligar", () => { s.VaultOn = !s.VaultOn; s.Save(); Render(); }, height: 32);
+        return Card(null, "Cofre do Obsidian", line, Ui.Row(8, change, toggle));
+    }
+
+    void ChooseVault()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "O cofre do Obsidian de onde saem as respostas" };
+        if (VaultBase.Root(app.Settings.VaultFolder, app.Settings.ExportFolder) is { } now) dialog.InitialDirectory = now;
+        if (dialog.ShowDialog(Host) == true)
+        {
+            app.Settings.VaultFolder = dialog.FolderName;
+            app.Settings.VaultOn = true;
+            app.Settings.Save();
+        }
+        Render();
+    }
+
+    void Pick(string slot, string value)
+    {
+        // The service that hears is the page's own service: as its header menu does.
+        if (slot == "hearMain") { editingKey = false; editingNotesKey = false; notesKeyBox.Clear(); typing = null; keyHint = null; customFields.Clear(); open = null; }
+        editingService = null;
+        app.SetFunction(slot, value);
+        Render();
+    }
+
+    /// "Em uso: OpenAI", or the reserve and who failed; what's missing when nothing can answer.
+    static string RouteLine(AIRoute r)
+    {
+        if (r.InUse is not { } id) return "Nenhum serviço escolhido";
+        var c = r.Chain().First(x => x.Provider.Id == id);
+        if (!c.HasKey) return $"Falta a chave: {ServiceName(id)}";
+        if (c.KeyState == KeyState.Invalid) return $"A chave não funciona: {ServiceName(id)}";
+        if (!r.OnReserve) return $"Em uso: {ServiceName(id)}";
+        var line = $"Em uso: {ServiceName(id)} (reserva)";
+        return r.LastFailure is { } f && f.Service != id ? line + $" · {ServiceName(f.Service)} falhou às {f.At:HH:mm}" : line;
+    }
+
+    string VoiceLine()
+    {
+        var first = app.Speak.CloneReady ? "Sua voz está pronta"
+            : app.OwnVoice.Exists ? "Sua voz está gravada; falta a chave do Ling"
+            : "Grave sua voz em Interpretação";
+        var last = app.Speak.LastVoice switch
+        {
+            "clone" => "última frase: sua voz",
+            "reserve" => "última frase: a reserva",
+            "system" => "última frase: Windows",
+            "ming" or "cloud" => "última frase: voz do serviço",
+            _ => null,
+        };
+        return last is null ? first : $"{first} · {last}";
+    }
+
+    /// One other service's key: masked and its check, or a field to paste it; for a text-only
+    /// service also its model. The key goes only to its own file (AIKey), never to settings.
+    FrameworkElement ServiceKeyRows(string id)
+    {
+        var c = app.Services.For(id);
+        var p = c.Provider;
+        var key = c.CurrentKey();
+        var check = c.Health;
+        string desc;
+        Brush color = Palette.Secondary;
+        if (key is null) desc = "Sem chave";
+        else if (check.IsRunning) desc = L("正在检查…");
+        else if (AICheckView.Status(check) is { } status) { desc = status; color = Palette.Danger; }
+        else if (AICheckView.Summary(check) is { } passed) { desc = $"{AIKey.Masked(key)} · {passed}"; color = Palette.Success; }
+        else desc = AIKey.Masked(key);
+        FrameworkElement control;
+        if (editingService == id || key is null)
+        {
+            if (!serviceKeyBoxes.TryGetValue(id, out var box))
+            {
+                serviceKeyBoxes[id] = box = new PasswordBox();
+                System.Windows.Automation.AutomationProperties.SetName(box, $"Chave {p.Name}");
+            }
+            if (box.Parent is Panel old) old.Children.Remove(box);
+            if (box.Parent is Border oldBorder) oldBorder.Child = null;
+            var field = Ui.Field(box); field.Width = 200; field.Height = 34;
+            var parts = new List<UIElement> { field, Ui.Button("Salvar", () => SaveServiceKey(id), Ui.Kind.Primary, height: 34) };
+            if (editingService == id) parts.Add(Ui.Button(L("取消"), () => { editingService = null; box.Clear(); Render(); }, height: 34));
+            else if (p.Site is { } site) parts.Add(Ui.IconButton(Icons.OpenExternal, LF("打开 %@", p.Name), () => Process.Start(new ProcessStartInfo(site) { UseShellExecute = true }), Palette.Secondary, 32, 16));
+            control = Ui.Row(8, [.. parts]);
+        }
+        else
+        {
+            var recheck = Ui.Button(check.IsRunning ? L("正在检查…") : L("重新检查"), () => _ = c.Check(), height: 32);
+            recheck.IsEnabled = !check.IsRunning;
+            control = Ui.Row(8,
+                Ui.Button(L("更换"), () => { editingService = id; Render(); }, height: 32),
+                Ui.Button(L("删除"), () => { app.RemoveServiceKey(id); Render(); }, height: 32),
+                recheck);
+        }
+        var card = Card(Icons.Key, $"Chave: {p.Name}", desc, control);
+        if (card is DockPanel dock && dock.Children.OfType<StackPanel>().LastOrDefault() is { Children.Count: > 1 } text && text.Children[1] is TextBlock line)
+            line.Foreground = color;
+        if (!p.TextOnly) return card;
+        var model = Card(null, $"Modelo: {p.Name}", null,
+            Ui.Choice(p.TextModels.Select(m => (m.Id, $"{m.Id} · {m.Note}")), c.Config.TextModel, v => app.SetFunctionModel(id, v == p.TextModels[0].Id ? "" : v), 260));
+        return new StackPanel { Children = { card, new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = model } } };
+    }
+
+    void SaveServiceKey(string id)
+    {
+        if (!serviceKeyBoxes.TryGetValue(id, out var box) || box.Password.Trim().Length == 0) return;
+        if (app.SaveServiceKey(id, box.Password)) { box.Clear(); editingService = null; }
+        Render();
     }
 
     /// 现在能用的 (AISettings.swift › usage), with 听对方 first: on the ports the service hears.
@@ -505,11 +738,17 @@ sealed partial class SettingsWindow : Window
         var hear = !on ? (off, "off", later)
             : ling.Hears == false ? (L("暂不可用"), "off", LF("%@ 听不了声音。", ling.HearName))
             : c.IsLing ? (uses, "ok", L("Ming 一次识别并翻译"))
+            // Fork: measured 2026-11-26, OpenAI's gpt-audio heard a stretch in 0.8–2.0 s, Ling's Ming in 2.4–5.8 s.
+            : c.Provider.Id == "openai" ? (uses, "ok", c.HearModel + " · ouve e traduz de uma vez, em 1–2 s")
             : (uses, "ok", c.HearModel + " · " + L("比 Ling 晚 1–2 秒出字"));
         yield return Row(L("听对方"), hear.Item1, hear.Item2, hear.Item3);
         yield return notesOn && check.IsBusy ? Row(L("实时纪要"), L("很忙"), "warn", L("会自动重试，纪要可能晚一点"))
             : notesOn ? Row(L("实时纪要"), uses, "ok", L("会中每 45 秒更新"))
             : Row(L("实时纪要"), off, "off", reason == AICheck.Reason.NoJSON ? L("这个服务不支持 JSON") : reason == AICheck.Reason.NoModel ? L("换一个模型后可用") : later);
+        // No Google anywhere with OpenAI (or a custom service kept to itself): the row says so in the fork's own words.
+        if (app.Settings.GoogleOff)
+            yield return textOn ? Row(L("翻译"), uses, "ok", $"Só {c.Name}, sem Google. Se falhar, a legenda mostra o original.") : Row(L("翻译"), off, "off", ling.HasKey ? "Sem resposta do serviço, a legenda mostra o original." : "Sem chave, nada é traduzido.");
+        else
         yield return textOn ? Row(L("翻译"), uses, "ok", L("整句用它；不行时换 Google")) : Row(L("翻译"), "Google", "off", ling.HasKey ? L("先用 Google 翻译") : L("没有 key 时照常可用"));
         // 改正听错的词 (the Mac hides this row where the service hears, as here: Windows has no other
         // way to hear, so it is shown, and says what it costs: Ming's translation leaves no text

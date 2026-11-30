@@ -48,6 +48,12 @@ public sealed class ListenEngine
     public string? SessionId { get; private set; }
     /// The meeting's language so far (null until Ming has heard something).
     public string? Spoken => hint;
+    /// Fork: the language my voice answers in (the other side's last real line, never my own
+    /// language); null until they've said something in another one.
+    public string? Reply { get { lock (gate) return reply.Current; } }
+    readonly ReplyLanguage reply = new();
+    /// Fork: my own language, set by the app (the voice's "from").
+    public Func<string>? Mine { get; set; }
     /// Segments sent and not yet back: the UI shows "…" while this is above zero.
     public int Pending { get { lock (gate) return segments.Count; } }
     /// The last error worth showing ("key 无效", "网络不通"), cleared by the next good reply.
@@ -95,6 +101,11 @@ public sealed class ListenEngine
         Changed?.Invoke();
     }
     public double Level { get; private set; }
+
+    /// Fork (011): when the PC last played something as loud as speech (Environment.TickCount64),
+    /// from the start of listening, for the call window's "sem som da chamada".
+    long lastSound;
+    public double SilentFor => Listening ? (Environment.TickCount64 - Interlocked.Read(ref lastSound)) / 1000.0 : 0;
     public event Action? Changed;
 
     public ListenEngine(LingClient ling, Translator translator, SessionStore store, NotesEngine notes, AppSettings settings)
@@ -131,13 +142,14 @@ public sealed class ListenEngine
     /// Debug (`heard <text>` after `silentlisten`): a finished sentence as if Ming heard it in
     /// `lang` with no translation, so the record, its translation and fixes and the windows all
     /// follow without any audio. Each comes as its own line (a pause before it).
-    public void DebugHeard(string text, string lang)
+    /// `voice` (spec 012): whose voice the line is, as the voiceprint would say.
+    public void DebugHeard(string text, string lang, int? voice = null)
     {
         if (!Listening || SessionId is null) return;
         var start = Math.Max(lastEnd + 2, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds);
         Segment seg;
         lock (gate) seg = new Segment(++debugSegments, start, new short[Segmenter.Rate / 2]);
-        Record(seg, new Heard(lang, text, null));
+        Record(seg, new Heard(lang, text, null), voice);
         Changed?.Invoke();
     }
     int debugSegments = 100_000;
@@ -200,7 +212,7 @@ public sealed class ListenEngine
         {
             done.Clear(); segments.Clear(); inFlight.Clear(); prints.Clear(); clusterer = new(); emitted.Clear();
             nextToDeliver = 1; lineCount = RoomSide ? RoomIDs : 0; last = null; lastEnd = 0;
-            hint = null; candidate = null; candidateVotes = 0; Problem = null; serverErrors = 0;
+            hint = null; candidate = null; candidateVotes = 0; Problem = null; serverErrors = 0; reply.Reset();
         }
         offset = at;
         segmenter = new Segmenter(room ? new VoiceGate() : null);
@@ -208,6 +220,7 @@ public sealed class ListenEngine
         audio = Channel.CreateUnbounded<(short[], double)>(new UnboundedChannelOptions { SingleReader = true });
         var reader = audio.Reader;
         began = since ?? System.Diagnostics.Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref lastSound, Environment.TickCount64);
         long fed = 0;
         // One reader thread owns the segmenter (and the recording): audio callbacks only queue buffers.
         worker = Task.Run(async () =>
@@ -229,6 +242,7 @@ public sealed class ListenEngine
                 // The computer is playing speech: the room mic would hear it from the speakers.
                 if (!RoomSide && Echo is { } echo && Level >= Segmenter.Threshold) echo.Gate.Hold();
                 if (!RoomSide) Loudness?.Add(Level >= Segmenter.Threshold);
+                if (!RoomSide && Level >= Segmenter.Threshold) Interlocked.Exchange(ref lastSound, Environment.TickCount64);
                 segmenter.Feed(buf);
             }
             segmenter.Flush();
@@ -359,6 +373,7 @@ public sealed class ListenEngine
             try
             {
                 heard = await translator.Hear(wav, Target, lang);
+                if (heard is not null) LatencyLog.Write("hear", (DateTime.UtcNow - started).TotalMilliseconds, heard.Lang);
                 Interlocked.Exchange(ref serverErrors, 0);
                 Problem = null;
             }
@@ -410,7 +425,7 @@ public sealed class ListenEngine
         lock (gate) return emitted.Remove(seg.Index, out var at) ? at : Echo?.Gate.Clock() ?? 0;
     }
 
-    void Record(Segment seg, Heard heard)
+    void Record(Segment seg, Heard heard, int? debugVoice = null)
     {
         var id = SessionId!;
         var target = Target;
@@ -422,16 +437,22 @@ public sealed class ListenEngine
         }
         // The meeting's language moves only after two segments agree, so one misheard stretch
         // doesn't flip the hint (the Mac waits for confidence the same way).
+        string? moved = null, replyFrom = null;
+        bool replyMoved = false;
         lock (gate)
         {
             if (hint is null) hint = heard.Lang;
             else if (heard.Lang != hint)
             {
                 if (candidate == heard.Lang) candidateVotes++; else { candidate = heard.Lang; candidateVotes = 1; }
-                if (candidateVotes >= 2) { hint = candidate; candidate = null; candidateVotes = 0; }
+                if (candidateVotes >= 2) { moved = hint; hint = candidate; candidate = null; candidateVotes = 0; }
             }
             else { candidate = null; candidateVotes = 0; }
+            if (!RoomSide && Mine is { } mine) replyMoved = reply.Heard(heard.Lang, seg.Seconds, mine(), out replyFrom);
         }
+        // Fork: language codes only, for timing a switch mid-call.
+        if (moved is not null) Log.Debug($"listen: {(RoomSide ? "room" : "meeting")} language {moved} -> {heard.Lang} at segment {seg.Index}");
+        if (replyMoved) Log.Debug($"listen: reply language {replyFrom ?? "none"} -> {heard.Lang} at segment {seg.Index} ({seg.Seconds:F1} s)");
 
         // Whose voice: a line with hardly a letter ("." from a breath) gets none.
         int? voice = null;
@@ -442,6 +463,7 @@ public sealed class ListenEngine
             var v = print.Wait(3000) ? print.Result : null;
             if (v is not null) lock (gate) voice = clusterer.Label(v, seg.Seconds);
         }
+        voice ??= debugVoice;
 
         TranscriptLine line;
         bool joined = false;

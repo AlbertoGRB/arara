@@ -38,6 +38,8 @@ static class Palette
     public static readonly SolidColorBrush PlayerFill = B(0xF5F6F8);
     public static readonly SolidColorBrush Raised = B(0xF5F6F8);
     public static readonly SolidColorBrush Success = B(0x0F7B3F);
+    /// Fork (spec 015): the ground of a green label ("pronta"), as WarnBg is the amber one's.
+    public static readonly SolidColorBrush SuccessBg = B(0xE7F4EC);
     public static readonly SolidColorBrush Danger = B(0xC42B1C);
     public static readonly SolidColorBrush ErrorBg = B(0xFDECEA);
     public static readonly SolidColorBrush ErrorStroke = B(0xF3CBC4);
@@ -87,6 +89,7 @@ static class Icons
     public const string Wave = "M3,10 H4 M6,7 V13 M9,4.5 V15.5 M12,7 V13 M15,8.5 V11.5 M17,10 H17.5";
     public const string Shield = "M10,2.5 L16,5 V9.5 C16,13.5 13.3,16.2 10,17.5 C6.7,16.2 4,13.5 4,9.5 V5 Z";
     public const string Folder = "M2.5,5.5 H7.5 L9,7.5 H17.5 V16 H2.5 Z";
+    public const string Plus = "M10,4.5 V15.5 M4.5,10 H15.5";
     public const string Keyboard = "M4,5.5 H16 A1.5,1.5 0 0 1 17.5,7 V13 A1.5,1.5 0 0 1 16,14.5 H4 A1.5,1.5 0 0 1 2.5,13 V7 A1.5,1.5 0 0 1 4,5.5 Z M5.5,8.5 H6.5 M8.5,8.5 H9.5 M11.5,8.5 H12.5 M6.5,11.5 H13.5";
     public const string Chevron = "M6,8 L10,12 L14,8";
     public const string Check = "M4.5,10.5 L8,14 L15.5,6";
@@ -96,6 +99,9 @@ static class Icons
     public const string Lock = "M5.5,9 H14.5 V16.5 H5.5 Z M7.5,9 V6.5 A2.5,2.5 0 0 1 12.5,6.5 V9";
     public const string Arrow = "M4,10 H15.5 M11,5.5 L15.5,10 L11,14.5";
     public const string OpenExternal = "M8,4 H4.5 V15.5 H16 V12 M11,3.5 H16.5 V9 M16.5,3.5 L9,11";
+    /// Fork (spec 015): the main window's menu.
+    public const string Home = "M3.5,9 L10,3.5 L16.5,9 V16.5 H12 V12 H8 V16.5 H3.5 Z";
+    public const string Clipboard = "M7,3.5 H13 V6 H7 Z M13,4.5 H15 V16.5 H5 V4.5 H7 M7.5,10 L9.3,11.8 L12.7,8.2";
 }
 
 static class Ui

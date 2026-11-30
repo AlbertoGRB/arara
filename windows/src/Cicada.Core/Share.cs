@@ -360,9 +360,10 @@ public sealed class ShareClient
 
     readonly string? root;
 
-    /// A dev build can point at a local Worker: CICADA_SHARE_SERVER=http://127.0.0.1:8787.
-    public Uri Base => Environment.GetEnvironmentVariable("CICADA_SHARE_SERVER") is { Length: > 0 } s && Uri.TryCreate(s, UriKind.Absolute, out var u)
-        ? u : new Uri("https://cicada.indaloop.app");
+    /// The fork has no share server (spec 001): only CICADA_SHARE_SERVER names one, and without it
+    /// every request fails before it is sent.
+    public Uri? Base { get; init; } = Environment.GetEnvironmentVariable("CICADA_SHARE_SERVER") is { Length: > 0 } s && Uri.TryCreate(s, UriKind.Absolute, out var u)
+        ? u : null;
 
     string DeviceFile => Path.Combine(root ?? Paths.Root, "share-device.json");
 
@@ -397,7 +398,7 @@ public sealed class ShareClient
         {
             var d = LoadDevice();
             var key = Convert.FromBase64String(d.Key);
-            if (!force && d.Id is { } known && d.Server == Base.AbsoluteUri) return (key, known);
+            if (!force && d.Id is { } known && d.Server == Base?.AbsoluteUri) return (key, known);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var pub = Ed25519.PublicKey(key);
             var nonce = await Task.Run(() => ProofOfWork(pub));
@@ -410,7 +411,7 @@ public sealed class ShareClient
                 Log.Debug($"share: register failed {status} {Field(data, "code") ?? "?"}");
                 throw new Failure(Field(data, "code") ?? "register_failed", RetryAfter(data));
             }
-            d.Id = id; d.Server = Base.AbsoluteUri;
+            d.Id = id; d.Server = Base?.AbsoluteUri;
             SaveDevice(d);
             Log.Debug("share: device registered");
             return (key, id);
@@ -440,7 +441,8 @@ public sealed class ShareClient
 
     async Task<(string body, int status)> Send(string method, string path, string? body, Dictionary<string, string>? headers, (byte[] key, string id)? signer)
     {
-        using var req = new HttpRequestMessage(new HttpMethod(method), new Uri(Base, path));
+        var server = Base ?? throw new Failure("no_server", null);
+        using var req = new HttpRequestMessage(new HttpMethod(method), new Uri(server, path));
         if (body is not null) req.Content = new StringContent(body, Encoding.UTF8, "application/json");
         req.Headers.TryAddWithoutValidation("X-Cicada-Client", $"{platform}/{version}");
         foreach (var (k, v) in headers ?? []) req.Headers.TryAddWithoutValidation(k, v);

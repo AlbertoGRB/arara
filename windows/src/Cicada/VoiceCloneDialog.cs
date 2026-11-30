@@ -7,9 +7,10 @@ using static Cicada.Strings;
 
 namespace Cicada.App;
 
-/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a passage for
-/// 10–15 s (it stops by itself at 15) → Ming hears what was said → listen to the recording and to the
-/// clone speaking the room's language → 用这个声音 keeps it. Nothing is kept until then.
+/// 我自己的声音's recording, the Mac's VoiceCloneSheet in a Windows 11 dialog: read a long passage with no
+/// time limit (Alberto: read it all, no rush, then the app works on it) → its best 15 s are kept
+/// (Ling's limit, VoicePace.Best) and Ming hears them → listen to them and to the clone speaking the
+/// room's language → 用这个声音 keeps it. Nothing is kept until then.
 sealed class VoiceCloneDialog
 {
     enum Phase { Idle, Recording, Checking, Failed, Ready }
@@ -25,10 +26,12 @@ sealed class VoiceCloneDialog
     DeviceRecorder? recorder;
     DispatcherTimer? timer;
     DateTime started;
-    double seconds;
-    bool saved, playingOriginal, playingClone;
+    double seconds, recordedSeconds;
+    bool saved, playingOriginal, playingClone, stopped;
+    // Fork: why the cloned voice didn't play, under the two rows (it used to just stop, mute).
+    string? cloneNote;
     // Updated ten times a second while recording, without rebuilding the dialog.
-    ColumnDefinition? levelOn, levelOff, timeOn, timeOff;
+    ColumnDefinition? levelOn, levelOff;
     TextBlock? clock;
 
     VoiceCloneDialog(Controller app, string target, Window? owner)
@@ -57,7 +60,7 @@ sealed class VoiceCloneDialog
     /// debug pipe's `ownvoice dialog <wav>`, for a machine without a microphone).
     public static bool Open(Controller app, string target, byte[]? recorded)
     {
-        var d = new VoiceCloneDialog(app, target, app.OpenSettings);
+        var d = new VoiceCloneDialog(app, target, app.MainOwner);
         d.Render();
         if (recorded is not null) d.window.Loaded += (_, _) => _ = d.Check(recorded);
         d.window.ShowDialog();
@@ -68,7 +71,7 @@ sealed class VoiceCloneDialog
 
     void Render()
     {
-        levelOn = levelOff = timeOn = timeOff = null; clock = null;
+        levelOn = levelOff = null; clock = null;
         body.Child = phase == Phase.Ready ? Review() : Record();
     }
 
@@ -84,7 +87,8 @@ sealed class VoiceCloneDialog
         stack.Children.Add(Spaced(new Border { Background = Palette.Mica, CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 14, 16, 14), Child = passage }, 16));
         stack.Children.Add(Spaced(Ui.Text(L("这是我自己的声音。只在我说话时用它替我翻译。"), 12, Palette.Secondary), 12));
 
-        // The level and the time read so far; the range under them.
+        // The microphone's level (it should move as you speak) and the time read so far. Fork: no time
+        // bar and no range: the reading has no time limit, the best 15 s are kept afterwards.
         var level = Bar(Palette.Live, 6, out levelOn, out levelOff);
         clock = Ui.Text(Clock(seconds), 13, Palette.Ink, FontWeights.SemiBold, wrap: false);
         clock.Margin = new Thickness(12, 0, 0, 0);
@@ -93,9 +97,8 @@ sealed class VoiceCloneDialog
         meter.Children.Add(clock);
         meter.Children.Add(level);
         stack.Children.Add(meter);
-        stack.Children.Add(Spaced(Bar(Palette.Live, 4, out timeOn, out timeOff, Palette.Subtle), 8));
-        Show(0, Math.Min(1, seconds / VoiceReference.MaxSeconds));
-        stack.Children.Add(Spaced(Ui.Text(LF("%lld–%lld 秒", (int)VoiceReference.MinSeconds, (int)VoiceReference.MaxSeconds), 12, Palette.Tertiary), 6));
+        Show(0);
+        stack.Children.Add(Spaced(Ui.Text("Sem limite de tempo: leia o texto todo, no seu ritmo, e clique em Terminei. Depois o app escolhe o melhor trecho, de até 15 s.", 12, Palette.Tertiary), 6));
         if (phase == Phase.Failed && failure is not null) stack.Children.Add(Spaced(Ui.Text(failure, 12, Palette.Danger), 10));
 
         FrameworkElement action = phase switch
@@ -112,6 +115,7 @@ sealed class VoiceCloneDialog
     {
         app.StopPreview();
         failure = null;
+        cloneNote = null;
         seconds = 0;
         if (app.OwnVoiceMic() is not { } mic) { Fail(L("麦克风没收到声音，请检查麦克风权限")); return; }
         var r = new DeviceRecorder(mic.Id);
@@ -131,8 +135,16 @@ sealed class VoiceCloneDialog
         {
             if (recorder is not { } rec) return;
             seconds = (DateTime.UtcNow - started).TotalSeconds;
-            Show(rec.Level, Math.Min(1, seconds / VoiceReference.MaxSeconds));
-            if (seconds >= VoiceReference.MaxSeconds) _ = Finish();
+            // Fork: a microphone that opened but sends nothing is said at once, not after the whole
+            // passage was read for "too short".
+            if (seconds >= 2.5 && rec.Captured == 0)
+            {
+                Log.Debug("voice clone: the microphone sends nothing");
+                Fail($"O microfone “{mic.Name}” não está mandando som. Desligue e ligue o fone de novo, ou escolha outro microfone em Configurações › Microfone, e grave de novo.");
+                return;
+            }
+            Show(rec.Level);
+            if (seconds >= VoiceReference.StopSeconds) _ = Finish();
         };
         timer.Start();
     }
@@ -150,6 +162,8 @@ sealed class VoiceCloneDialog
     {
         if (phase != Phase.Recording) return;
         var pcm = StopRecording();
+        // Fork: without the last 0.3 s, the click on 读完了 (loud next to a laptop's microphone).
+        if (pcm.Length > 4800) pcm = pcm[..^4800];
         await Check(Wav.Bytes(pcm));
     }
 
@@ -157,7 +171,7 @@ sealed class VoiceCloneDialog
     async Task Check(byte[] recorded)
     {
         wav = recorded;
-        seconds = Math.Max(0, recorded.Length - 44) / 32000.0;
+        seconds = recordedSeconds = Math.Max(0, recorded.Length - 44) / 32000.0;
         phase = Phase.Checking;
         Render();
         var (outcome, text, trimmed) = await VoiceCloneCheck.Check(recorded, app.Transcribe);
@@ -198,14 +212,19 @@ sealed class VoiceCloneDialog
         header.Children.Add(Ui.Text(L("录好了，先听听像不像"), 20, Palette.Ink, FontWeights.Bold));
         stack.Children.Add(header);
         stack.Children.Add(Spaced(Ui.Helper(LF("%lld 秒 · 识别出的文字会与录音一起用于学习你的音色", (int)Math.Round(seconds))), 6));
+        if (recordedSeconds > seconds + 1)
+            stack.Children.Add(Spaced(Ui.Text($"Você gravou {Math.Round(recordedSeconds)} s. O serviço de voz usa no máximo 15 s, então ficou o trecho mais fluente: {Math.Round(seconds)} s.", 12, Palette.Secondary), 6));
         var rows = new StackPanel();
         rows.Children.Add(Row(playingOriginal, accent: false, L("你的原声"), transcript, null, PlayOriginal));
         rows.Children.Add(Row(playingClone, accent: true, LF("用你的声音说%@", Ui.TargetName(target)), VoiceCatalog.Sample(target), L("对方会听到这个"), PlayClone));
         stack.Children.Add(Spaced(new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = rows }, 16));
-        if (!app.Ling.Clones) stack.Children.Add(Spaced(Ui.Text(L("需先在“AI 服务”中填入 Ling key，才能使用你自己的声音。"), 12, Palette.Danger), 10));
+        if (cloneNote is not null) stack.Children.Add(Spaced(Ui.Text(cloneNote, 12, Palette.Danger), 10));
+        // The voice is cloned through Ling's own client (spec 006), whichever service is in use.
+        var clones = app.Services.Cloner.Clones;
+        if (!clones) stack.Children.Add(Spaced(Ui.Text(L("需先在“AI 服务”中填入 Ling key，才能使用你自己的声音。"), 12, Palette.Danger), 10));
         stack.Children.Add(Spaced(Ui.Text(L("听起来不像或有杂音？换个安静的地方重录一次。录音仅保存在本机，可随时删除。"), 12, Palette.Tertiary), 12));
         var use = Ui.Button(L("用这个声音"), Save, Ui.Kind.Primary);
-        use.IsEnabled = app.Ling.Clones;
+        use.IsEnabled = clones;
         stack.Children.Add(Spaced(Buttons(Ui.Button(L("重录"), () => { app.StopPreview(); Start(); }), use), 24));
         return stack;
     }
@@ -234,7 +253,7 @@ sealed class VoiceCloneDialog
     async void PlayOriginal()
     {
         if (wav is null) return;
-        if (playingOriginal || playingClone) { app.StopPreview(); return; }
+        if (playingOriginal || playingClone) { stopped = true; app.StopPreview(); return; }
         playingOriginal = true; Render();
         try { await app.PlayRecording(wav); } finally { playingOriginal = false; Render(); }
     }
@@ -242,9 +261,16 @@ sealed class VoiceCloneDialog
     async void PlayClone()
     {
         if (wav is null) return;
-        if (playingOriginal || playingClone) { app.StopPreview(); return; }
-        playingClone = true; Render();
-        try { await app.PreviewOwnVoice(wav, transcript, target); } finally { playingClone = false; Render(); }
+        if (playingOriginal || playingClone) { stopped = true; app.StopPreview(); return; }
+        playingClone = true; stopped = false; cloneNote = null; Render();
+        var played = false;
+        try { played = await app.PreviewOwnVoice(wav, transcript, target); }
+        finally
+        {
+            playingClone = false;
+            if (!played && !stopped) cloneNote = "Não saiu som com a sua voz: o serviço de voz não devolveu áudio para esta gravação. Grave de novo.";
+            Render();
+        }
     }
 
     void Save()
@@ -279,17 +305,12 @@ sealed class VoiceCloneDialog
         return grid;
     }
 
-    void Show(float level, double elapsed)
+    void Show(float level)
     {
         if (levelOn is not null && levelOff is not null)
         {
             levelOn.Width = new GridLength(Math.Clamp(level, 0, 1), GridUnitType.Star);
             levelOff.Width = new GridLength(1 - Math.Clamp(level, 0, 1), GridUnitType.Star);
-        }
-        if (timeOn is not null && timeOff is not null)
-        {
-            timeOn.Width = new GridLength(elapsed, GridUnitType.Star);
-            timeOff.Width = new GridLength(1 - elapsed, GridUnitType.Star);
         }
         if (clock is not null) clock.Text = Clock(seconds);
     }

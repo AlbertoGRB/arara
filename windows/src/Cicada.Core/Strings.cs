@@ -20,7 +20,7 @@ public static class Strings
     /// Dates in the app's language, not Windows': English Cicada on Chinese Windows writes "Nov 4".
     public static CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo("zh-CN");
 
-    /// Loads the table for `language` ("en", "ja", "ko"; anything else is Chinese) from
+    /// Loads the table for `language` ("en", "ja", "ko"; anything else is English, Chinese for zh) from
     /// `folder`/<lang>.lproj/Localizable.strings.
     public static void Load(string folder, string? language = null) =>
         Load(path => File.Exists(Path.Combine(folder, path)) ? File.ReadAllText(Path.Combine(folder, path), Encoding.UTF8) : null, language);
@@ -31,8 +31,9 @@ public static class Strings
     {
         var ui = language ?? CultureInfo.CurrentUICulture.Name;
         var head = ui.Split('-')[0];
-        Language = head is "en" or "ja" or "ko" ? head : "zh-Hans";
-        Culture = CultureInfo.GetCultureInfo(Language switch { "en" => "en-US", "ja" => "ja-JP", "ko" => "ko-KR", _ => "zh-CN" });
+        // The fork reads English on any language it has no table for (a Chinese UI only for Chinese).
+        Language = head is "en" or "ja" or "ko" or "pt" ? head : head == "zh" ? "zh-Hans" : "en";
+        Culture = CultureInfo.GetCultureInfo(Language switch { "en" => "en-US", "ja" => "ja-JP", "ko" => "ko-KR", "pt" => "pt-BR", _ => "zh-CN" });
         // The Mac's table, then the Windows-only strings over it (Windows.strings, same format).
         table = [];
         foreach (var name in new[] { "Localizable.strings", "Windows.strings" })
@@ -43,9 +44,9 @@ public static class Strings
         plurals = read($"{Language}.lproj/Localizable.stringsdict") is { } dict ? ParsePlurals(dict) : [];
     }
 
-    /// Only English has more than one form among the app's languages: "one" for exactly 1.
+    /// English and Portuguese have "one" for exactly 1; the others have a single form.
     static string Category(object? n) =>
-        Language == "en" && n is IConvertible c && c.ToDouble(CultureInfo.InvariantCulture) == 1 ? "one" : "other";
+        Language is "en" or "pt" && n is IConvertible c && c.ToDouble(CultureInfo.InvariantCulture) == 1 ? "one" : "other";
 
     public static string L(string key) => table.TryGetValue(key, out var v) && v.Length > 0 ? v : key;
 

@@ -1206,14 +1206,14 @@
 "只有 Ling 能用你自己的声音" = "Only Ling supports your own voice";
 "用我自己的声音" = "Use my own voice";
 "录制" = "Record";
-"录 15 秒原声，对方听到你的音色，晚约 3 秒" = "Record 15 s so they hear your own voice, about 3 s later";
+"录 15 秒原声，对方听到你的音色，晚约 3 秒" = "Read a text aloud so they hear your own voice, about 3 s later";
 "已录 %lld 秒 · %@" = "Recorded %lld s · %@";
 "读得偏慢" = "Read slowly";
 "重录" = "Re-record";
 "最像你" = "sounds most like you";
 "会带你的口音" = "keeps your accent";
 "录制你的声音" = "Record your voice";
-"请用平时开会的自然语气朗读以下段落，约 15 秒，在安静环境下录制效果最佳。" = "Read this passage aloud the way you talk in meetings, about 15 s. A quiet room works best.";
+"请用平时开会的自然语气朗读以下段落，约 15 秒，在安静环境下录制效果最佳。" = "Read this passage aloud the way you talk in meetings. There's no time limit: read it to the end, no rush. A quiet room works best.";
 "这是我自己的声音。只在我说话时用它替我翻译。" = "This is my own voice. Use it only to translate for me when I speak.";
 "读完了" = "Done";
 "开始录" = "Start";

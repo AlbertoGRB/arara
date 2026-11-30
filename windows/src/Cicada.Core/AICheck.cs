@@ -336,8 +336,8 @@ public sealed class AICheck
         }
     }
 
-    /// The website's proxy help, in the UI language.
-    public static string HelpUrl => "https://cicada.indaloop.app" + (Strings.Language is "en" or "ja" or "ko" ? "/" + Strings.Language : "") + "/start/#proxy";
+    /// The author's proxy help page: the fork has no page of its own, so the view shows no button.
+    public static string? HelpUrl => null;
 
     /// "12 分钟前": when the newest evidence came in, for "%@ 开会时用过".
     public static string Ago(DateTimeOffset at, DateTimeOffset now)
