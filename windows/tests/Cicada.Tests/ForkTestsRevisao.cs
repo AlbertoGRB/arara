@@ -461,6 +461,35 @@ static partial class Tests
         Check(clock.ElapsedMilliseconds < 2000, $"a huge line with no colon stays fast: {clock.ElapsedMilliseconds} ms");
     }
 
+    public static void APasswordInConfigOrUnderAnyLabelIsCleaned()
+    {
+        var leaks = new[]
+        {
+            // Glued to an acronym or all in lowercase, the way .NET and PHP config write it.
+            "\"DBPassword\": \"hunter2\"", "FTPPassword: hunter2", "SMTPPassword=hunter2", "AWSSecretKey=hunter2", "\"JWTSecret\": \"hunter2\"",
+            "userPWD=hunter2", "dbpassword=hunter2", "newpassword=hunter2", "$dbpassword = \"hunter2\";", "confirmarsenha: hunter2", "campoDeSenha: hunter2",
+            // Below a label: starting with "#", decorated, after a rule, in a YAML block, an old Mac line end.
+            "Senha:\n#Inova2024hunter2", "==Senha:==\nhunter2", "`Senha:`\nhunter2", "<mark>Senha:</mark>\nhunter2", "**Senha: **\nhunter2",
+            "Senha: ⬇️\nhunter2", "Senha: \nhunter2", "password: |\n  hunter2\n  hunter2", "Senha:\n---\nhunter2", "Senha:\rhunter2",
+            "Senha:\n```\nhunter2\n```", "Senha:\nSenha do admin:\nhunter2", "Senhas:\nGmail:\nhunter2",
+            // Accounts with no list mark.
+            "Senhas:\nGmail:\nabc\nGitHub:\nhunter2", "Senhas:\n\nGmail:\nabc\n\nGitHub:\n- hunter2", "Senhas:\nGmail: abc\nGitHub: hunter2\nuser=hunter2",
+            // Lists: at the label's level, with blank lines, with continuations, in a callout.
+            "- Senhas:\n- Gmail: hunter2\n- GitHub: hunter2", "Senhas:\n- abc\n\n- hunter2", "Senhas:\n- Gmail\n  hunter2\n- GitHub\n  hunter2",
+            "> - Senhas:\n>   - hunter2\n>   - hunter2", "> Senha:\n> hunter2",
+            // A link whose password has "@" or "/".
+            "https://alberto:hunter2/ss@painel.x.com", "postgres://app:ss@hunter2@localhost",
+        }.Select(VaultBase.Clean).Where(c => c.Contains("hunter2") || c.Contains("Inova2024")).ToList();
+        Check(leaks.Count == 0, $"the value is gone ({leaks.Count}): {string.Join(" ‖ ", leaks)}");
+        Equal("> Senha:\n> [removido]", VaultBase.Clean("> Senha:\n> abc123"), "a callout keeps its mark");
+        Equal("postgres://app:[removido]@localhost:5432/db", VaultBase.Clean("postgres://app:p@ss@localhost:5432/db"), "the link keeps its host");
+        Equal("- Senha:\n  [removido]\n- Usuário: alberto", VaultBase.Clean("- Senha:\n  abc123\n- Usuário: alberto"), "under a list item, the next item stays");
+        Equal("Senha:\n[removido]\nUsuário:\nalberto", VaultBase.Clean("Senha:\nabc123\nUsuário:\nalberto"), "a label after the value stays");
+        Equal("Senhas:\n[removido]\n[removido]\nComprar pão.", VaultBase.Clean("Senhas:\nGmail: abc\nGitHub: def\nComprar pão."), "the accounts go, the next line stays");
+        const string work = "Secretário: João Lima. RESENHA: boa. Ele DESENHA: telas novas.\n## Senhas\nTroca a cada 90 dias.";
+        Equal(work, VaultBase.Clean(work), "a secretary, a review, drawing and a heading stay");
+    }
+
     public static void PhonesInAListAreCleaned()
     {
         var c = VaultBase.Clean("Telefones: 3241-5566/5567. Recepção 3241-5566/3241-5567. Fone 3241-5566,3241-5567. Cel 91234-5678/91234-5679. Dra. Ana 3241-5566/67.");

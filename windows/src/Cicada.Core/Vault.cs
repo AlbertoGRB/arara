@@ -197,8 +197,9 @@ public sealed class VaultBase
         // Supabase (sbp_), Stripe (rk_live_…) and the like: a short prefix, an underscore, a long tail with digits.
         (new(@"\b[a-z]{2,8}_(?:[a-z]{2,8}_)?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}\b"), "[chave]"),
         (new(@"\bAIza[0-9A-Za-z_-]{35}\b"), "[chave]"),
-        // The password in a link ("postgres://user:abc123@host", "redis://:abc123@cache").
-        (new(@"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s/@]+@"), "$1[removido]@"),
+        // The password in a link ("postgres://user:abc123@host", "redis://:abc123@cache"), up to the
+        // last "@", since a password can have "@" or "/" in it ("p@ss@host").
+        (new(@"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]*:)\S*@"), "$1[removido]@"),
         // An API key's value, whatever it looks like (spec 008: "api_key=").
         (new(@"(?i)(?<![A-Za-z0-9])(api[_ -]?key|access[_ -]?key)(?![A-Za-z0-9])([^:=\n]{0,30}?[:=][ \t]*)(?:""[^""\n]*""|'[^'\n]*'|`[^`\n]*`|[^\s""'`]+)"), "$1$2[removido]"),
         // A token's, when it looks like one (8+ characters with a digit) or is quoted: "token: JWT em
@@ -233,26 +234,34 @@ public sealed class VaultBase
 
     const string Removed = "[removido]";
 
-    // The word, on its own ("Senha", "senhas", "senha1", "Passwords") or glued to a name the way code
-    // glues it ("adminPassword", "PGPASSWORD", "db_password"). Not inside a word: "desenha",
-    // "resenha", "supersecretvalue". "Secretaria" and "secretamente" aren't passwords either.
+    // The word, on its own ("Senha", "senhas", "senha1", "Passwords") or glued to a name however
+    // code and config glue it ("adminPassword", "DBPassword", "dbpassword", "userPWD",
+    // "confirmarsenha", "campoDeSenha"). "Desenha", "resenha", "secretaria", "secretário" and
+    // "secretamente" aren't passwords.
     static readonly Regex PasswordWord = new(
-        @"(?<![\p{L}\p{N}])(?i:senha|password|passwd|pwd|secret(?!ar|ár|amente))" +
-        @"|(?<=[\p{Ll}\p{N}])(?:Senha|Password|Passwd|Pwd|Secret)" +
-        @"|(?<=[\p{Lu}\p{N}])(?:SENHA|PASSWORD|PASSWD|PWD|SECRET)" +
-        @"|(?<=_)(?i:senha|password|passwd|pwd|secret)");
+        @"(?<![dDrR][eE])(?i:senha)|(?<=[\p{L}\p{N}])Senha|(?i:password|passwd|pwd|secret(?!ar|ár|amente))");
 
     static readonly Regex ListItem = new(@"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?");
+    static readonly Regex Blank = new(@"^[ \t>]*\r?$");
+    // Blank, in a callout too ("> "), or a rule ("---").
+    static readonly Regex Filler = new(@"^[ \t>]*(?:(?:[-*_=][ \t]*){3,})?\r?$");
+    static readonly Regex FenceLine = new(@"^[ \t>]*(?:```|~~~)");
+    static readonly Regex HeadingLine = new(@"^[ \t>]*#{1,6}[ \t]");
+    // Formatting around a label ("<mark>Senha:</mark>").
+    static readonly Regex Tag = new(@"(?i)</?(?:mark|b|strong|i|em|u|s|del|span|code|kbd|font|small|sup|sub)\b[^>]*>");
+    static readonly Regex LoneCr = new(@"\r(?!\n)");
 
     /// A password's value goes, always (Alberto, 29/11/2026): every exception for how passwords
     /// are handled ("Hash de senha: bcrypt") let one through. Line by line: the first ":" or "="
     /// after the word, whatever the label before it ("Senha do Wi-Fi do escritório:"), and the
     /// value up to the end of the sentence, quotes and lists and all ("Senhas: abc, def"). A line
-    /// that ends at the colon has its value below it. A line with no colon after the word has none
-    /// after a later one either, so a huge line costs one pass.
+    /// that ends at the colon, or has only formatting after it ("**Senha:**", "==Senha:==",
+    /// "Senha: ⬇️", "password: |"), has its value below it. A line with no colon after the word has
+    /// none after a later one either, so a huge line costs one pass. An old Mac line end ("\r")
+    /// counts as one.
     static string Passwords(string text)
     {
-        var lines = text.Split('\n');
+        var lines = LoneCr.Replace(text, "\n").Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
             int from = 0, below = i;
@@ -261,10 +270,9 @@ public sealed class VaultBase
                 var line = lines[i];
                 int sep = Separator(line, m.Index + m.Length);
                 if (sep < 0) break;
+                if (!Tag.Replace(line[(sep + 1)..], "").Any(char.IsLetterOrDigit)) { below = Below(lines, i); break; }
                 int v = sep + 1;
-                while (v < line.Length && line[v] is '*' or '_') v++; // "**Senha:**"
-                while (v < line.Length && line[v] is ' ' or '\t') v++;
-                if (v == line.Length || line[v] == '\r') { below = Below(lines, i); break; }
+                while (line[v] is '*' or '_' or '=' || line[v] != '\r' && char.IsWhiteSpace(line[v])) v++;
                 lines[i] = line[..v] + Removed + line[(v + ValueEnd(line, v))..];
                 from = v + Removed.Length;
             }
@@ -297,30 +305,86 @@ public sealed class VaultBase
         return i - v;
     }
 
-    // The value under a label that ends the line at the colon, after up to 2 blank lines: the next
-    // line, or the list under it ("Senhas:⏎- abc⏎- def"): the whole list, or under a list item the
-    // items deeper than it, the first item always. A heading isn't a value. Returns the last line
-    // it took.
+    // The value under a label, after up to 2 blank lines or a rule: a code block whole, the list
+    // under it, or the next line with what goes with it. Labels right under it ("Senhas:⏎Gmail:⏎
+    // abc⏎GitHub:⏎def") pass the value down, each of them. A heading ("# Login", not
+    // "#Inova2024") isn't a value. Returns the last line it took.
     static int Below(string[] lines, int at)
     {
-        int j = at + 1;
-        while (j < lines.Length && j <= at + 2 && lines[j].Trim().Length == 0) j++;
-        if (j >= lines.Length || lines[j].Trim().Length == 0 || lines[j].TrimStart().StartsWith('#')) return at;
-        if (!ListItem.IsMatch(lines[j]))
+        bool labels = false;
+        while (true)
         {
-            lines[j] = lines[j][..Indent(lines[j])] + Removed + Cr(lines[j]);
-            return j;
+            int j = Next(lines, at);
+            if (j >= lines.Length || Filler.IsMatch(lines[j]) || HeadingLine.IsMatch(lines[j])) return at;
+            if (FenceLine.IsMatch(lines[j]))
+            {
+                int k = j + 1;
+                for (; k < lines.Length && !FenceLine.IsMatch(lines[k]); k++) Clear(lines, k);
+                return Math.Min(k, lines.Length - 1);
+            }
+            bool item = ListItem.IsMatch(lines[j]);
+            if (!item && EndsAtColon(lines[j])) { at = j; labels = true; continue; }
+            int last = item ? List(lines, at, j) : Lines(lines, at, j), n = Next(lines, last);
+            if (!labels || n >= lines.Length || ListItem.IsMatch(lines[n]) || !EndsAtColon(lines[n])) return last;
+            at = n;
         }
-        int depth = ListItem.IsMatch(lines[at]) ? Indent(lines[at]) : -1, last = j;
-        for (int k = j; k < lines.Length && ListItem.Match(lines[k]) is { Success: true } item && (k == j || Indent(lines[k]) > depth); k++)
+    }
+
+    static int Next(string[] lines, int at)
+    {
+        int j = at + 1;
+        while (j < lines.Length && j <= at + 2 && Filler.IsMatch(lines[j])) j++;
+        return j;
+    }
+
+    static bool EndsAtColon(string line) => line.TrimEnd().TrimEnd('*', '_', '=', '`').EndsWith(':');
+
+    // "Gmail: abc", "user=abc".
+    static readonly Regex Account = new(@"^[^:=]{1,40}(?:=|:(?!//))[ \t]*\S");
+
+    // The line at `j` and the lines indented under it ("password: |⏎  abc⏎  def"), or, when it
+    // names an account ("Senhas:⏎Gmail: abc"), the account lines right after it ("GitHub: def").
+    static int Lines(string[] lines, int at, int j)
+    {
+        int depth = Depth(lines[j]), last = j;
+        bool deeper = depth > Depth(lines[at]), accounts = Account.IsMatch(lines[j]);
+        Clear(lines, j);
+        for (int k = j + 1; k < lines.Length && !Blank.IsMatch(lines[k]) && (deeper ? Depth(lines[k]) >= depth : accounts && Account.IsMatch(lines[k])); k++)
         {
-            lines[k] = item.Value + Removed + Cr(lines[k]);
+            Clear(lines, k);
             last = k;
         }
         return last;
     }
 
-    static int Indent(string line) => line.Length - line.TrimStart(' ', '\t').Length;
+    // The list from `j` under the label at `at`, its blank lines and continuations too ("- Gmail⏎
+    // abc"): the whole list, or under a list item the items deeper than it, or all of its level
+    // when the first one is at it ("- Senhas:⏎- Gmail: abc⏎- GitHub: def").
+    static int List(string[] lines, int at, int j)
+    {
+        int label = ListItem.IsMatch(lines[at]) ? Depth(lines[at]) : -1, first = Depth(lines[j]);
+        int min = label < 0 ? 0 : first > label ? label + 1 : first, last = j, item = j;
+        for (int k = j; k < lines.Length; k++)
+        {
+            var m = ListItem.Match(lines[k]);
+            if (m.Success && Depth(lines[k]) >= min) { lines[k] = m.Value + Removed + Cr(lines[k]); item = k; }
+            else if (!m.Success && !Blank.IsMatch(lines[k]) && Depth(lines[k]) > Depth(lines[item])) Clear(lines, k);
+            else if (Blank.IsMatch(lines[k]) && k + 1 < lines.Length && ListItem.IsMatch(lines[k + 1]) && Depth(lines[k + 1]) >= min) continue;
+            else break;
+            last = k;
+        }
+        return last;
+    }
+
+    static void Clear(string[] lines, int k) => lines[k] = lines[k][..Depth(lines[k])] + Removed + Cr(lines[k]);
+
+    // Spaces, tabs and the ">" of a callout.
+    static int Depth(string line)
+    {
+        int i = 0;
+        while (i < line.Length && line[i] is ' ' or '\t' or '>') i++;
+        return i;
+    }
 
     static string Cr(string line) => line.EndsWith('\r') ? "\r" : "";
 
