@@ -11,9 +11,7 @@ namespace Arara.App;
 /// why in one line and offers the one thing that fixes it (one dark button, at most one other).
 static class AICheckView
 {
-    static readonly SolidColorBrush OkPale = Frozen(0xE3, 0xF1, 0xE8);
-
-    static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+    static SolidColorBrush OkPale => Palette.SuccessPale;
 
     /// `changeKey` opens the key field (settings: 更换; onboarding: back to pasting). The settings
     /// have 重新检查 beside the key already; the onboarding needs it in the failed step. `compact`

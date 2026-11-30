@@ -13,13 +13,14 @@ namespace Arara.App;
 /// meeting, and the toast with 撤销.
 static class FixViews
 {
-    static readonly SolidColorBrush ChipFill = Frozen(0xF2, 0xF3, 0xF5);
-    static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+    static SolidColorBrush ChipFill => Palette.Subtle;
 
-    static readonly TextDecorationCollection Dotted = MakeDotted();
-    static TextDecorationCollection MakeDotted()
+    // Frozen with a copy of the grey: freezing the pen would freeze the palette's own brush.
+    static readonly TextDecorationCollection DottedLight = MakeDotted(Color.FromRgb(0x6B, 0x70, 0x80)), DottedDark = MakeDotted(Color.FromRgb(0x86, 0x8B, 0x97));
+    static TextDecorationCollection Dotted => Palette.IsDark ? DottedDark : DottedLight;
+    static TextDecorationCollection MakeDotted(Color grey)
     {
-        var pen = new Pen(Palette.Tertiary, 1.2) { DashStyle = new DashStyle([1, 2], 0), DashCap = PenLineCap.Round };
+        var pen = new Pen(new SolidColorBrush(grey), 1.2) { DashStyle = new DashStyle([1, 2], 0), DashCap = PenLineCap.Round };
         pen.Freeze();
         var c = new TextDecorationCollection { new TextDecoration(TextDecorationLocation.Underline, pen, 2, TextDecorationUnit.FontRecommended, TextDecorationUnit.Pixel) };
         c.Freeze();
@@ -161,7 +162,7 @@ static class FixViews
         };
     }
 
-    static readonly SolidColorBrush AccentWash = Frozen(0xF4, 0xF7, 0xFE);
+    static SolidColorBrush AccentWash => Palette.AccentWash;
 
     /// The last fix decision said back for a few seconds, with 撤销 (null when there is none).
     public static FrameworkElement? Toast(LiveFixes fixes)

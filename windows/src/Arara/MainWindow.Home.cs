@@ -177,7 +177,7 @@ sealed partial class MainWindow
     /// The ink button with the live dot: "Começar a ouvir", and the shortcut on the big one.
     Button StartButton(double height, double size, bool keys)
     {
-        var label = Ui.Row(10, Ui.Dot(Palette.Live, height >= 48 ? 10 : 8), Ui.Text("Começar a ouvir", size, Brushes.White, FontWeights.Bold, wrap: false));
+        var label = Ui.Row(10, Ui.Dot(Palette.Live, height >= 48 ? 10 : 8), Ui.Text("Começar a ouvir", size, Palette.OnPrimary, FontWeights.Bold, wrap: false));
         if (keys) label.Children.Add(Spaced(DarkKey(Hotkey.Label.Replace('+', ' ')), 10));
         return Dark(label, height, () => _ = app.ToggleListening(), "Começar a ouvir");
     }
@@ -185,7 +185,7 @@ sealed partial class MainWindow
     /// While listening: the time, and a click shows the call window.
     Button ListeningButton(double height, double size, out TextBlock clock)
     {
-        clock = Ui.Text("Ouvindo", size, Brushes.White, FontWeights.Bold, wrap: false);
+        clock = Ui.Text("Ouvindo", size, Palette.OnPrimary, FontWeights.Bold, wrap: false);
         System.Windows.Documents.Typography.SetNumeralAlignment(clock, FontNumeralAlignment.Tabular);
         var b = Dark(Ui.Row(10, Ui.LiveDot(8), clock), height, app.ShowNotes, "Mostrar a janela da chamada");
         b.ToolTip = "Mostrar a janela da chamada";
@@ -207,11 +207,12 @@ sealed partial class MainWindow
         return b;
     }
 
-    /// The shortcut inside the ink button: a keycap drawn for a dark ground.
+    /// The shortcut inside the ink button: a keycap in the button's text colour, a touch faded
+    /// (spec 020: the button is navy on light and pale blue on dark).
     static FrameworkElement DarkKey(string keys) => new Border
     {
-        BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-        Padding = new Thickness(7, 1, 7, 2), Child = Ui.Text(keys, 12, Palette.NightText, wrap: false), VerticalAlignment = VerticalAlignment.Center,
+        BorderBrush = Palette.OnPrimary, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Opacity = 0.7,
+        Padding = new Thickness(7, 1, 7, 2), Child = Ui.Text(keys, 12, Palette.OnPrimary, wrap: false), VerticalAlignment = VerticalAlignment.Center,
     };
 
     /// Conexões, the first section of Configurações.

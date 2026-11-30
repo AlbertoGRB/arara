@@ -31,11 +31,10 @@ static class Program
         if (!first) { Native.LetOthersTakeForeground(); DebugServer.Send(args.Contains("--opened") ? "setup opened" : "show records"); return 0; }
         Controller.Arrived = args.FirstOrDefault(a => a is "--installed" or "--updated" or "--opened");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Palette.Register(app.Resources);
         // WPF's own Windows 11 (Fluent) look for the stock controls: menus, combo boxes, text boxes,
-        // check boxes and scroll bars. Light only for now; Arara draws its own surfaces on top.
-#pragma warning disable WPF0001
-        app.ThemeMode = ThemeMode.Light;
-#pragma warning restore WPF0001
+        // check boxes and scroll bars, in the theme's shade (Controller.ApplyTheme, spec 020); Arara
+        // draws its own surfaces on top.
         app.DispatcherUnhandledException += (_, e) => { Log.Debug($"ui: unhandled {e.Exception.GetType().Name}: {e.Exception.Message}"); e.Handled = true; };
         var controller = new Controller(app) { Background = args.Contains("--background") };
         app.Startup += (_, _) => controller.Launch();
@@ -181,6 +180,8 @@ sealed class Controller
         RoomListen = new ListenEngine(Ling, Translator, Store, Notes, Settings, roomSide: true) { Fixes = Fixes };
         RoomListen.Changed += Changed;
         Listen.Changed += Changed;
+        // Spec 020: a theme change during a call waits for it to end.
+        Listen.Changed += () => { if (themeWaiting && !Listen.Listening) Dispatch.BeginInvoke(ApplyTheme); };
         Notes.Changed += Changed;
         Store.Changed += _ => Changed();
         Store.Words += id => Dispatch.BeginInvoke(() => HeardWords(id));
@@ -268,6 +269,9 @@ sealed class Controller
             return;
         }
         Log.Debug($"app: launch {(Paths.Dev ? "dev" : "release")} {Environment.OSVersion.Version}");
+        ApplyTheme();
+        // Spec 020: Windows' light or dark switched (by hand, or on a schedule): "Igual ao Windows" follows.
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatch.BeginInvoke(ApplyTheme); };
         SetUpTray();
         // 保存会议录音: Windows' AAC encoder; a recording the last run didn't close is finished now.
         Store.Audio = new MediaFoundationAudio();
@@ -1814,6 +1818,28 @@ sealed class Controller
         Changed();
     }
 
+    /// Spec 020: the first steps' plan, from the keys that passed: each function's principal and
+    /// reserve at once (KeyPlan.Build). The service that hears is the one in use, so changing it
+    /// reads its key again.
+    public void ApplyKeyPlan(KeyPlan.Slots p)
+    {
+        var s = Settings;
+        if (p == KeyPlan.Slots.Of(s)) return;
+        var hearChanged = p.Hear != s.AiProvider;
+        // The voice's principal is for every language: the ones set one by one follow it again.
+        if (p.VoiceMain != s.VoiceMain) s.SpeakVoices.Clear();
+        (s.AiProvider, s.HearBackup, s.SuggestMain, s.SuggestBackup, s.VoiceMain, s.VoiceBackup) = (p.Hear, p.HearBackup, p.SuggestMain, p.SuggestBackup, p.VoiceMain, p.VoiceBackup);
+        s.Save();
+        Log.Debug($"ai functions: plan hear {p.Hear}/{Or(p.HearBackup)}, suggest {p.SuggestMain}/{Or(p.SuggestBackup)}, voice {Or(p.VoiceMain)}/{Or(p.VoiceBackup)}");
+        static string Or(string v) => v.Length == 0 ? "none" : v;
+        if (hearChanged) { AIChanged(); return; }
+        Services.Hear.Reset();
+        Services.Suggest.Reset();
+        Speak.Fresh();
+        CheckFunctionServices();
+        Changed();
+    }
+
     /// Another service's key, saved in its own file (never in settings) and checked.
     public bool SaveServiceKey(string id, string key)
     {
@@ -1911,6 +1937,39 @@ sealed class Controller
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); return true; }
         catch (Exception e) { Log.Debug($"update: open failed {e.GetType().Name}: {e.Message}"); return false; }
+    }
+
+    // MARK: Fork, theme (spec 020)
+
+    bool themeSet, themeWaiting;
+
+    /// A new theme chosen during a call: the windows keep their colours until it ends.
+    public bool ThemeWaiting => themeWaiting;
+
+    public void SetTheme(string theme)
+    {
+        Settings.Theme = ThemeChoice.Parse(theme);
+        Settings.Save();
+        Log.Debug($"theme: chose {Settings.Theme}");
+        ApplyTheme();
+    }
+
+    /// The colours the setting and Windows call for, in every window now open (the palette's
+    /// brushes change in place) and in the stock controls. Not during a call: the call window
+    /// keeps its colours until the meeting ends.
+    public void ApplyTheme()
+    {
+        var dark = ThemeChoice.IsDark(Settings.Theme, Native.AppsUseLightTheme());
+        if (themeSet && dark == Palette.IsDark) { if (themeWaiting) { themeWaiting = false; Changed(); } return; }
+        if (themeSet && Listen.Listening) { themeWaiting = true; Changed(); return; }
+        themeSet = true; themeWaiting = false;
+        Palette.Apply(dark);
+#pragma warning disable WPF0001
+        application.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
+#pragma warning restore WPF0001
+        foreach (Window w in application.Windows) Native.DarkFrame(w, dark);
+        Log.Debug($"theme: {(dark ? "dark" : "light")}");
+        Changed();
     }
 
     public bool HotkeyRegistered => hotkey?.Registered ?? false;
@@ -2432,14 +2491,34 @@ static class DebugServer
             {
                 if (Environment.GetEnvironmentVariable("ARARA_HOME") is null) return new JsonObject { ["error"] = "demo only runs in a demo folder (ARARA_HOME)" };
                 if (arg == "on") { app.DemoOn(); return app.FunctionState(); }
+                // Spec 020: "demo key gemini" passes its check, "demo key claude NoCredit" fails it so.
+                if (arg.StartsWith("key ") && arg[4..].Split(' ', 2) is [var keyId, ..] && AIProvider.Find(keyId) is not null)
+                {
+                    var demoClient = app.Services.For(keyId);
+                    if (keyId == app.Settings.AiProvider) app.Key.Save("sk-demo-0000000000000000"); else app.Key.Save("sk-demo-0000000000000000", keyId);
+                    demoClient.KeyChanged();
+                    demoClient.SimulateCheck = arg[4..].Split(' ', 2) is [_, var why] && Enum.TryParse<AICheck.Reason>(why, true, out var failed) ? failed : null;
+                    demoClient.SimulatePass = demoClient.SimulateCheck is null;
+                    demoClient.SimulateFailure = LingException.Kind.Timeout;
+                    _ = demoClient.Check();
+                    return new JsonObject { ["key"] = keyId, ["simulated"] = demoClient.SimulateCheck?.ToString() ?? "pass" };
+                }
                 if (arg.StartsWith("suggest "))
                 {
                     var q = arg[8..].Replace("\\n", "\n").Split('|', 3);
                     app.Suggest.Show(new Suggestion(q[0].Trim(), q.Length > 1 ? q[1].Trim() : "", false, 1.6, By: q.Length > 2 ? q[2].Trim() : app.Settings.SuggestMain), notesUsed: 3);
                     break;
                 }
-                return new JsonObject { ["error"] = "demo on | demo suggest <question>|<answer>|<by>" };
+                return new JsonObject { ["error"] = "demo on | demo key <id> [reason] | demo suggest <question>|<answer>|<by>" };
             }
+            // Fork (spec 020): "theme system|light|dark", as Configurações › Idioma sets it.
+            case "theme":
+                if (arg.Length > 0) app.SetTheme(arg);
+                return new JsonObject
+                {
+                    ["theme"] = app.Settings.Theme, ["dark"] = Palette.IsDark, ["waiting"] = app.ThemeWaiting, ["page"] = Palette.Page.Color.ToString(),
+                    ["windows"] = new JsonArray([.. Application.Current.Windows.OfType<Window>().Select(w => (JsonNode)$"{w.GetType().Name} {(w.Background as System.Windows.Media.SolidColorBrush)?.Color} {(ReferenceEquals(w.Background, Palette.Page) ? "page" : ReferenceEquals(w.Background, Palette.Mica) ? "mica" : "own")} frozen={w.Background?.IsFrozen}")]),
+                };
             // Fork (spec 012): "<voice> <name>" as if the user typed it; no name takes it away.
             case "namevoice" when app.Listen.SessionId is { } naming && int.TryParse(arg.Split(' ', 2)[0], out var namedVoice):
                 app.Store.NameVoice(naming, namedVoice, SpeakerNames.Typed(arg.Split(' ', 2) is [_, var givenName] ? givenName : ""));

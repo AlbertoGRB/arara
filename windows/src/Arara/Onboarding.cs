@@ -38,6 +38,7 @@ sealed class Onboarding : Window
     readonly bool installed;
     /// The first page after installing carries 已装好: the installer's window becomes this one.
     readonly int badgeStep;
+    readonly ScrollViewer scroller;
 
     public Onboarding(Controller app, bool installed = false)
     {
@@ -53,12 +54,13 @@ sealed class Onboarding : Window
         DockPanel.SetDock(footer, Dock.Bottom);
         // The page scrolls if it must (a failed check's reason and proxy hint under the key).
         dock.Children.Add(stepper); dock.Children.Add(footer);
-        dock.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        dock.Children.Add(scroller = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = Ui.Frameless(this, dock, resizable: false, captionHeight: 24);
         meter.Tick += (_, _) => { if (step == 1) Meter(); };
         app.Speak.Changed += SpeakChanged;
         app.Ling.Changed += LingChanged;
-        Closed += (_, _) => { StopTap(); app.Speak.Changed -= SpeakChanged; app.Ling.Changed -= LingChanged; LeaveSpeak(keep: false); };
+        app.Services.Changed += ServicesChanged;
+        Closed += (_, _) => { StopTap(); app.Speak.Changed -= SpeakChanged; app.Ling.Changed -= LingChanged; app.Services.Changed -= ServicesChanged; LeaveSpeak(keep: false); };
         System.Windows.Automation.AutomationProperties.SetName(keyBox, L("API key"));
         System.Windows.Automation.AutomationProperties.SetName(keyText, L("API key"));
         keyBox.PasswordChanged += (_, _) => { if (keyText.Text != keyBox.Password) keyText.Text = keyBox.Password; };
@@ -83,6 +85,8 @@ sealed class Onboarding : Window
             app.ShowFlyout();
             return;
         }
+        // Spec 020: the keys page is long; the next step starts at its top.
+        if (Math.Max(0, to) != step) scroller.ScrollToTop();
         step = Math.Max(0, to);
         if (step == 3 && speakBefore is null) { speakBefore = app.Settings.Speak; app.Settings.Speak = true; }
         Render();
@@ -104,7 +108,7 @@ sealed class Onboarding : Window
     {
         if (shownProvider != app.Settings.AiProvider) { shownProvider = app.Settings.AiProvider; keyBox.Clear(); keyStatus.Content = null; hinting = false; }
         stepper.Content = Stepper();
-        page.Content = step switch { 0 => Other ? OtherStep() : KeyStep(), 1 => AudioStep(), 2 => SampleStep(), 3 => SpeakStep(), _ => DoneStep() };
+        page.Content = step switch { 0 => Other ? OtherStep() : KeysStep(), 1 => AudioStep(), 2 => SampleStep(), 3 => SpeakStep(), _ => DoneStep() };
         footer.Content = Footer();
     }
 
@@ -118,7 +122,7 @@ sealed class Onboarding : Window
         logo.Margin = new Thickness(0, 0, 14, 0); logo.VerticalAlignment = VerticalAlignment.Top;
         grid.Children.Add(logo);
         if (step >= Steps) return grid;
-        string[] names = [Other ? L("接 AI 服务") : L("接 Ling"), L("听声音"), L("看效果"), L("同声传译")];
+        string[] names = [Other ? L("接 AI 服务") : "Chaves e tema", L("听声音"), L("看效果"), L("同声传译")];
         for (int i = 0; i < names.Length; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
         for (int i = 0; i < names.Length; i++)
         {
@@ -132,17 +136,29 @@ sealed class Onboarding : Window
         return grid;
     }
 
-    FrameworkElement Page(string title, string text, params UIElement[] body)
+    FrameworkElement Page(string title, string text, params UIElement[] body) => AsidePage(title, text, null, body);
+
+    /// A page with something beside its title, at the right (the keys' theme choice).
+    FrameworkElement AsidePage(string title, string text, FrameworkElement? aside, params UIElement[] body)
     {
         var s = new StackPanel { Margin = new Thickness(64, 30, 64, 0) };
         if (step == badgeStep)
         {
-            var note = Ui.Row(10, Ui.Badge(L("已装好"), new SolidColorBrush(Color.FromRgb(0xE3, 0xF1, 0xE8)), Palette.Success),
+            var note = Ui.Row(10, Ui.Badge(L("已装好"), Palette.SuccessPale, Palette.Success),
                 Ui.Text(L("开始菜单里有Arara了，安装包可以删掉"), 12, Palette.Secondary, wrap: false));
             note.Margin = new Thickness(0, 0, 0, 14);
             s.Children.Add(note);
         }
-        s.Children.Add(Ui.Text(title, 30, Palette.Ink, FontWeights.Bold));
+        var heading = Ui.Text(title, 30, Palette.Ink, FontWeights.Bold);
+        if (aside is null) s.Children.Add(heading);
+        else
+        {
+            var top = new DockPanel();
+            DockPanel.SetDock(aside, Dock.Right);
+            aside.VerticalAlignment = VerticalAlignment.Bottom;
+            top.Children.Add(aside); top.Children.Add(heading);
+            s.Children.Add(top);
+        }
         var p = Ui.Text(text, 14, Palette.Secondary);
         p.Margin = new Thickness(0, 8, 0, 0); p.LineHeight = 22;
         s.Children.Add(p);
@@ -154,7 +170,7 @@ sealed class Onboarding : Window
     /// The Mac's white step card: 18-point corners, no line on the grey ground.
     static Border StepCard(UIElement child, Thickness? padding = null) => new()
     {
-        Background = Brushes.White, CornerRadius = new CornerRadius(18),
+        Background = Palette.Surface, CornerRadius = new CornerRadius(18),
         Padding = padding ?? new Thickness(22, 20, 22, 20), Child = child,
     };
 
@@ -174,7 +190,7 @@ sealed class Onboarding : Window
     static FrameworkElement Disc(int n, bool done = false)
     {
         var disc = new Grid { Width = 26, Height = 26, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 14, 0) };
-        disc.Children.Add(new Ellipse { Fill = done ? new SolidColorBrush(Color.FromRgb(0xE3, 0xF1, 0xE8)) : Palette.Mica });
+        disc.Children.Add(new Ellipse { Fill = done ? Palette.SuccessPale : Palette.Mica });
         if (done) disc.Children.Add(Ui.Icon(Icons.Check, 14, Palette.Success, stroke: 1.8));
         else { var num = Ui.Text($"{n}", 13, Palette.Ink, wrap: false); num.HorizontalAlignment = HorizontalAlignment.Center; num.VerticalAlignment = VerticalAlignment.Center; disc.Children.Add(num); }
         return disc;
@@ -207,19 +223,21 @@ sealed class Onboarding : Window
         UIElement left = back;
         if (step == 0 && Other)
         {
-            var ling = Ui.LinkText(L("‹ 还是用 Ling"), () => Switch("ling"));
-            ling.Foreground = Palette.Secondary;
-            left = Ui.Row(16, ling, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text(LF("仅保存在本机当前账户下，仅发送至 %@", app.Ling.Config.Name), 13, Palette.Secondary, wrap: false)));
+            // Spec 020: back to the page with every key.
+            var keys = Ui.LinkText("‹ Voltar às chaves", () => Switch(KeyPlan.Hearers.FirstOrDefault(id => app.Services.For(id).HasKey) ?? KeyPlan.Hearers[0]));
+            keys.Foreground = Palette.Secondary;
+            left = Ui.Row(16, keys, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text(LF("仅保存在本机当前账户下，仅发送至 %@", app.Ling.Config.Name), 13, Palette.Secondary, wrap: false)));
         }
         else if (step == 0)
         {
-            // A grey link, as on the Mac: Ling stays first and recommended.
-            var other = Ui.LinkText(L("用不了 Ling？"), () => Switch("openrouter"));
+            // A grey link: OpenRouter and ZenMux stay one click away.
+            var other = Ui.LinkText("Usar OpenRouter ou ZenMux", () => Switch("openrouter"));
             other.Foreground = Palette.Secondary;
-            left = Ui.Row(16, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text(L("key 加密存在这台电脑上，只发给 Ling"), 13, Palette.Secondary, wrap: false)), other);
+            left = Ui.Row(16, Ui.Row(8, Ui.Icon(Icons.Lock, 14, Palette.Secondary), Ui.Text("Guardadas só neste PC; cada uma vai só para o seu serviço", 13, Palette.Secondary, wrap: false)), other);
         }
         var next = step switch
         {
+            0 when !Other => KeysNext(),
             0 => Ui.Button(L("继续"), () => _ = SaveKey(), Ui.Kind.Primary, Icons.Arrow, height: 44, iconAfter: true),
             1 => Ui.Button(L("继续"), () => Go(2), peak >= 0.01 ? Ui.Kind.Primary : Ui.Kind.Standard, Icons.Arrow, height: 44, iconAfter: true),
             < Steps => Ui.Button(L("继续"), () => Go(step + 1), Ui.Kind.Primary, Icons.Arrow, height: 44, iconAfter: true),
@@ -240,47 +258,200 @@ sealed class Onboarding : Window
         return row;
     }
 
-    // MARK: 1 · Ling key
+    // MARK: 1 · Every key and the theme (spec 020)
 
-    FrameworkElement KeyStep()
+    /// What each service does here, in the page's words.
+    static string Role(string id) => id switch
     {
-        var open = Ui.Button(L("打开"), () => Process.Start(new ProcessStartInfo("https://chat.ant-ling.com/platform/api") { UseShellExecute = true }), icon: Icons.OpenExternal, height: 36, iconAfter: true);
-        open.MinWidth = 0;
-        var row = KeyRow("sk-…");
-        if (keyBox.Password.Length == 0 && keyStatus.Content is null) ShowCheck();
-        keyStatus.Margin = new Thickness(0, 12, 0, 0);
-        var second = new StackPanel { Children = { row, keyStatus } };
-        var card = StepCard(new StackPanel
+        "openai" => "Ouve a chamada, sugere respostas e fala a tradução. Só ela já basta.",
+        "ling" => "Também ouve e sugere: fica de reserva da OpenAI e guarda a sua própria voz.",
+        "elevenlabs" => "A voz da tradução, mais natural.",
+        "deepseek" => "Reserva das sugestões. Servidores na China.",
+        _ => "Reserva das sugestões.",
+    };
+
+    // Each service's field, row and what was last said under it, kept across renders: a check
+    // finishing redraws only the rows that changed, so a field being typed in keeps its focus.
+    readonly Dictionary<string, PasswordBox> boxes = [];
+    readonly Dictionary<string, ContentControl> rows = [];
+    readonly Dictionary<string, string> drawn = [];
+    readonly Dictionary<string, string> notes = [];
+    readonly HashSet<string> changing = [];
+    readonly ContentControl plan = new();
+
+    FrameworkElement KeysStep()
+    {
+        var list = new StackPanel();
+        foreach (var id in KeyPlan.Offered)
         {
-            Children =
-            {
-                Numbered(Disc(1), L("在 Ling 开放平台创建 key"), L("国内直接注册，不用代理；登录后点“创建令牌”"), open),
-                Divider(),
-                Numbered(Disc(2), L("复制 sk- 开头的 key，回来粘贴"), null, below: second),
-            },
-        });
-        FrameworkElement Benefit(string title, string detail) => new StackPanel { Margin = new Thickness(0, 14, 0, 0), Children = { Ui.Text(title, 14, Palette.Ink), Gap(Ui.Text(detail, 12, Palette.Secondary), 2) } };
-        var side = StepCard(new StackPanel
+            if (list.Children.Count > 0) list.Children.Add(Divider(12));
+            if (!rows.TryGetValue(id, out var host)) rows[id] = host = new ContentControl();
+            Detach(host);
+            drawn.Remove(id);
+            list.Children.Add(host);
+            // A key saved before (Configurações, an earlier run) is checked again here.
+            if (app.Services.For(id) is { HasKey: true, Health: { At: null, IsRunning: false } } c) _ = c.Check();
+        }
+        Detach(plan);
+        plan.Margin = new Thickness(0);
+        RefreshKeys();
+        var theme = Ui.Stack(6, Ui.Text("Tema", 12, Palette.Secondary, wrap: false),
+            Ui.Segmented([(ThemeChoice.System, "Igual ao Windows"), (ThemeChoice.Light, "Claro"), (ThemeChoice.Dark, "Escuro")], ThemeChoice.Parse(app.Settings.Theme), v => { app.SetTheme(v); Render(); }));
+        return AsidePage("Suas chaves de IA", "Cole as chaves que você tem: cada uma é verificada na hora. Para ouvir a chamada basta a da OpenAI (ou a do Ling); as outras são opcionais e também entram depois, em Configurações.",
+            theme, StepCard(list, new Thickness(22, 16, 22, 16)), plan);
+    }
+
+    /// The services whose key passed its check (busy, or a server error that fixes itself, too):
+    /// the plan is built from these.
+    HashSet<string> Verified() =>
+        KeyPlan.Offered.Append(app.Settings.AiProvider).Distinct()
+            .Where(id => app.Services.For(id) is { HasKey: true, Health: { At: not null, IsRunning: false } h } && (h.Failure is null || !h.NeedsUser))
+            .ToHashSet();
+
+    void ServicesChanged() => Dispatcher.BeginInvoke(() => { if (step >= Steps) page.Content = DoneStep(); else RefreshKeys(); });
+
+    /// The rows whose state changed, the plan and Continuar.
+    void RefreshKeys()
+    {
+        if (step != 0 || Other) return;
+        foreach (var id in KeyPlan.Offered)
         {
-            Children =
+            if (!rows.TryGetValue(id, out var host)) continue;
+            var c = app.Services.For(id);
+            var h = c.Health;
+            var state = $"{c.HasKey}|{c.CurrentKey()?.Length}|{h.IsRunning}|{h.At}|{h.Failure?.Why}|{h.IsBusy}|{changing.Contains(id)}|{notes.GetValueOrDefault(id)}|{c.AccountVoices.Count}";
+            if (drawn.GetValueOrDefault(id) == state) continue;
+            drawn[id] = state;
+            host.Content = ServiceRow(id);
+        }
+        var ok = Verified();
+        var slots = KeyPlan.Build(ok, KeyPlan.Slots.Of(app.Settings), keep: app.Settings.Onboarded);
+        var grid = new Grid();
+        var lines = KeyPlan.Lines(slots, ok);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            var (function, text) = lines[i];
+            var missing = text.StartsWith("falta");
+            var cell = Ui.Stack(3, Ui.Text(function, 12, Palette.Secondary, wrap: false), Ui.Text(text, 14, missing ? Palette.Danger : Palette.Ink));
+            cell.Margin = new Thickness(i == 0 ? 0 : 16, 0, 0, 0);
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(cell);
+        }
+        plan.Content = Gap(StepCard(Ui.Stack(10, Ui.Text("Como fica", 15, Palette.Ink, FontWeights.Bold), grid), new Thickness(22, 16, 22, 18)), 0);
+        footer.Content = Footer();
+    }
+
+    FrameworkElement ServiceRow(string id)
+    {
+        var c = app.Services.For(id);
+        var p = c.Provider;
+        var h = c.Health;
+        var key = c.CurrentKey();
+        var name = Ui.Text(p.Name, 15, Palette.Ink, Palette.Strong, wrap: false);
+        var head = id == KeyPlan.Hearers[0] ? Ui.Row(8, name, Ui.Badge("Recomendada")) : Ui.Row(8, name);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { head, Gap(Ui.Text(Role(id), 13, Palette.Secondary), 2) } };
+        var refused = key is not null && h is { IsRunning: false, Failure: not null, NeedsUser: true };
+        if (key is not null)
+        {
+            var masked = AIKey.Masked(key);
+            FrameworkElement said = h.IsRunning || h.At is null ? Ui.Text($"{masked} · verificando…", 13, Palette.Secondary)
+                : h.Failure is { } f && h.NeedsUser ? Ui.Text($"{masked} · {Connections.Problem(f.Why)}. Cole outra chave ou confira a conta no site.", 13, Palette.Danger)
+                : h.Failure is { } passing ? Ui.Text($"{masked} · a chave vale; o serviço {(passing.Why == AICheck.Reason.Busy ? "está ocupado" : "deu erro")} agora e o Arara tenta de novo sozinho", 13, Palette.WarnIcon)
+                : Ui.Row(6, Ui.Icon(Icons.Check, 14, Palette.Success, stroke: 1.8), Ui.Text(p.VoiceOnly ? $"{masked} · verificada · {c.AccountVoices.Count} vozes na conta" : $"{masked} · verificada", 13, Palette.Success, wrap: false));
+            text.Children.Add(Gap(said, 6));
+        }
+        if (notes.GetValueOrDefault(id) is { } note) text.Children.Add(Gap(Ui.Text(note, 13, Palette.Secondary), 6));
+        FrameworkElement control;
+        var site = Ui.IconButton(Icons.OpenExternal, $"Criar a chave no site da {p.Name}", () => Controller.Open(p.Site ?? ""), Palette.Secondary, 34, 16);
+        if (key is null || refused || changing.Contains(id))
+        {
+            var box = KeyBox(id);
+            var field = Ui.FieldFrame(box, box);
+            field.Width = 168; field.Height = 34;
+            var paste = Ui.Button("Colar e verificar", () =>
             {
-                Ui.Text(L("Ling 每月赠送 ¥10 额度"), 16, Palette.Ink, FontWeights.Bold),
-                Gap(Ui.Text(L("约够 10–50 小时会议"), 13, Palette.Secondary), 4),
-                new Border { Height = 1, Background = Palette.Line, Margin = new Thickness(0, 14, 0, 0) },
-                Benefit(L("实时纪要"), L("会中每 45 秒更新")),
-                Benefit(L("更准的翻译"), L("人名、术语前后一致")),
-                Benefit(L("自然人声"), L("同传约 2 秒出声")),
-            },
-        }, new Thickness(20, 20, 20, 20));
-        return Page(L("接上 Ling"), L("识别、翻译和纪要都靠它，约 1 分钟。"), Columns(card, side));
+                try { if (Clipboard.ContainsText()) KeyBox(id).Password = Clipboard.GetText().Trim(); } catch { }
+                SaveRowKey(id);
+            }, id == KeyPlan.Hearers[0] ? Ui.Kind.Primary : Ui.Kind.Standard, height: 34);
+            paste.MinWidth = 0;
+            control = Ui.Row(8, field, paste, site);
+        }
+        else
+        {
+            var change = Ui.Button("Trocar", () => { changing.Add(id); RefreshKeys(); KeyBox(id).Focus(); }, height: 34);
+            control = Ui.Row(8, change, site);
+        }
+        var dock = new DockPanel();
+        DockPanel.SetDock(control, Dock.Right);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.Margin = new Thickness(16, 0, 0, 0);
+        dock.Children.Add(control); dock.Children.Add(text);
+        return dock;
+    }
+
+    /// The field a service's key is pasted into: Ctrl+V or Enter checks it at once.
+    PasswordBox KeyBox(string id)
+    {
+        if (boxes.TryGetValue(id, out var box)) { Detach(box); return box; }
+        boxes[id] = box = new PasswordBox();
+        Ui.StyleField(box);
+        System.Windows.Automation.AutomationProperties.SetName(box, $"Chave da {AIProvider.Find(id)?.Name ?? id}");
+        DataObject.AddPastingHandler(box, (_, _) => Dispatcher.BeginInvoke(() => SaveRowKey(id), DispatcherPriority.Background));
+        box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; SaveRowKey(id); } };
+        return box;
+    }
+
+    /// The key in a row's field: saved in its service's own file and checked. A key that is
+    /// clearly another service's goes to that row (or, OpenRouter's and ZenMux's, to their page).
+    void SaveRowKey(string id)
+    {
+        var box = boxes.GetValueOrDefault(id);
+        var text = box?.Password.Trim() ?? "";
+        if (text.Length == 0) return;
+        box!.Clear();
+        notes.Remove(id);
+        if (AICheck.Owner(text) is { Management: true }) { notes[id] = "Essa é a chave de gerenciamento do ZenMux, que não chama modelos."; RefreshKeys(); return; }
+        var owner = KeyPlan.Whose(text) ?? id;
+        if (owner != id && !KeyPlan.Offered.Contains(owner))
+        {
+            Log.Debug($"onboarding: a {owner} key pasted for {id}, its own page");
+            app.SwitchService(owner, text);
+            Render();
+            return;
+        }
+        if (owner != id) notes[id] = $"Essa chave é da {AIProvider.Find(owner)?.Name} e foi para a linha dela.";
+        changing.Remove(owner);
+        Log.Debug($"onboarding: key for {owner}");
+        app.SaveServiceKey(owner, text);
+        RefreshKeys();
+    }
+
+    /// Continuar: on once something that hears passed.
+    Button KeysNext()
+    {
+        var ready = KeyPlan.CanListen(Verified(), app.Settings.AiProvider);
+        var next = Ui.Button(L("继续"), FinishKeys, ready ? Ui.Kind.Primary : Ui.Kind.Standard, Icons.Arrow, height: 44, iconAfter: true);
+        next.IsEnabled = ready;
+        next.ToolTip = ready ? null : "Falta verificar a chave da OpenAI ou a do Ling";
+        ToolTipService.SetShowOnDisabled(next, true);
+        return next;
+    }
+
+    /// The functions from the keys that passed, then the sound.
+    void FinishKeys()
+    {
+        app.ApplyKeyPlan(KeyPlan.Build(Verified(), KeyPlan.Slots.Of(app.Settings), keep: app.Settings.Onboarded));
+        Go(1);
     }
 
     // MARK: 1 · 用其他服务 (OnboardingKey.swift › otherEntry)
 
-    /// Another service than Ling is chosen (用不了 Ling？): step 1 asks for its key instead.
-    bool Other => app.Settings.AiProvider != "ling";
+    /// A gateway hears and writes (OpenRouter, ZenMux, an address of one's own): step 1 asks for
+    /// its key instead of the services' keys (spec 020: OpenAI is one of those, at the top).
+    bool Other => !KeyPlan.Offered.Contains(app.Settings.AiProvider);
     /// What the page offers; a custom address is set up in 设置 › AI 服务.
-    static readonly string[] Others = ["openai", "openrouter", "zenmux"];
+    static readonly string[] Others = ["openrouter", "zenmux"];
 
     void Switch(string provider)
     {
@@ -357,7 +528,7 @@ sealed class Onboarding : Window
     {
         var text = keyBox.Password.Trim();
         // 继续 is always allowed once a key is in: a failed check stays in 还差几步 and the settings.
-        if (text.Length == 0 && app.Ling.HasKey) { Go(1); return; }
+        if (text.Length == 0 && app.Ling.HasKey) { FinishKeys(); return; }
         if (!text.StartsWith("sk-")) { Status(false, L("要粘贴 sk- 开头的那串")); return; }
         // The prefix says whose key it is (SettingsView.SaveKey does the same).
         if (AICheck.Owner(text) is { } whose)
@@ -388,7 +559,7 @@ sealed class Onboarding : Window
         await app.Ling.Check();
         checking = false; footer.Content = Footer();
         ShowCheck();
-        if (app.Ling.Health.Passed) { await Task.Delay(600); if (step == 0) Go(1); }
+        if (app.Ling.Health.Passed) { await Task.Delay(600); if (step == 0) FinishKeys(); }
     }
 
     /// What the last check found, under the key: a tick when it passed (busy too), else where it
@@ -405,7 +576,13 @@ sealed class Onboarding : Window
     }
 
     /// A check finished or a meeting request reported back while the key page is open.
-    void LingChanged() => Dispatcher.BeginInvoke(() => { if (step == 0 && !checking && keyBox.Password.Length == 0) ShowCheck(); });
+    void LingChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        if (step >= Steps) { page.Content = DoneStep(); return; }
+        if (step != 0) return;
+        if (!Other) RefreshKeys();
+        else if (!checking && keyBox.Password.Length == 0) ShowCheck();
+    });
 
     // MARK: 2 · System audio
 
@@ -456,7 +633,7 @@ sealed class Onboarding : Window
         for (int i = 0; i < flow.Length; i++)
         {
             var last = on && i == flow.Length - 1;
-            path.Children.Add(new Border { Background = last ? Palette.Primary : Palette.Mica, CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 0, 0, 4), Child = Ui.Text(flow[i], 12, last ? Brushes.White : Palette.Ink, wrap: false) });
+            path.Children.Add(new Border { Background = last ? Palette.Primary : Palette.Mica, CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 0, 0, 4), Child = Ui.Text(flow[i], 12, last ? Palette.OnPrimary : Palette.Ink, wrap: false) });
             if (i < flow.Length - 1) path.Children.Add(new TextBlock { Text = "→", FontSize = 12, Foreground = Palette.Secondary, Margin = new Thickness(6, 1, 6, 0) });
         }
         var head = Ui.Row(8, Ui.Text(title, 14, Palette.Ink, Palette.Strong, wrap: false), badge);
@@ -675,32 +852,67 @@ sealed class Onboarding : Window
                 manual,
             },
         });
-        return Page(L("好了，Arara住在任务栏右下角"), L("Windows 会先把新图标收进 ^ 里。拖出来放在时钟旁边，开会时一眼就能看到。"), Columns(pin, keys, 310));
+        return Page(L("好了，Arara住在任务栏右下角"), L("Windows 会先把新图标收进 ^ 里。拖出来放在时钟旁边，开会时一眼就能看到。"), ConnectionsCard(), Columns(pin, keys, 310));
+    }
+
+    /// Spec 020: the 8 connections a call uses, as Configurações › Conexões shows them, two by two.
+    FrameworkElement ConnectionsCard()
+    {
+        var rows = Connections.Build(app.ConnectionFacts());
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var r = rows[i];
+            var dot = Ui.Dot(SettingsView.StateColor(r.State), 9);
+            dot.VerticalAlignment = VerticalAlignment.Top; dot.Margin = new Thickness(0, 6, 10, 0);
+            System.Windows.Automation.AutomationProperties.SetName(dot, SettingsView.StateSaid(r.State));
+            var detail = Ui.Text(r.Detail, 12, Palette.Secondary, wrap: false);
+            detail.ToolTip = r.Detail;
+            var cell = new DockPanel { Margin = new Thickness(0, i < 2 ? 0 : 12, 0, 0) };
+            DockPanel.SetDock(dot, Dock.Left);
+            cell.Children.Add(dot);
+            cell.Children.Add(Ui.Stack(1, Ui.Text(r.Title, 14, Palette.Ink, wrap: false), detail));
+            Grid.SetRow(cell, i / 2); Grid.SetColumn(cell, i % 2 == 0 ? 0 : 2);
+            grid.Children.Add(cell);
+        }
+        var open = Ui.Button("Ver conexões", () => { app.ShowSettings(); app.SettingsPage("start"); }, height: 32);
+        open.MinWidth = 0;
+        var head = Ui.Spread(Ui.Text(Connections.Summary(rows), 16, Palette.Ink, FontWeights.Bold, wrap: false), open);
+        return StepCard(Ui.Stack(14, head, grid));
     }
 
     /// The corner of the taskbar: the ^ overflow with Arara in it, and a dashed arrow to beside the clock.
     static FrameworkElement TrayPicture()
     {
+        // Spec 020: Windows' own taskbar is dark in the dark theme too.
+        var dark = Palette.IsDark;
+        SolidColorBrush Rgb(uint light, uint night) { var v = dark ? night : light; return new SolidColorBrush(Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v)); }
+        var tile = Rgb(0xFFFFFF, 0x34373E);
+        var glyph = Rgb(0xAEB3BF, 0x6B707B);
         var c = new Canvas { Height = 150, ClipToBounds = true };
-        var ground = new Border { Width = 412, Height = 150, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(Color.FromRgb(0xE1, 0xE4, 0xEA)) };
+        var ground = new Border { Width = 412, Height = 150, CornerRadius = new CornerRadius(12), Background = Rgb(0xE1E4EA, 0x2A2D33) };
         c.Children.Add(ground);
-        var bar = new Border { Width = 412, Height = 40, CornerRadius = new CornerRadius(0, 0, 12, 12), Background = new SolidColorBrush(Color.FromRgb(0xEE, 0xF0, 0xF3)), BorderBrush = new SolidColorBrush(Color.FromRgb(0xD3, 0xD7, 0xDE)), BorderThickness = new Thickness(0, 1, 0, 0) };
+        var bar = new Border { Width = 412, Height = 40, CornerRadius = new CornerRadius(0, 0, 12, 12), Background = Rgb(0xEEF0F3, 0x1F2126), BorderBrush = Rgb(0xD3D7DE, 0x3A3E46), BorderThickness = new Thickness(0, 1, 0, 0) };
         Canvas.SetTop(bar, 110); c.Children.Add(bar);
         FrameworkElement Slot(bool ours, bool ring) => new Border
         {
-            Width = 32, Height = 32, CornerRadius = new CornerRadius(7), Background = Brushes.White,
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(7), Background = tile,
             BorderBrush = ring ? Palette.AccentFill : Brushes.Transparent, BorderThickness = new Thickness(ring ? 1.5 : 0),
-            Child = ours ? AppIcon.Small(22) : new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Color.FromRgb(0xAE, 0xB3, 0xBF)) },
+            Child = ours ? AppIcon.Small(22) : new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = glyph },
         };
         var overflow = new Border
         {
-            CornerRadius = new CornerRadius(12), Background = Brushes.White, Padding = new Thickness(10, 8, 10, 8),
+            CornerRadius = new CornerRadius(12), Background = tile, Padding = new Thickness(10, 8, 10, 8),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { Plain(), Gap2(Slot(true, true)), Gap2(Plain()) } },
         };
-        static FrameworkElement Plain() => new Border { Width = 32, Height = 32, Child = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Color.FromRgb(0xAE, 0xB3, 0xBF)) } };
+        FrameworkElement Plain() => new Border { Width = 32, Height = 32, Child = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = glyph } };
         static FrameworkElement Gap2(FrameworkElement e) { e.Margin = new Thickness(8, 0, 0, 0); return e; }
         Canvas.SetLeft(overflow, 176); Canvas.SetTop(overflow, 48); c.Children.Add(overflow);
-        var chevron = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(6), Background = Brushes.White, Child = Ui.Icon("M6,12 L10,8 L14,12", 12, Palette.Body, stroke: 1.6) };
+        var chevron = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(6), Background = tile, Child = Ui.Icon("M6,12 L10,8 L14,12", 12, Palette.Body, stroke: 1.6) };
         Canvas.SetLeft(chevron, 292); Canvas.SetTop(chevron, 116); c.Children.Add(chevron);
         var mine = Slot(true, true);
         Canvas.SetLeft(mine, 326); Canvas.SetTop(mine, 114); c.Children.Add(mine);

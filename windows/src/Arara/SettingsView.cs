@@ -101,10 +101,13 @@ sealed partial class SettingsView : Border
         if (current == "start") Section(page, "start", "Conexões", ConnectionCards());
         Section(page, "ai", L("AI 服务"), AICards().ToArray());
         if (current == "base") Section(page, "base", "Base das respostas", BaseCards());
-        Section(page, "lang", L("语言"), Group(
+        Section(page, "lang", LangTitle, Group(
             Card(Icons.Globe, L("翻译成"), null, Ui.Choice(Ui.TargetOptions(), app.Settings.Target, app.SetTarget)),
             Card(null, L("纪要语言"), null, Ui.Choice([("system", L("和字幕一样")), .. Languages.Targets.Select(t => (t.Code, t.Name))], app.Settings.NotesLanguage, v => { app.Settings.NotesLanguage = v; Save(); })),
-            Card(null, L("界面语言"), L("重新打开Arara后生效"), Ui.Choice([("system", L("跟随系统")), ("pt", "Português"), ("zh-Hans", "简体中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어")], app.Settings.UiLanguage, v => { app.Settings.UiLanguage = v; Save(); }))));
+            Card(null, L("界面语言"), L("重新打开Arara后生效"), Ui.Choice([("system", L("跟随系统")), ("pt", "Português"), ("zh-Hans", "简体中文"), ("en", "English"), ("ja", "日本語"), ("ko", "한국어")], app.Settings.UiLanguage, v => { app.Settings.UiLanguage = v; Save(); })),
+            // Spec 020: light, dark or Windows' own, for every window at once.
+            Card(Icons.Eye, "Tema", app.ThemeWaiting ? "Muda quando a chamada acabar" : ThemeChoice.Parse(app.Settings.Theme) == ThemeChoice.System ? "Segue o modo de cores do Windows" : null,
+                Ui.Choice([(ThemeChoice.System, "Igual ao Windows"), (ThemeChoice.Light, "Claro"), (ThemeChoice.Dark, "Escuro")], ThemeChoice.Parse(app.Settings.Theme), v => { app.SetTheme(v); Render(); }))));
         if (current == "words") Section(page, "words", L("词表"), WordCards());
         var size = new Slider { Minimum = 18, Maximum = 32, Value = app.Settings.SubtitleSize, Width = 200, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(size, L("字幕文字大小"));
@@ -157,12 +160,15 @@ sealed partial class SettingsView : Border
         Render();
     }
 
+    /// Spec 020: the theme sits with the languages, and the name says so.
+    static string LangTitle => L("语言") + " e tema";
+
     void Nav()
     {
         nav.Children.Clear();
         (string id, string icon, string label)[] items =
         [
-            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("base", Icons.Folder, "Base das respostas"), ("lang", Icons.Globe, L("语言")), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
+            ("start", Icons.Check, "Conexões"), ("ai", Icons.Key, L("AI 服务")), ("base", Icons.Folder, "Base das respostas"), ("lang", Icons.Globe, LangTitle), ("words", Icons.List, L("词表")), ("listen", Icons.Wave, L("听的时候")),
             ("speak", Icons.Mic, L("同声传译")), ("end", Icons.Stop, L("结束会议")), ("privacy", Icons.Shield, L("隐私与启动")), ("about", Icons.Info, L("关于")),
         ];
         foreach (var (id, icon, label) in items)
@@ -194,7 +200,7 @@ sealed partial class SettingsView : Border
         var hover = new MultiTrigger();
         hover.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
         hover.Conditions.Add(new Condition(Control.BackgroundProperty, Brushes.Transparent));
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Selected, "bg"));
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Ref(Palette.Selected), "bg"));
         t.Triggers.Add(hover);
         return t;
     }
@@ -720,7 +726,7 @@ sealed partial class SettingsView : Border
         {
             var (bg, fg) = style switch
             {
-                "ok" => ((Brush)new SolidColorBrush(Color.FromRgb(0xE3, 0xF1, 0xE8)), (Brush)Palette.Success),
+                "ok" => ((Brush)Palette.SuccessPale, (Brush)Palette.Success),
                 "warn" => (Palette.WarnBg, Palette.WarnIcon),
                 "local" => (Palette.Mica, Palette.Body),
                 _ => (Palette.Subtle, Palette.Tertiary),

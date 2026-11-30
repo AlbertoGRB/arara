@@ -8,7 +8,7 @@ namespace Arara.App;
 /// its state and the button that fixes it; the first steps can be gone through again from here.
 sealed partial class SettingsView
 {
-    static readonly SolidColorBrush Amber = new(Color.FromRgb(0xB2, 0x6B, 0x00));
+    static SolidColorBrush Amber => Palette.Amber;
 
     FrameworkElement[] ConnectionCards()
     {

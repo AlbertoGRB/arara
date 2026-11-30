@@ -75,6 +75,8 @@ public sealed class AppSettings
     [JsonPropertyName("sampleSeen")] public bool SampleSeen { get; set; }
     /// The UI language: "system", "pt", "zh-Hans", "en", "ja" or "ko". The fork defaults to "pt".
     [JsonPropertyName("uiLanguage")] public string UiLanguage { get; set; } = "pt";
+    /// Fork (spec 020): "system" (Windows' apps setting, followed as it changes), "light" or "dark".
+    [JsonPropertyName("theme")] public string Theme { get; set; } = ThemeChoice.System;
     /// 字幕文字大小, in px.
     [JsonPropertyName("subtitleSize")] public int SubtitleSize { get; set; } = 24;
     /// 保存会议录音 (the Mac's key): keep what was heard as system.m4a in the meeting's folder.

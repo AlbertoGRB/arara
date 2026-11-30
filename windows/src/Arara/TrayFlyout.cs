@@ -152,7 +152,7 @@ sealed class TrayFlyout : Window
         }
         else
         {
-            var label = Ui.Row(10, Ui.Dot(Palette.Live, 8), Ui.Text("Começar a ouvir", 15, Brushes.White, Palette.Strong, wrap: false), DarkKey(Hotkey.Label.Replace('+', ' ')));
+            var label = Ui.Row(10, Ui.Dot(Palette.Live, 8), Ui.Text("Começar a ouvir", 15, Palette.OnPrimary, Palette.Strong, wrap: false), DarkKey(Hotkey.Label.Replace('+', ' ')));
             var start = new Button { Content = label, Height = 48, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Palette.Primary, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center };
             start.Template = Surface(12, dim: true);
             start.Click += (_, _) => Do(() => _ = app.ToggleListening());
@@ -230,11 +230,11 @@ sealed class TrayFlyout : Window
 
     static FrameworkElement Rule() => new Border { Height = 1, Background = Palette.Line, Margin = new Thickness(0, 16, 0, 16) };
 
-    /// The shortcut inside the ink button: a keycap drawn for a dark ground.
+    /// The shortcut inside the ink button, in the button's text colour, a touch faded (spec 020).
     static FrameworkElement DarkKey(string keys) => new Border
     {
-        BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5),
-        Padding = new Thickness(6, 1, 6, 2), Child = Ui.Text(keys, 12, Palette.NightText, wrap: false),
+        BorderBrush = Palette.OnPrimary, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Opacity = 0.7,
+        Padding = new Thickness(6, 1, 6, 2), Child = Ui.Text(keys, 12, Palette.OnPrimary, wrap: false),
     };
 
     /// A grey row: what it is on the left in grey, the value in ink (cut short when long), and the
@@ -300,7 +300,7 @@ sealed class TrayFlyout : Window
         t.VisualTree = border;
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         if (dim) hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.9));
-        else hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Selected, "bg"));
+        else hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Ref(Palette.Selected), "bg"));
         t.Triggers.Add(hover);
         return t;
     }

@@ -35,6 +35,28 @@ static class Native
     }
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// Fork (spec 020): Windows' app mode (Personalização › Cores), true for light. Light when it
+    /// can't be read: Windows 10 before 1809 has no dark mode for apps.
+    public static bool AppsUseLightTheme()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is not int v || v != 0;
+        }
+        catch { return true; }
+    }
+
+    /// The window's frame (its edge and shadow, and Windows' own title bar where one is left) in
+    /// the theme's shade. Nothing before the window has a handle: SourceInitialized calls it again.
+    public static void DarkFrame(Window window, bool dark)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        int on = dark ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref on, sizeof(int));
+    }
     [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
     [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
 

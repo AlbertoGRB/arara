@@ -752,13 +752,15 @@ sealed class NotesWindow : Window
     readonly List<ScaleTransform> soundBars = [];
     readonly SolidColorBrush skeleton = new(SkeletonBase);
     int beat;
-    static readonly Color SkeletonBase = Color.FromRgb(0xEE, 0xF0, 0xF3), SkeletonLight = Color.FromRgb(0xF7, 0xF8, 0xFA);
+    static Color SkeletonBase => Palette.IsDark ? Color.FromRgb(0x2E, 0x31, 0x38) : Color.FromRgb(0xEE, 0xF0, 0xF3);
+    static Color SkeletonLight => Palette.IsDark ? Color.FromRgb(0x36, 0x39, 0x40) : Color.FromRgb(0xF7, 0xF8, 0xFA);
     // The Mac's placeholder grey, its accentPale at 70% on white, and its chip fill.
-    static readonly SolidColorBrush Placeholder = Frozen(0xB8, 0xBD, 0xC6), ListeningRow = Frozen(0xEE, 0xF3, 0xFD), ChipFill = Frozen(0xF2, 0xF3, 0xF5);
+    static SolidColorBrush Placeholder => Palette.Placeholder;
+    static SolidColorBrush ListeningRow => Palette.Playing;
+    static SolidColorBrush ChipFill => Palette.Subtle;
     // How tall each sound bar stands, step by step; each bar runs two steps ahead of the one before.
     static readonly double[] levels = [0.35, 0.7, 1, 0.6, 0.3, 0.85, 0.5];
 
-    static SolidColorBrush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
 
     void Pulse()
     {

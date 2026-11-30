@@ -84,11 +84,30 @@ O pacote fica guardado em `2 - Drivers\VB-Cable\`, para reinstalar sem baixar de
 
 Na primeira abertura, o Arara mostra quatro telas. Você pode voltar a elas depois em **Configurações › Conexões › Primeiros passos**.
 
-### Serviço de IA
+### Chaves e tema
 
-Escolha o serviço e cole a sua chave (como criar a chave: capítulo 5). O botão **Colar e verificar** confere a chave na hora. Quando aparece "Conectado, pronto para usar", clique em **Continuar**.
+Aqui entram todas as suas chaves de uma vez (como criar cada uma: capítulo 5). Para ouvir a chamada, basta a da OpenAI ou a do Ling. As outras são opcionais e também podem entrar depois, em Configurações.
 
-![Primeiro passo: colar a chave da OpenAI e verificar](img/passo-1.png)
+1. Em cada serviço, cole a chave no campo, ou clique em **Colar e verificar**. O Arara confere a chave na hora:
+   - em verde, "verificada";
+   - em vermelho, o motivo da recusa (por exemplo, "sem crédito na conta").
+2. O ícone ao lado de cada linha abre o site onde a chave é criada.
+3. Se você colar a chave na linha errada, o Arara reconhece de quem ela é e a guarda no lugar certo.
+4. No alto, escolha o **Tema**:
+   - **Igual ao Windows** (o padrão) segue o modo claro ou escuro do Windows;
+   - **Claro** e **Escuro** fixam um dos dois.
+
+![Primeiro passo: as chaves de cada serviço e o tema](img/passo-1.png)
+
+Embaixo, **Como fica** mostra o que o Arara vai usar com as chaves verificadas. Ele mostra o serviço principal e a reserva de cada função: ouvir, sugestões e voz. Por exemplo, com OpenAI e ElevenLabs:
+- a OpenAI ouve e sugere;
+- a ElevenLabs fala a tradução, com a OpenAI de reserva.
+
+**Continuar** fica liberado quando a chave da OpenAI ou a do Ling está verificada. Tudo isso pode ser mudado depois em **Configurações › Serviço de IA**.
+
+![Como fica: o principal e a reserva de cada função](img/passo-1-plano.png)
+
+Quem usa OpenRouter ou ZenMux clica em **Usar OpenRouter ou ZenMux**, no rodapé.
 
 ### Áudio
 
@@ -118,6 +137,13 @@ Se não precisar agora, clique em **Agora não**.
 ### Pronto
 
 O Arara fica no canto direito da barra de tarefas, perto do relógio. O Windows esconde ícones novos embaixo da setinha **^**: arraste o ícone do Arara para perto do relógio, para ele ficar à vista durante as reuniões.
+
+A tela mostra também as 8 conexões, com uma bolinha de cor em cada:
+- verde: pronta;
+- amarelo: funciona, mas pede atenção;
+- vermelho: falta para a chamada.
+
+**Ver conexões** abre a página com o botão que resolve cada uma.
 
 Dois atalhos funcionam em qualquer app:
 - **Ctrl + Alt + L**: começa ou para de ouvir;
@@ -336,7 +362,7 @@ O Arara encerra sozinho quando o app da reunião larga o microfone, ou depois de
 
 ### Outras opções úteis
 
-- **Configurações › Idioma**: para qual idioma traduzir, o idioma do resumo e o idioma do app.
+- **Configurações › Idioma e tema**: para qual idioma traduzir, o idioma do resumo, o idioma do app e o tema. O tema pode ser **Igual ao Windows**, **Claro** ou **Escuro**. Escolhido durante uma chamada, ele muda quando a chamada acaba.
 - **Configurações › Lista de palavras**: nomes, siglas e termos técnicos que o Arara deve escrever do jeito certo.
 - **Configurações › Ao ouvir**: a barra de legendas embaixo da tela, o tamanho do texto e o atalho de começar e parar.
 

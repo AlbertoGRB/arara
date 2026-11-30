@@ -30,8 +30,13 @@ sealed class SetupWindow : Window
     public static int Run(Mode mode)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        Palette.Register(app.Resources);
+        // Spec 020: the installer has no settings yet, so it looks like Windows' apps; an upgrade
+        // or uninstall, like the app was set.
+        var dark = ThemeChoice.IsDark(AppSettings.Load().Theme, Native.AppsUseLightTheme());
+        Palette.Apply(dark);
 #pragma warning disable WPF0001
-        app.ThemeMode = ThemeMode.Light;
+        app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
 #pragma warning restore WPF0001
         app.DispatcherUnhandledException += (_, e) => { Log.Debug($"setup: unhandled {e.Exception.GetType().Name}: {e.Exception.Message}"); e.Handled = true; };
         // An upgrade or uninstall speaks the language the user picked; a first install the system's.
@@ -169,7 +174,7 @@ sealed class SetupWindow : Window
 
     static Border Card(UIElement child) => new()
     {
-        Background = Brushes.White, CornerRadius = new CornerRadius(18), Padding = new Thickness(22, 20, 22, 20), Child = child,
+        Background = Palette.Surface, CornerRadius = new CornerRadius(18), Padding = new Thickness(22, 20, 22, 20), Child = child,
     };
 
     static FrameworkElement Footer(UIElement? left, params Button[] buttons)

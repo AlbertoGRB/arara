@@ -199,7 +199,7 @@ sealed partial class MainWindow : Window
         var on = filter == value;
         var b = new Button
         {
-            Content = Ui.Text(label, 13, on ? Brushes.White : Palette.Body, wrap: false), Height = 40, Padding = new Thickness(14, 0, 14, 0),
+            Content = Ui.Text(label, 13, on ? Palette.OnPrimary : Palette.Body, wrap: false), Height = 40, Padding = new Thickness(14, 0, 14, 0),
             Background = on ? Palette.Primary : Palette.Surface, BorderBrush = on ? Palette.Primary : Palette.Stroke, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
         };
         b.Template = Ui.Template(plain: false, radius: 20);
@@ -272,7 +272,7 @@ sealed partial class MainWindow : Window
         var hover = new MultiTrigger();
         hover.Conditions.Add(new Condition(UIElement.IsMouseOverProperty, true));
         hover.Conditions.Add(new Condition(Control.BackgroundProperty, Brushes.Transparent));
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Selected, "bg"));
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Ref(Palette.Selected), "bg"));
         t.Triggers.Add(hover);
         return t;
     }
@@ -291,8 +291,11 @@ sealed partial class MainWindow : Window
         var broken = app.KeyStepFailed ? ling.Health.Message(ling.ServiceLabel, ling.ServiceHost, ling.Config.TextModel, ling.HearName) : null;
         (string title, string detail, bool done)[] steps =
         [
-            // A service whose check passed ticks it; another service is named (接上 ZenMux).
-            (ling.Config.IsLing ? L("接上 Ling") : LF("接上 %@", ling.Config.Name), broken ?? (key ? L("key 已加密存在这台电脑上") : L("识别、翻译和纪要都靠它，约 1 分钟")), key),
+            // A service whose check passed ticks it; a gateway is named (接上 ZenMux). Spec 020: the
+            // first step takes every key and the theme.
+            KeyPlan.Offered.Contains(app.Settings.AiProvider)
+                ? ("Suas chaves de IA e o tema", broken ?? (key ? L("key 已加密存在这台电脑上") : "Ouvir, sugerir e falar dependem delas. Cerca de um minuto"), key)
+                : (LF("接上 %@", ling.Config.Name), broken ?? (key ? L("key 已加密存在这台电脑上") : L("识别、翻译和纪要都靠它，约 1 分钟")), key),
             (L("听一下电脑里的声音"), L("放一段测试声音，看音量条动起来"), audio),
             (L("看看效果"), L("一段 9 秒的英文会议，字幕和纪要一句句出来"), sample),
             (L("同声传译"), LF("按住%@说话，线上的人听到翻译后的声音", PushToTalk.Label), false),
@@ -308,7 +311,7 @@ sealed partial class MainWindow : Window
             {
                 Width = 26, Height = 26, CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0),
                 Background = done ? Palette.Primary : now ? Palette.AccentFill : Palette.Surface, BorderBrush = done ? Palette.Primary : now ? Palette.AccentFill : Palette.Line, BorderThickness = new Thickness(1),
-                Child = done ? Ui.Icon(Icons.Check, 13, Brushes.White, stroke: 2) : Center(Ui.Text(failed ? "!" : (i + 1).ToString(), 12, now ? Brushes.White : Palette.Body, FontWeights.Bold, wrap: false)),
+                Child = done ? Ui.Icon(Icons.Check, 13, Palette.OnPrimary, stroke: 2) : Center(Ui.Text(failed ? "!" : (i + 1).ToString(), 12, now ? Brushes.White : Palette.Body, FontWeights.Bold, wrap: false)),
             };
             var head = Ui.Row(8, Ui.Text(title, 14, done ? Palette.Secondary : Palette.Ink, done ? FontWeights.Normal : Palette.Strong, wrap: false));
             if (i == 3) ((StackPanel)head).Children.Add(Ui.Badge(L("可选"), Palette.Surface, Palette.Secondary));
@@ -884,9 +887,9 @@ sealed partial class MainWindow : Window
     /// Scrolled away from what is playing: one way back, at the bottom of the transcript.
     FrameworkElement BackToPlaying()
     {
-        backText = Ui.Text("", 13, Brushes.White, FontWeights.SemiBold, wrap: false);
+        backText = Ui.Text("", 13, Palette.Surface, FontWeights.SemiBold, wrap: false);
         System.Windows.Documents.Typography.SetNumeralAlignment(backText, FontNumeralAlignment.Tabular);
-        var content = Ui.Row(6, Ui.Icon(Icons.Wave, 13, Brushes.White, stroke: 1.8), backText);
+        var content = Ui.Row(6, Ui.Icon(Icons.Wave, 13, Palette.Surface, stroke: 1.8), backText);
         backButton = Capsule(content, Palette.Ink, null, 34, new Thickness(16, 0, 16, 0), Follow, L("回到正在播放"));
         backButton.VerticalAlignment = VerticalAlignment.Bottom;
         backButton.HorizontalAlignment = HorizontalAlignment.Center;
@@ -924,7 +927,7 @@ sealed partial class MainWindow : Window
 
     Border PlayerBar()
     {
-        playButton = Capsule(Ui.Icon(playing ? Icons.Pause : Icons.Play, 14, Brushes.White, fill: true), Palette.Ink, null, 36, new Thickness(0), TogglePlay, playing ? L("暂停") : L("播放"));
+        playButton = Capsule(Ui.Icon(playing ? Icons.Pause : Icons.Play, 14, Palette.Surface, fill: true), Palette.Ink, null, 36, new Thickness(0), TogglePlay, playing ? L("暂停") : L("播放"));
         playButton.Width = 36;
         playButton.ToolTip = playing ? L("暂停") : L("播放");
         nowText = Clock("00:00");
@@ -936,7 +939,7 @@ sealed partial class MainWindow : Window
         // The slider: a grey rail, the played part in the accent, a round handle; click or drag.
         var rail = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.Line, VerticalAlignment = VerticalAlignment.Center };
         played = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.AccentFill, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        thumb = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Palette.AccentFill, Stroke = Brushes.White, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        thumb = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Palette.AccentFill, Stroke = Palette.Surface, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         track = new Grid { Height = 24, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(12, 0, 12, 0), Children = { rail, played, thumb } };
         System.Windows.Automation.AutomationProperties.SetName(track, L("播放"));
         void SeekTo(System.Windows.Input.MouseEventArgs e)
@@ -1050,7 +1053,7 @@ sealed partial class MainWindow : Window
             if (playButton.Tag as string != icon)
             {
                 playButton.Tag = icon;
-                playButton.Content = Ui.Icon(icon, 14, Brushes.White, fill: true);
+                playButton.Content = Ui.Icon(icon, 14, Palette.Surface, fill: true);
                 playButton.ToolTip = playing ? L("暂停") : L("播放");
                 System.Windows.Automation.AutomationProperties.SetName(playButton, playing ? L("暂停") : L("播放"));
             }

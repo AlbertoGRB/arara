@@ -14,52 +14,107 @@ namespace Arara.App;
 /// talk key, the level meters. The logo's yellow stays in the logo, as yellow here means a warning.
 static class Palette
 {
-    static SolidColorBrush B(uint rgb) { var x = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)); x.Freeze(); return x; }
-    public static readonly SolidColorBrush Mica = B(0xF3F4F6);
-    public static readonly SolidColorBrush Surface = B(0xFFFFFF);
-    public static readonly SolidColorBrush SurfaceAlt = B(0xF7F8FA);
-    public static readonly SolidColorBrush Subtle = B(0xF0F1F3);
-    public static readonly SolidColorBrush Selected = B(0xE6E8EB);
-    public static readonly SolidColorBrush Stroke = B(0xE3E5E8);
-    public static readonly SolidColorBrush Line = B(0xE4E6EA);
-    public static readonly SolidColorBrush StrokeSoft = B(0xEEF0F2);
-    public static readonly SolidColorBrush ControlStroke = B(0xD5D8DD);
-    public static readonly SolidColorBrush Ink = B(0x15171C);
-    /// Filled controls: the main button, switches, checks, steps, the tab underline.
-    public static readonly SolidColorBrush Primary = B(0x0B1B3F);
-    public static readonly SolidColorBrush Body = B(0x3D414A);
-    public static readonly SolidColorBrush Secondary = B(0x5A5F6B);
-    public static readonly SolidColorBrush Tertiary = B(0x6B7080);
-    public static readonly SolidColorBrush Live = B(0xE8552B);
-    public static readonly SolidColorBrush AccentFill = B(0x1F4FD8);
-    public static readonly SolidColorBrush AccentPale = B(0xE8EEFC);
-    public static readonly SolidColorBrush AccentText = B(0x1F4FD8);
+    // Fork (spec 020): each colour has a light and a dark value. The brushes are not frozen: Apply
+    // changes their colour in place, so every open window follows without being built again. They
+    // belong to the UI thread (the only one that draws), and must never be frozen by a pen or a
+    // drawing that takes them in (freeze a CloneCurrentValue instead).
+    static readonly List<(SolidColorBrush Brush, uint Light, uint Dark)> all = [];
+    static Color C(uint v) => Color.FromArgb(v > 0xFFFFFF ? (byte)(v >> 24) : (byte)0xFF, (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+    static SolidColorBrush B(uint light, uint dark) { var x = new SolidColorBrush(C(light)); all.Add((x, light, dark)); return x; }
+    public static readonly SolidColorBrush Mica = B(0xF3F4F6, 0x2E3138);
+    public static readonly SolidColorBrush Surface = B(0xFFFFFF, 0x24272D);
+    public static readonly SolidColorBrush SurfaceAlt = B(0xF7F8FA, 0x282B31);
+    public static readonly SolidColorBrush Subtle = B(0xF0F1F3, 0x2B2E35);
+    public static readonly SolidColorBrush Selected = B(0xE6E8EB, 0x383C44);
+    public static readonly SolidColorBrush Stroke = B(0xE3E5E8, 0x3A3E47);
+    public static readonly SolidColorBrush Line = B(0xE4E6EA, 0x363A42);
+    public static readonly SolidColorBrush StrokeSoft = B(0xEEF0F2, 0x2E3138);
+    public static readonly SolidColorBrush ControlStroke = B(0xD5D8DD, 0x4B505A);
+    public static readonly SolidColorBrush Ink = B(0x15171C, 0xECEEF2);
+    /// Filled controls: the main button, switches, checks, steps, the tab underline. On the dark
+    /// ground the logo's navy disappears, so it turns a light blue and its text (OnPrimary) navy.
+    public static readonly SolidColorBrush Primary = B(0x0B1B3F, 0xA9BEFF);
+    public static readonly SolidColorBrush OnPrimary = B(0xFFFFFF, 0x0B1B3F);
+    public static readonly SolidColorBrush Body = B(0x3D414A, 0xC8CCD4);
+    public static readonly SolidColorBrush Secondary = B(0x5A5F6B, 0xA2A7B2);
+    public static readonly SolidColorBrush Tertiary = B(0x6B7080, 0x868B97);
+    public static readonly SolidColorBrush Live = B(0xE8552B, 0xF26A43);
+    public static readonly SolidColorBrush AccentFill = B(0x1F4FD8, 0x3561E8);
+    public static readonly SolidColorBrush AccentPale = B(0xE8EEFC, 0x1F2B4A);
+    public static readonly SolidColorBrush AccentText = B(0x1F4FD8, 0x93B1FF);
     /// 回放: a line's time as a link, the line at the playhead (the Mac's accentPale), the player
     /// bar's box, and a line under the pointer that a click would play (the Mac's raised).
-    public static readonly SolidColorBrush TimeLink = B(0x1F4FD8);
-    public static readonly SolidColorBrush Playing = B(0xEEF3FD);
-    public static readonly SolidColorBrush PlayerFill = B(0xF5F6F8);
-    public static readonly SolidColorBrush Raised = B(0xF5F6F8);
-    public static readonly SolidColorBrush Success = B(0x0F7B3F);
+    public static readonly SolidColorBrush TimeLink = B(0x1F4FD8, 0x93B1FF);
+    public static readonly SolidColorBrush Playing = B(0xEEF3FD, 0x1F2A44);
+    public static readonly SolidColorBrush PlayerFill = B(0xF5F6F8, 0x2B2E35);
+    public static readonly SolidColorBrush Raised = B(0xF5F6F8, 0x2B2E35);
+    public static readonly SolidColorBrush Success = B(0x0F7B3F, 0x5CC98A);
     /// Fork (spec 015): the ground of a green label ("pronta"), as WarnBg is the amber one's.
-    public static readonly SolidColorBrush SuccessBg = B(0xE7F4EC);
-    public static readonly SolidColorBrush Danger = B(0xC42B1C);
-    public static readonly SolidColorBrush ErrorBg = B(0xFDECEA);
-    public static readonly SolidColorBrush ErrorStroke = B(0xF3CBC4);
-    public static readonly SolidColorBrush WarnBg = B(0xFFF6E5);
-    public static readonly SolidColorBrush WarnStroke = B(0xF1DDB0);
-    public static readonly SolidColorBrush WarnIcon = B(0x9D5D00);
-    public static readonly SolidColorBrush Night = B(0x0B1B3F);
-    public static readonly SolidColorBrush Toggle = B(0xD9DBE0);
-    public static readonly SolidColorBrush FieldLine = B(0xD1D4D9);
+    public static readonly SolidColorBrush SuccessBg = B(0xE7F4EC, 0x1B3426);
+    public static readonly SolidColorBrush Danger = B(0xC42B1C, 0xEF6B5B);
+    public static readonly SolidColorBrush ErrorBg = B(0xFDECEA, 0x3B2424);
+    public static readonly SolidColorBrush ErrorStroke = B(0xF3CBC4, 0x6A3A33);
+    public static readonly SolidColorBrush WarnBg = B(0xFFF6E5, 0x3A301C);
+    public static readonly SolidColorBrush WarnStroke = B(0xF1DDB0, 0x6A5628);
+    public static readonly SolidColorBrush WarnIcon = B(0x9D5D00, 0xF2B54E);
+    public static readonly SolidColorBrush Night = B(0x0B1B3F, 0x152A5C);
+    public static readonly SolidColorBrush Toggle = B(0xD9DBE0, 0x50555F);
+    public static readonly SolidColorBrush FieldLine = B(0xD1D4D9, 0x4E535D);
     /// The Mac's ground for windows (onboarding, settings), a shade lighter than the panels' fill.
-    public static readonly SolidColorBrush Page = B(0xF7F8FA);
+    public static readonly SolidColorBrush Page = B(0xF7F8FA, 0x1B1D22);
     /// The Mac's pale error and warning washes.
-    public static readonly SolidColorBrush NightText = B(0xB6C0D6);
+    public static readonly SolidColorBrush NightText = B(0xB6C0D6, 0xB6C0D6);
+    /// Fork (spec 020): colours that were written where they were used, now with a dark value.
+    public static readonly SolidColorBrush SuccessPale = B(0xE3F1E8, 0x1B3426);
+    public static readonly SolidColorBrush Amber = B(0xB26B00, 0xF2B54E);
+    public static readonly SolidColorBrush AccentWash = B(0xF4F7FE, 0x1C2640);
+    public static readonly SolidColorBrush Placeholder = B(0xB8BDC6, 0x5D626D);
+    /// White on the red fill is too faint once the red lightens for the dark ground.
+    public static readonly SolidColorBrush OnDanger = B(0xFFFFFF, 0x1B1D22);
+    /// A plain button under the pointer: a touch darker on light, a touch lighter on dark.
+    public static readonly SolidColorBrush Hover = B(0x0F000000, 0x14FFFFFF);
     /// 说话人 1, 2, 3… cycling after four (the Mac's SpeakerColor): not the accent (live, and 你),
-    /// distinct in lightness, all ≥ 4.5:1 on white.
-    static readonly SolidColorBrush[] inks = [B(0x0F7B6C), B(0x7A4CC2), B(0xB03A7A), B(0x8A5A00)];
+    /// distinct in lightness, all ≥ 4.5:1 on white (and on the dark cards, in their dark values).
+    static readonly SolidColorBrush[] inks = [B(0x0F7B6C, 0x4CC3B1), B(0x7A4CC2, 0xB896F2), B(0xB03A7A, 0xF07DBB), B(0x8A5A00, 0xE2B04E)];
     public static SolidColorBrush Speaker(int n) => inks[(Math.Max(1, n) - 1) % inks.Length];
+
+    public static bool IsDark { get; private set; }
+
+    /// A template's trigger can't hold a palette brush: sealing the template freezes what its
+    /// setters hold, and a frozen brush can't change colour. It names the brush instead, and the
+    /// application's resources (Register) hand over a copy, as they freeze what they hold; Apply
+    /// puts in a new copy each time, and the triggers follow.
+    public static DynamicResourceExtension Ref(SolidColorBrush brush) => new(Key(all.FindIndex(x => x.Brush == brush)));
+
+    static string Key(int i) => $"arara.palette.{i}";
+    static ResourceDictionary? resources;
+
+    public static void Register(ResourceDictionary into) { resources = into; Publish(); }
+
+    static void Publish()
+    {
+        if (resources is null) return;
+        for (int i = 0; i < all.Count; i++) resources[Key(i)] = new SolidColorBrush(all[i].Brush.Color);
+    }
+
+    /// The logo's navy beak and waves vanish on the dark ground: a white halo, shared by every
+    /// logo drawn in the app, shows only in the dark theme.
+    public static readonly System.Windows.Media.Effects.DropShadowEffect LogoHalo = new() { Color = Colors.White, ShadowDepth = 0, BlurRadius = 3, Opacity = 0 };
+
+    /// Every brush takes the theme's colour; windows already open follow.
+    public static void Apply(bool dark)
+    {
+        IsDark = dark;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var (brush, light, night) = all[i];
+            // One frozen somewhere (a pen, a template) must not stop the others.
+            if (brush.IsFrozen) { Log.Debug($"theme: palette brush {i} is frozen"); continue; }
+            brush.Color = C(dark ? night : light);
+        }
+        Publish();
+        LogoHalo.Opacity = dark ? 0.9 : 0;
+    }
     public static readonly FontFamily Font = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic");
     /// Two weights only. Microsoft YaHei UI, which draws all the Chinese, has Regular and Bold and
     /// nothing between: a semibold label renders Bold and the window reads black and cramped. So
@@ -174,9 +229,9 @@ static class Ui
     {
         var (bg, fg) = kind switch
         {
-            Kind.Primary => (Palette.Primary, Brushes.White),
+            Kind.Primary => (Palette.Primary, Palette.OnPrimary),
             Kind.Accent => (Palette.AccentFill, Brushes.White),
-            Kind.Danger => (Palette.Danger, Brushes.White),
+            Kind.Danger => (Palette.Danger, Palette.OnDanger),
             Kind.Pale => (Palette.AccentPale, Palette.AccentText),
             Kind.Subtle => ((Brush)Brushes.Transparent, (Brush)Palette.Ink),
             _ => (Palette.Mica, Palette.Ink),
@@ -276,9 +331,9 @@ static class Ui
         if (plain)
         {
             // A soft button darkens to the line grey; a subtle one gets the ground's fill.
-            var wash = onDark ? new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)) : soft ? Palette.Line : (Brush)Palette.Mica;
+            object wash = onDark ? new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)) : Palette.Ref(soft ? Palette.Line : Palette.Mica);
             hover.Setters.Add(new Setter(Border.BackgroundProperty, wash, "bg"));
-            pressed.Setters.Add(new Setter(Border.BackgroundProperty, onDark ? new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) : Palette.Line, "bg"));
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, onDark ? new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) : Palette.Ref(Palette.Line), "bg"));
         }
         else
         {
@@ -377,7 +432,7 @@ static class Ui
             box.Background = v ? Palette.Primary : Palette.Surface;
             box.BorderBrush = v ? Palette.Primary : Palette.Secondary;
             box.BorderThickness = new Thickness(v ? 0 : 1.5);
-            box.Child = v ? Icon(Icons.Check, 14, Brushes.White, stroke: 2.2) : null;
+            box.Child = v ? Icon(Icons.Check, 14, Palette.OnPrimary, stroke: 2.2) : null;
         }
         Paint(on);
         var c = new CheckBox
@@ -399,7 +454,7 @@ static class Ui
         var error = severity == Severity.Error;
         var icon = new Grid { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         icon.Children.Add(new Ellipse { Fill = error ? Palette.Danger : Palette.WarnIcon });
-        icon.Children.Add(Icon(error ? "M7,7 L13,13 M13,7 L7,13" : "M10,5.5 V11 M10,14 V14.5", 18, Brushes.White, stroke: 1.8));
+        icon.Children.Add(Icon(error ? "M7,7 L13,13 M13,7 L7,13" : "M10,5.5 V11 M10,14 V14.5", 18, Palette.Surface, stroke: 1.8));
         var text = new StackPanel { Margin = new Thickness(10, 0, 8, 0) };
         if (title is not null) text.Children.Add(Text(title, 14, Palette.Ink, FontWeights.Bold));
         var bodyText = Text(body, 13, Palette.Body);
@@ -467,6 +522,7 @@ static class Ui
         void Paint(bool v)
         {
             track.Background = v ? Palette.Primary : Palette.Toggle;
+            knob.Fill = v ? Palette.OnPrimary : Brushes.White;
             knob.HorizontalAlignment = v ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         }
         Paint(on);
@@ -566,7 +622,7 @@ static class Ui
     /// The frame alone, around anything (a field with a button inside it); `focus` lights it.
     public static Border FieldFrame(UIElement child, Control? focus = null)
     {
-        var border = new Border { Background = Brushes.White, BorderBrush = Palette.FieldLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Height = 40, Padding = new Thickness(12, 0, 12, 0), Child = child };
+        var border = new Border { Background = Palette.Surface, BorderBrush = Palette.FieldLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Height = 40, Padding = new Thickness(12, 0, 12, 0), Child = child };
         if (focus is not null)
         {
             focus.GotKeyboardFocus += (_, _) => border.BorderBrush = Palette.Ink;
@@ -595,7 +651,7 @@ static class Ui
     /// edge. `big` is the one the user is asked to press.
     public static Border Keycap(string label, bool big = false) => new()
     {
-        Background = Brushes.White, BorderBrush = Palette.ControlStroke, BorderThickness = new Thickness(1, 1, 1, big ? 3 : 2),
+        Background = Palette.Surface, BorderBrush = Palette.ControlStroke, BorderThickness = new Thickness(1, 1, 1, big ? 3 : 2),
         CornerRadius = new CornerRadius(big ? 9 : 6), Padding = big ? new Thickness(18, 8, 18, 7) : new Thickness(7, 2, 7, 2), VerticalAlignment = VerticalAlignment.Center,
         Child = Text(label, big ? 15 : 12, Palette.Ink, big ? FontWeights.Bold : FontWeights.Normal, wrap: false),
     };
@@ -609,6 +665,7 @@ static class Ui
     /// DWM's rounded corners and shadow (a one-pixel glass frame).
     public static FrameworkElement Frameless(Window w, FrameworkElement content, bool resizable = true, double captionHeight = 44, Action? close = null)
     {
+        w.SourceInitialized += (_, _) => Native.DarkFrame(w, Palette.IsDark);
         System.Windows.Shell.WindowChrome.SetWindowChrome(w, new System.Windows.Shell.WindowChrome
         {
             CaptionHeight = captionHeight, ResizeBorderThickness = resizable ? new Thickness(6) : new Thickness(0),
@@ -631,7 +688,7 @@ static class Ui
             bg.AppendChild(cp);
             t.VisualTree = bg;
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, danger ? Palette.Danger : new SolidColorBrush(Color.FromArgb(0x0F, 0, 0, 0)), "bg"));
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, Palette.Ref(danger ? Palette.Danger : Palette.Hover), "bg"));
             t.Triggers.Add(hover);
             b.Template = t;
             if (danger) { b.MouseEnter += (_, _) => b.Content = Icon(glyph, 16, Brushes.White, stroke: 1); b.MouseLeave += (_, _) => b.Content = Icon(glyph, 16, Palette.Body, stroke: 1); }
@@ -677,7 +734,14 @@ static class AppIcon
     }
 
     /// The icon at `size`, from the .ico's largest frame (its first is 16 px and blurs when scaled up).
-    public static Image Small(double size = 16) { var i = new Image { Source = size > 20 ? Large ?? Image : Image, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
+    public static Image Small(double size = 16)
+    {
+        var i = new Image { Source = size > 20 ? Large ?? Image : Image, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality);
+        // Spec 020: the halo only in the dark theme, so the light one draws no effect at all.
+        if (Palette.IsDark) i.Effect = Palette.LogoHalo;
+        return i;
+    }
 
     static readonly System.Windows.Media.Imaging.BitmapSource? Large = LoadLarge();
 
