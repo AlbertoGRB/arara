@@ -2,7 +2,7 @@
 
 Este manual mostra como instalar o Arara, ligar o áudio da chamada e usar cada parte do app. As telas são do próprio Arara, com uma pessoa e uma reunião inventadas (Mariana Souza, numa entrevista com a Laura).
 
-O manual também vem em PDF: na pasta de instalação (`3 - Manual do Arara.pdf`) e dentro do app, em **Configurações › Sobre › Abrir o manual**.
+O manual também vem em PDF: na pasta de instalação (`3 - Manual do Arara.pdf`) e dentro do app, no item **Manual de uso** do menu à esquerda. Ele abre sem internet.
 
 ## 1. O que o Arara faz e o que ele não faz
 
@@ -122,6 +122,8 @@ O Arara fica no canto direito da barra de tarefas, perto do relógio. O Windows 
 Dois atalhos funcionam em qualquer app:
 - **Ctrl + Alt + L**: começa ou para de ouvir;
 - **Ctrl direito** (segurar): fala na chamada no outro idioma.
+
+Este manual fica sempre à mão no item **Manual de uso**, o último do menu à esquerda da janela do Arara.
 
 ![Último passo: o ícone na barra de tarefas e os atalhos](img/passo-5.png)
 
@@ -325,6 +327,8 @@ Clique no ícone do Arara perto do relógio para:
 - abrir o Arara ou sair.
 
 ![O painel do ícone, com a reunião em andamento](img/bandeja.png)
+
+Com o botão direito no ícone, abre um menu com as mesmas ações, as Reuniões, as Configurações e o **Manual de uso**.
 
 ### Quando a reunião acaba
 

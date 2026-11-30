@@ -107,13 +107,31 @@ sealed partial class MainWindow
             navKey = page;
             navItems.Children.Clear();
             foreach (var (id, icon, label) in Pages) navItems.Children.Add(NavItem(id, icon, label));
+            navItems.Children.Add(ManualItem());
         }
         Foot();
     }
 
+    /// Spec 018: the manual has its own line in the menu, under Configurações. It isn't a page:
+    /// the click opens the PDF.
+    public const string ManualLabel = "Manual de uso";
+
+    Button ManualItem()
+    {
+        var b = MenuRow(Icons.Book, ManualLabel, false, app.OpenManual);
+        b.ToolTip = "Instalação, ligações de áudio e uso, passo a passo (PDF)";
+        return b;
+    }
+
     Button NavItem(string id, string icon, string label)
     {
-        var on = id == page;
+        var b = MenuRow(icon, label, id == page, () => ShowPage(id));
+        if (id == page) AutomationProperties.SetItemStatus(b, "página atual");
+        return b;
+    }
+
+    Button MenuRow(string icon, string label, bool on, Action click)
+    {
         var b = new Button
         {
             Content = Ui.Row(12, Ui.Icon(icon, 20, on ? Palette.Ink : Palette.Body), Ui.Text(label, 15, on ? Palette.Ink : Palette.Body, on ? FontWeights.Bold : FontWeights.Normal, wrap: false)),
@@ -123,9 +141,8 @@ sealed partial class MainWindow
             Cursor = System.Windows.Input.Cursors.Hand,
         };
         b.Template = RowTemplate();
-        b.Click += (_, _) => ShowPage(id);
+        b.Click += (_, _) => click();
         AutomationProperties.SetName(b, label);
-        if (on) AutomationProperties.SetItemStatus(b, "página atual");
         return b;
     }
 

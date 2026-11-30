@@ -2,7 +2,8 @@ ARARA {versao} · PASTA DE INSTALAÇÃO
 ====================================
 
 Tudo o que o Arara precisa está nesta pasta, na ordem em que se instala.
-O manual completo, com as telas, é o "3 - Manual do Arara.pdf".
+O manual completo, com as telas, é o "3 - Manual do Arara.pdf". Depois de
+instalado, ele também abre pelo item "Manual de uso" do menu do Arara.
 
 
 1. INSTALAR O ARARA

@@ -481,6 +481,7 @@ sealed class Controller
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L("会议记录"), () => ShowRecords()));
         menu.Items.Add(Item(L("设置"), ShowSettings));
+        menu.Items.Add(Item(MainWindow.ManualLabel, OpenManual));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L("退出Arara"), () => _ = QuitAsking()));
         menu.Closed += (_, _) => menuHost.Hide();

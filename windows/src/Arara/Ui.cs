@@ -105,6 +105,8 @@ static class Icons
     /// Fork (spec 015): the main window's menu.
     public const string Home = "M3.5,9 L10,3.5 L16.5,9 V16.5 H12 V12 H8 V16.5 H3.5 Z";
     public const string Clipboard = "M7,3.5 H13 V6 H7 Z M13,4.5 H15 V16.5 H5 V4.5 H7 M7.5,10 L9.3,11.8 L12.7,8.2";
+    /// Fork (spec 018): the manual, an open book.
+    public const string Book = "M10,5.5 C8.5,4.3 6.3,3.8 3,4 V15.5 C6.3,15.3 8.5,15.8 10,17 C11.5,15.8 13.7,15.3 17,15.5 V4 C13.7,3.8 11.5,4.3 10,5.5 Z M10,5.5 V17";
 }
 
 static class Ui

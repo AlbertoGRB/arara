@@ -58,7 +58,7 @@ A voz e a fala das outras pessoas são dados pessoais. Avise quem está na chama
 
 ## Manual
 
-O [Manual do Arara](docs/manual/manual.md) ensina a instalar, a ligar o áudio da chamada (headset, fone Bluetooth, microfone de mesa ou notebook) e a usar cada parte do app, com as telas. Cada versão leva o mesmo manual em PDF, na pasta de instalação e dentro do app, em **Configurações › Sobre**.
+O [Manual do Arara](docs/manual/manual.md) ensina a instalar, a ligar o áudio da chamada (headset, fone Bluetooth, microfone de mesa ou notebook) e a usar cada parte do app, com as telas. Cada versão leva o mesmo manual em PDF, na pasta de instalação e dentro do app, no item **Manual de uso** do menu.
 
 ## Como rodar
 
