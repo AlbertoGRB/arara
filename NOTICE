@@ -1,0 +1,18 @@
+Arara
+Copyright 2026 Alberto Gabriel
+
+Este produto é baseado no Cicada (https://github.com/wquguru/cicada),
+versão 1.10.1, de wquguru, distribuído sob a Licença Apache, Versão 2.0.
+O código do Cicada foi modificado: o nome, a interface, os serviços de IA
+e as funções novas (sugestão de resposta a partir das notas, preparação
+de entrevista, nomes de quem fala, registro no Obsidian, fim da chamada
+pelos apps de reunião). O histórico do git mostra cada mudança.
+
+Este produto inclui:
+
+- o modelo de voz WeSpeaker ResNet34-LM
+  (https://github.com/wenet-e2e/wespeaker), sob a licença CC BY 4.0,
+  comprimido para int8 em windows/src/Arara/Assets/voiceprint.onnx;
+- a tabela de pinyin windows/src/Arara.Core/Data/pinyin.tsv, gerada a
+  partir dos dados de transliteração do ICU/CLDR (Unicode, Inc.), sob a
+  Licença Unicode.
