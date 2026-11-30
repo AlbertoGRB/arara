@@ -181,7 +181,7 @@ sealed partial class MainWindow
     {
         var b = new Button
         {
-            Content = content, Height = height, Padding = new Thickness(height >= 48 ? 22 : 16, 0, height >= 48 ? 22 : 16, 0), Background = Palette.Ink, BorderThickness = new Thickness(0),
+            Content = content, Height = height, Padding = new Thickness(height >= 48 ? 22 : 16, 0, height >= 48 ? 22 : 16, 0), Background = Palette.Primary, BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center, Cursor = System.Windows.Input.Cursors.Hand,
         };
         b.Template = Ui.Template(plain: false, radius: 12);

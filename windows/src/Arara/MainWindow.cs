@@ -200,7 +200,7 @@ sealed partial class MainWindow : Window
         var b = new Button
         {
             Content = Ui.Text(label, 13, on ? Brushes.White : Palette.Body, wrap: false), Height = 40, Padding = new Thickness(14, 0, 14, 0),
-            Background = on ? Palette.Ink : Palette.Surface, BorderBrush = on ? Palette.Ink : Palette.Stroke, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
+            Background = on ? Palette.Primary : Palette.Surface, BorderBrush = on ? Palette.Primary : Palette.Stroke, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
         };
         b.Template = Ui.Template(plain: false, radius: 20);
         b.Click += (_, _) => SetFilter(value);
@@ -307,7 +307,7 @@ sealed partial class MainWindow : Window
             var disc = new Border
             {
                 Width = 26, Height = 26, CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0),
-                Background = done ? Palette.Ink : now ? Palette.Live : Palette.Surface, BorderBrush = done ? Palette.Ink : now ? Palette.Live : Palette.Line, BorderThickness = new Thickness(1),
+                Background = done ? Palette.Primary : now ? Palette.AccentFill : Palette.Surface, BorderBrush = done ? Palette.Primary : now ? Palette.AccentFill : Palette.Line, BorderThickness = new Thickness(1),
                 Child = done ? Ui.Icon(Icons.Check, 13, Brushes.White, stroke: 2) : Center(Ui.Text(failed ? "!" : (i + 1).ToString(), 12, now ? Brushes.White : Palette.Body, FontWeights.Bold, wrap: false)),
             };
             var head = Ui.Row(8, Ui.Text(title, 14, done ? Palette.Secondary : Palette.Ink, done ? FontWeights.Normal : Palette.Strong, wrap: false));
@@ -549,7 +549,7 @@ sealed partial class MainWindow : Window
             {
                 var row = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
                 FrameworkElement mark = todo
-                    ? new System.Windows.Shapes.Ellipse { Width = 11, Height = 11, Stroke = Palette.Live, StrokeThickness = 1.5 }
+                    ? new System.Windows.Shapes.Ellipse { Width = 11, Height = 11, Stroke = Palette.AccentFill, StrokeThickness = 1.5 }
                     : new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = Palette.Body };
                 var markBox = new Border { Width = 26, Height = 20, Child = mark, VerticalAlignment = VerticalAlignment.Top };
                 mark.HorizontalAlignment = HorizontalAlignment.Left; mark.VerticalAlignment = VerticalAlignment.Center;
@@ -727,7 +727,7 @@ sealed partial class MainWindow : Window
         line.Margin = new Thickness(0, line.Margin.Top, 0, line.Margin.Bottom / 2);
         var bars = new StackPanel { Orientation = Orientation.Horizontal, Height = 12, Width = 13, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, line.Margin.Top + 3, 0, 0), Visibility = Visibility.Hidden };
         for (int i = 0; i < 3; i++)
-            bars.Children.Add(new System.Windows.Shapes.Rectangle { Width = 3, Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Palette.Live, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0) });
+            bars.Children.Add(new System.Windows.Shapes.Rectangle { Width = 3, Height = 8, RadiusX = 1.5, RadiusY = 1.5, Fill = Palette.AccentFill, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0) });
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -776,7 +776,7 @@ sealed partial class MainWindow : Window
         r.Card.Background = current ? Palette.Playing : r.Marked ? Palette.AccentPale : hover ? Palette.Raised : Brushes.Transparent;
         r.Bars.Visibility = current && playing ? Visibility.Visible : r.Playable ? Visibility.Hidden : Visibility.Collapsed;
         if (r.Time is not { } time) return;
-        time.Foreground = current || hover ? Palette.Live : time.Tag as string == "time" ? Palette.TimeLink : Palette.Tertiary;
+        time.Foreground = current || hover ? Palette.AccentFill : time.Tag as string == "time" ? Palette.TimeLink : Palette.Tertiary;
         time.FontWeight = current || hover ? FontWeights.SemiBold : FontWeights.Normal;
         if (r.ShowsPlay == hover) return;
         r.ShowsPlay = hover;
@@ -935,8 +935,8 @@ sealed partial class MainWindow : Window
 
         // The slider: a grey rail, the played part in the accent, a round handle; click or drag.
         var rail = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.Line, VerticalAlignment = VerticalAlignment.Center };
-        played = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.Live, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        thumb = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Palette.Live, Stroke = Brushes.White, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        played = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Palette.AccentFill, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+        thumb = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Palette.AccentFill, Stroke = Brushes.White, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         track = new Grid { Height = 24, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(12, 0, 12, 0), Children = { rail, played, thumb } };
         System.Windows.Automation.AutomationProperties.SetName(track, L("播放"));
         void SeekTo(System.Windows.Input.MouseEventArgs e)

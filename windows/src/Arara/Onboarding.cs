@@ -122,7 +122,7 @@ sealed class Onboarding : Window
         for (int i = 0; i < names.Length; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
         for (int i = 0; i < names.Length; i++)
         {
-            var bar = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = i <= step ? Palette.Ink : Palette.Line };
+            var bar = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = i <= step ? Palette.Primary : Palette.Line };
             var name = Ui.Text(names[i], 13, i == step ? Palette.Ink : Palette.Secondary, wrap: false);
             name.Margin = new Thickness(0, 9, 0, 0);
             var col = new StackPanel { Margin = new Thickness(i == 0 ? 0 : 6, 8, 0, 0), Children = { bar, name } };
@@ -456,7 +456,7 @@ sealed class Onboarding : Window
         for (int i = 0; i < flow.Length; i++)
         {
             var last = on && i == flow.Length - 1;
-            path.Children.Add(new Border { Background = last ? Palette.Ink : Palette.Mica, CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 0, 0, 4), Child = Ui.Text(flow[i], 12, last ? Brushes.White : Palette.Ink, wrap: false) });
+            path.Children.Add(new Border { Background = last ? Palette.Primary : Palette.Mica, CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 0, 0, 4), Child = Ui.Text(flow[i], 12, last ? Brushes.White : Palette.Ink, wrap: false) });
             if (i < flow.Length - 1) path.Children.Add(new TextBlock { Text = "→", FontSize = 12, Foreground = Palette.Secondary, Margin = new Thickness(6, 1, 6, 0) });
         }
         var head = Ui.Row(8, Ui.Text(title, 14, Palette.Ink, Palette.Strong, wrap: false), badge);
@@ -580,7 +580,7 @@ sealed class Onboarding : Window
             : Ui.Button(L("安装"), () => _ = InstallCable(), Ui.Kind.Primary, height: 36);
         var held = app.Speak.State == SpeakEngine.Phase.Recording;
         var key = Ui.Keycap(PushToTalk.Label, big: true);
-        if (held) { key.Background = Palette.AccentPale; key.BorderBrush = Palette.Live; }
+        if (held) { key.Background = Palette.AccentPale; key.BorderBrush = Palette.AccentFill; }
         FrameworkElement tried = app.Speak.State switch
         {
             SpeakEngine.Phase.Recording => Ui.Text(L("正在听你说 · 松开发送"), 13, Palette.AccentText),
@@ -680,7 +680,7 @@ sealed class Onboarding : Window
         FrameworkElement Slot(bool ours, bool ring) => new Border
         {
             Width = 32, Height = 32, CornerRadius = new CornerRadius(7), Background = Brushes.White,
-            BorderBrush = ring ? Palette.Live : Brushes.Transparent, BorderThickness = new Thickness(ring ? 1.5 : 0),
+            BorderBrush = ring ? Palette.AccentFill : Brushes.Transparent, BorderThickness = new Thickness(ring ? 1.5 : 0),
             Child = ours ? AppIcon.Small(22) : new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Color.FromRgb(0xAE, 0xB3, 0xBF)) },
         };
         var overflow = new Border
@@ -699,7 +699,7 @@ sealed class Onboarding : Window
         Canvas.SetLeft(clock, 368); Canvas.SetTop(clock, 121); c.Children.Add(clock);
         var arrow = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse("M272,72 C312,64 340,70 352,98 M345,92 L352,100 L358,91"), Stroke = Palette.Live, StrokeThickness = 1.6,
+            Data = Geometry.Parse("M272,72 C312,64 340,70 352,98 M345,92 L352,100 L358,91"), Stroke = Palette.AccentFill, StrokeThickness = 1.6,
             StrokeDashArray = [3, 2.5], StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
         };
         c.Children.Add(arrow);

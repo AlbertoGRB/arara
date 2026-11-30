@@ -921,7 +921,7 @@ sealed partial class SettingsView : Border
             : textFailed && ling.HasKey ? AICheckView.Status(check)
             : notesDown ? L("纪要写不了")
             : check.Translate is { } sp ? LF("翻一句 %@ 秒", Secs(sp.Seconds)) : null;
-        Brush dot = !ling.HasKey ? Palette.Toggle : check.IsRunning ? Palette.Live : textFailed ? Palette.Danger
+        Brush dot = !ling.HasKey ? Palette.Toggle : check.IsRunning ? Palette.AccentFill : textFailed ? Palette.Danger
             : check.Slow || check.IsBusy || check.NotesFailed ? Palette.WarnIcon : check.Passed ? Palette.Success : Palette.Toggle;
         var header = SectionHeader("text", L("翻译和纪要"), TextDetail(), dot, trailing, textFailed || notesDown ? Palette.Danger : check.Slow ? Palette.WarnIcon : null);
         if (!open!.Contains("text")) return header;
@@ -1175,7 +1175,7 @@ sealed partial class SettingsView : Border
             AICheck.Kind.Ok => Palette.Success,
             AICheck.Kind.Busy => Palette.WarnIcon,
             AICheck.Kind.Fail => Palette.Danger,
-            AICheck.Kind.Running => Palette.Live,
+            AICheck.Kind.Running => Palette.AccentFill,
             _ => Palette.Toggle,
         };
         var trailing = state is { Kind: AICheck.Kind.Ok, Seconds: { } sec } ? LF("听 %@ 秒", Secs(sec)) : state.Kind == AICheck.Kind.Fail ? L("听不了声音") : null;

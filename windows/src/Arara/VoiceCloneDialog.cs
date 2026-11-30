@@ -232,7 +232,7 @@ sealed class VoiceCloneDialog
     FrameworkElement Row(bool playing, bool accent, string title, string detail, string? tag, Action play)
     {
         var button = Ui.IconButton(playing ? Icons.Stop : Icons.Play, playing ? L("停止") : L("试听"), play, accent ? Brushes.White : Palette.Ink, size: 32, iconSize: 12, fill: true);
-        button.Background = accent ? Palette.Live : Palette.Subtle;
+        button.Background = accent ? Palette.AccentFill : Palette.Subtle;
         button.VerticalAlignment = VerticalAlignment.Top;
         var head = Ui.Row(8, Ui.Text(title, 14, Palette.Ink, FontWeights.SemiBold, wrap: false));
         if (tag is not null) head.Children.Add(Ui.Badge(tag, Palette.AccentPale, Palette.AccentText));
