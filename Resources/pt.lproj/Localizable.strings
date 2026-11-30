@@ -181,7 +181,7 @@
 "这个服务" = "este serviço";
 "正在听" = "Ouvindo";
 "开始听" = "Começar a ouvir";
-"知了" = "Copiloto de Conversa";
+"Arara" = "Arara";
 "会议已自动结束" = "A reunião terminou sozinha";
 "结束" = "Encerrar";
 "好了" = "Pronto";
@@ -229,7 +229,7 @@
 "上一步" = "Voltar";
 "完成" = "Concluir";
 "继续" = "Continuar";
-"让知了听到电脑里的声音" = "Deixe o Copiloto de Conversa ouvir o seu Mac";
+"让Arara听到电脑里的声音" = "Deixe o Arara ouvir o seu Mac";
 "重新打开" = "Reabrir";
 "听到" = "Ouvindo";
 "线上开会时要说外语吗？" = "Vai falar outro idioma em reuniões online?";
@@ -438,14 +438,14 @@
 "复制" = "Copiar";
 "会后存一份" = "Salvar depois da reunião";
 "纪要没存到文件夹" = "O resumo não foi salvo na pasta";
-"知了没有权限写入 %@。点按去设置" = "O Copiloto de Conversa não tem permissão para gravar em %@. Clique para abrir as Configurações";
+"Arara没有权限写入 %@。点按去设置" = "O Arara não tem permissão para gravar em %@. Clique para abrir as Configurações";
 "上次存于 %@ · %@" = "Última gravação %@ · %@";
 "存到文件夹" = "Salvar em pasta";
 "纪要和文字记录存成 Markdown；文件夹同步到哪，内容就到哪" = "Resumo e transcrição em Markdown; onde a pasta sincronizar, eles vão junto";
 "位置" = "Local";
 "以前的会议" = "Reuniões anteriores";
 "还有 %lld 场没存" = "%lld ainda não salvas";
-"正在确认能写入 %@…" = "Verificando se o Copiloto de Conversa consegue gravar em %@…";
+"正在确认能写入 %@…" = "Verificando se o Arara consegue gravar em %@…";
 "Obsidian 库" = "Cofre do Obsidian";
 "更改…" = "Alterar…";
 "也存一份" = "Salvar também";
@@ -456,7 +456,7 @@
 "没存上" = "Não salvo";
 "%lld 场会议没存上，允许后自动补存" = "%lld reuniões não salvas; elas são salvas assim que for permitido";
 "Obsidian 库「%@」" = "Cofre do Obsidian “%@”";
-"在库里新建 Cicada 文件夹" = "Uma nova pasta Cicada dentro dele";
+"在库里新建 Arara 文件夹" = "Uma nova pasta Arara dentro dele";
 "存到哪里" = "Salvar onde";
 "存到这里" = "Salvar aqui";
 "会后把纪要和文字记录存成 Markdown 到这里" = "Depois de cada reunião, resumo e transcrição são salvos aqui em Markdown";

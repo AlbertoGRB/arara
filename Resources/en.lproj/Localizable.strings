@@ -181,7 +181,7 @@
 "这个服务" = "this service";
 "正在听" = "Listening";
 "开始听" = "Start listening";
-"知了" = "Cicada";
+"Arara" = "Arara";
 "会议已自动结束" = "Meeting ended by itself";
 "结束" = "End";
 "好了" = "Done";
@@ -229,7 +229,7 @@
 "上一步" = "Back";
 "完成" = "Done";
 "继续" = "Continue";
-"让知了听到电脑里的声音" = "Let Cicada hear your Mac";
+"让Arara听到电脑里的声音" = "Let Arara hear your Mac";
 "重新打开" = "Reopen";
 "听到" = "Hearing";
 "线上开会时要说外语吗？" = "Speaking another language in online meetings?";
@@ -438,14 +438,14 @@
 "复制" = "Copy";
 "会后存一份" = "After the meeting";
 "纪要没存到文件夹" = "Notes weren't saved to the folder";
-"知了没有权限写入 %@。点按去设置" = "Cicada isn't allowed to write to %@. Click to open Settings";
+"Arara没有权限写入 %@。点按去设置" = "Arara isn't allowed to write to %@. Click to open Settings";
 "上次存于 %@ · %@" = "Last saved %@ · %@";
 "存到文件夹" = "Save to folder";
 "纪要和文字记录存成 Markdown；文件夹同步到哪，内容就到哪" = "Notes and transcript as Markdown; wherever the folder syncs, they go too";
 "位置" = "Location";
 "以前的会议" = "Earlier meetings";
 "还有 %lld 场没存" = "%lld not saved yet";
-"正在确认能写入 %@…" = "Checking Cicada can write to %@…";
+"正在确认能写入 %@…" = "Checking Arara can write to %@…";
 "Obsidian 库" = "Obsidian vault";
 "更改…" = "Change…";
 "也存一份" = "Save them too";
@@ -456,7 +456,7 @@
 "没存上" = "Not saved";
 "%lld 场会议没存上，允许后自动补存" = "%lld meetings not saved; they save once allowed";
 "Obsidian 库「%@」" = "Obsidian vault “%@”";
-"在库里新建 Cicada 文件夹" = "A new Cicada folder inside it";
+"在库里新建 Arara 文件夹" = "A new Arara folder inside it";
 "存到哪里" = "Save where";
 "存到这里" = "Save here";
 "会后把纪要和文字记录存成 Markdown 到这里" = "After each meeting, notes and transcript are saved here as Markdown";

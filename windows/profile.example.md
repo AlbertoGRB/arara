@@ -1,6 +1,6 @@
 # Perfil — modelo
 
-Copie para `%APPDATA%\Cicada\profile.md` (ou `%APPDATA%\Cicada Dev\profile.md` no modo dev) e
+Copie para `%APPDATA%\Arara\profile.md` (ou `%APPDATA%\Arara Dev\profile.md` no modo dev) e
 preencha com fatos reais. A sugestão usa **só** o que está aqui: o que faltar vira "fora do perfil".
 Escreva frases curtas, com números e nomes concretos. Nada de dado de terceiros (clientes, pacientes).
 
