@@ -437,6 +437,7 @@ Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o 
 - No app da reunião, o microfone tem que ser **CABLE Output**.
 - O Arara tem que estar aberto: é ele que passa a sua voz para o cabo.
 - Confira em **Conexões** a linha **Saída da voz**.
+- Se a linha da janela da chamada ficar vermelha com **Sua voz não chega à chamada**, ou se ao soltar a tecla aparecer **O microfone não mandou som**, o microfone parou de mandar som (é comum quando um fone Bluetooth cai). Reconecte o fone ou escolha outro em **Configurações › Interpretação › Meu microfone**.
 
 **Eu não ouço a chamada.**
 - O alto-falante do app da reunião está no **CABLE Input**. Troque pelos seus fones ou pela caixa.

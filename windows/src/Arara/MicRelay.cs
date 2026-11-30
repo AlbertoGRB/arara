@@ -15,6 +15,7 @@ sealed class MicRelay
     const int MaxQueued = Rate * 60 / 1000;
 
     readonly EchoMic mic;
+    readonly MicWatch watch = new();
     readonly ConcurrentQueue<short[]> packets = new();
     Thread? thread;
     volatile bool running;
@@ -24,21 +25,25 @@ sealed class MicRelay
     public string CableId { get; }
     /// The mic goes through now.
     public volatile bool Open = true;
-    /// Why the mic isn't passing (in Portuguese, for the Conexões), or null.
-    public string? Error => error ?? (mic.Error is null ? null : "o microfone parou de responder");
+    /// Why the mic isn't passing (in Portuguese, for the Conexões and the call's line), or null.
+    public string? Error => error ?? (mic.Error is not null ? "o microfone parou de responder" : Quiet ? "o microfone não manda som" : null);
+    /// Spec 021: open with no error, but no packet for 3 s (MicWatch). It stays open and passes
+    /// again when packets come back; a mic unplugged fails (mic.Error) and is opened again.
+    public bool Quiet => running && error is null && mic.Error is null && watch.Dead;
     public bool EchoCancelled => mic.EchoCancelled;
     public string Detail => mic.Detail;
 
     public MicRelay(string micId, string cableId, string? reference)
     {
         MicId = micId; CableId = cableId;
-        mic = new EchoMic(micId, reference, Rate, p => { if (Open) packets.Enqueue(p); });
+        mic = new EchoMic(micId, reference, Rate, p => { watch.Packet(); if (Open) packets.Enqueue(p); });
     }
 
     public void Start()
     {
         mic.Start();
         if (mic.Error is { } e) { error = e == "denied" ? "o Windows não deixa o Arara usar o microfone" : "o microfone não abriu"; return; }
+        watch.Packet();
         running = true;
         thread = new Thread(Run) { IsBackground = true, Name = "MicRelay", Priority = ThreadPriority.AboveNormal };
         thread.SetApartmentState(ApartmentState.MTA);

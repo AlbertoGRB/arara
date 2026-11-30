@@ -237,9 +237,24 @@ public sealed class VaultBase
     // The word, on its own ("Senha", "senhas", "senha1", "Passwords") or glued to a name however
     // code and config glue it ("adminPassword", "DBPassword", "dbpassword", "userPWD",
     // "confirmarsenha", "campoDeSenha"). "Desenha", "resenha", "secretaria", "secretário" and
-    // "secretamente" aren't passwords.
-    static readonly Regex PasswordWord = new(
-        @"(?<![dDrR][eE])(?i:senha)|(?<=[\p{L}\p{N}])Senha|(?i:password|passwd|pwd|secret(?!ar|ár|amente))");
+    // "secretamente" aren't passwords. Spec 021: in the other languages too (contraseña, mot de
+    // passe, Passwort, 密码, パスワード, 비밀번호), but not 암호화 (encryption).
+    const string PasswordWords = @"(?<![dDrR][eE])(?i:senha)|(?<=[\p{L}\p{N}])Senha|(?i:password|passwd|pwd|secret(?!ar|ár|amente)|contrase(?:ñ|n)a|mot de passe|passwort|kennwort)"
+        + @"|(?<![\p{L}\p{N}])(?i:mdp)(?![\p{L}\p{N}])|密码|密碼|口令|パスワード|暗証番号|비밀번호|패스워드|암호(?!화)";
+    static readonly Regex PasswordWord = new(PasswordWords);
+
+    // Spec 021: "A senha é abc", "senha do Wi-Fi do escritório é abc", "my password is abc", "la
+    // contraseña es abc", "le mot de passe est abc", "das Passwort ist abc": a verb up to 4 words
+    // after the word, where a colon would be. Not past a comma or a table's "|" ("a tela de senha,
+    // que foi feita em React").
+    static readonly Regex Verb = new(@"\G(?:[ \t]+[^\s.!?;:=：＝,|]{1,30}){0,4}?[ \t]+(?i:é|eh|era|foi|será|sera|is|was|es|est|ist|war)(?![\p{L}\p{N}'’])");
+    // 密码是abc, パスワードはabc, 비밀번호는 abc: the particle right after the word.
+    static readonly Regex Particle = new(@"\G[ \t]*(?:是|为|為|は|는|은)");
+    // <password>abc</password>, <senha><![CDATA[abc]]></senha>: the value between the tags.
+    static readonly Regex XmlValue = new(@"(?s)(?<open><(?<tag>[\w:.-]*?(?:" + PasswordWords + @")[\w:.-]*)(?:\s[^<>]*)?>)(?:<!\[CDATA\[.*?\]\]>|[^<]){1,2000}?(?<close></\k<tag>\s*>)");
+    // A Markdown table: "| Serviço | Senha |", its rule "|---|---|", its rows.
+    static readonly Regex TableRow = new(@"^[ \t>]*\|.*\|[ \t]*\r?$");
+    static readonly Regex TableRule = new(@"^[ \t>]*\|?[ \t:|-]*-{3,}[ \t:|-]*\r?$");
 
     static readonly Regex ListItem = new(@"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?");
     static readonly Regex Blank = new(@"^[ \t>]*\r?$");
@@ -248,7 +263,7 @@ public sealed class VaultBase
     static readonly Regex FenceLine = new(@"^[ \t>]*(?:```|~~~)");
     static readonly Regex HeadingLine = new(@"^[ \t>]*#{1,6}[ \t]");
     // Formatting around a label ("<mark>Senha:</mark>").
-    static readonly Regex Tag = new(@"(?i)</?(?:mark|b|strong|i|em|u|s|del|span|code|kbd|font|small|sup|sub)\b[^>]*>");
+    static readonly Regex TagAt = new(@"\G(?i:</?(?:mark|b|strong|i|em|u|s|del|span|code|kbd|font|small|sup|sub)\b[^<>]{0,200}>)");
     static readonly Regex LoneCr = new(@"\r(?!\n)");
 
     /// A password's value goes, always (Alberto, 29/11/2026): every exception for how passwords
@@ -257,36 +272,111 @@ public sealed class VaultBase
     /// value up to the end of the sentence, quotes and lists and all ("Senhas: abc, def"). A line
     /// that ends at the colon, or has only formatting after it ("**Senha:**", "==Senha:==",
     /// "Senha: ⬇️", "password: |"), has its value below it. A line with no colon after the word has
-    /// none after a later one either, so a huge line costs one pass. An old Mac line end ("\r")
-    /// counts as one.
+    /// none after a later one either. An old Mac line end ("\r") counts as one.
+    ///
+    /// Spec 021: a verb where the colon would be ("A senha é abc"), the full-width colon of Chinese
+    /// and Japanese ("密码：abc"), a password column or a password cell in a table, and the value
+    /// of an XML element go too. Each line is built once, so a line with thousands of labels costs
+    /// one pass, not one per label.
     static string Passwords(string text)
     {
+        text = XmlValue.Replace(text, m => m.Groups["open"].Value + Removed + m.Groups["close"].Value);
         var lines = LoneCr.Replace(text, "\n").Split('\n');
+        int tableEnd = -1;
         for (int i = 0; i < lines.Length; i++)
         {
-            int from = 0, below = i;
-            while (PasswordWord.Match(lines[i], from) is { Success: true } m)
+            if (i > tableEnd && TableRow.IsMatch(lines[i])) tableEnd = Table(lines, i);
+            var line = lines[i];
+            var built = new StringBuilder();
+            int from = 0, cursor = 0, below = i, sepAt = -1;
+            bool colons = true;
+            while (from < line.Length && PasswordWord.Match(line, from) is { Success: true } m)
             {
-                var line = lines[i];
-                int sep = Separator(line, m.Index + m.Length);
-                if (sep < 0) break;
-                if (!Tag.Replace(line[(sep + 1)..], "").Any(char.IsLetterOrDigit)) { below = Below(lines, i); break; }
-                int v = sep + 1;
-                while (line[v] is '*' or '_' or '=' || line[v] != '\r' && char.IsWhiteSpace(line[v])) v++;
-                lines[i] = line[..v] + Removed + line[(v + ValueEnd(line, v))..];
-                from = v + Removed.Length;
+                int after = m.Index + m.Length, v;
+                // The first separator after the word is the first one after an earlier word too,
+                // while it lies ahead: found once for all the words before it.
+                if (colons && sepAt < after) { sepAt = Separator(line, after); colons = sepAt >= 0; }
+                int sep = colons ? sepAt : -1;
+                var verb = Verb.Match(line, after);
+                if (!verb.Success) verb = Particle.Match(line, after);
+                if (verb.Success && (sep < 0 || verb.Index + verb.Length <= sep))
+                {
+                    // Nothing after the verb on the line ("A senha é⏎abc"): the value is below, as after a colon.
+                    v = verb.Index + verb.Length;
+                    if (!HasValue(line, v)) { below = Below(lines, i); break; }
+                }
+                else if (sep >= 0)
+                {
+                    if (!HasValue(line, sep + 1)) { below = Below(lines, i); break; }
+                    v = sep + 1;
+                }
+                else { from = after; continue; }
+                while (v < line.Length && (line[v] is '*' or '_' or '=' or ':' or '：' || line[v] != '\r' && char.IsWhiteSpace(line[v]))) v++;
+                int end = v + ValueEnd(line, v);
+                built.Append(line, cursor, v - cursor).Append(Removed);
+                cursor = from = Math.Max(end, v);
             }
-            i = below;
+            if (cursor > 0) lines[i] = built.Append(line, cursor, line.Length - cursor).ToString();
+            i = Math.Max(i, below);
         }
         return string.Join('\n', lines);
     }
 
-    // The first ":" or "=" from `start`; the "://" of a link isn't one.
+    // A letter or digit from `at` on, formatting tags ("</mark>") aside: a value on the same line.
+    // Stops at the first one, so a line of many labels isn't read again for each.
+    static bool HasValue(string line, int at)
+    {
+        for (int i = at; i < line.Length; i++)
+        {
+            if (line[i] == '<' && TagAt.Match(line, i) is { Success: true } t) { i += t.Length - 1; continue; }
+            if (char.IsLetterOrDigit(line[i])) return true;
+        }
+        return false;
+    }
+
+    // The first ":" or "=" from `start` (full width too: "：", "＝"); the "://" of a link isn't one.
     static int Separator(string line, int start)
     {
         for (int i = start; i < line.Length; i++)
-            if (line[i] == '=' || line[i] == ':' && !line.AsSpan(i + 1).StartsWith("//")) return i;
+            if (line[i] is '=' or '：' or '＝' || line[i] == ':' && !line.AsSpan(i + 1).StartsWith("//")) return i;
         return -1;
+    }
+
+    // Spec 021: a table from its first row at `at`. Under a header with a password column
+    // ("| Serviço | Senha |"), that column's cells; in any row, the cells right of a password cell
+    // ("| Senha | abc |"). Returns the table's last line.
+    static int Table(string[] lines, int at)
+    {
+        var secret = new HashSet<int>();
+        int k = at;
+        if (at + 1 < lines.Length && TableRule.IsMatch(lines[at + 1]) && lines[at + 1].Contains('|'))
+        {
+            Cells(lines[at], (c, cell) => { if (PasswordWord.IsMatch(cell)) secret.Add(c); return false; });
+            k = at + 2;
+        }
+        for (; k < lines.Length && TableRow.IsMatch(lines[k]); k++)
+        {
+            int key = -1;
+            lines[k] = Cells(lines[k], (c, cell) =>
+            {
+                if (secret.Contains(c) || key >= 0) return true;
+                if (PasswordWord.IsMatch(cell)) key = c;
+                return false;
+            });
+        }
+        return k - 1;
+    }
+
+    // The row with the cells `clear` says yes to (by column, left to right) as "[removido]".
+    static string Cells(string line, Func<int, string, bool> clear)
+    {
+        var cr = Cr(line);
+        var body = line[..^cr.Length];
+        int start = body.IndexOf('|');
+        var parts = body[start..].Split('|');
+        for (int c = 1; c < parts.Length - 1; c++)
+            if (clear(c - 1, parts[c]) && parts[c].Trim().Length > 0) parts[c] = " " + Removed + " ";
+        return body[..start] + string.Join('|', parts) + cr;
     }
 
     // Where the value starting at `v` ends: at the end of the sentence (". ", a final "." or the end
@@ -298,7 +388,7 @@ public sealed class VaultBase
         {
             char c = line[i];
             if (c is '"' or '\'' or '`' && line.IndexOf(c, i + 1) is var close && close > i) { i = close + 1; continue; }
-            if (c == '.' && (i + 1 == line.Length || char.IsWhiteSpace(line[i + 1]))) break;
+            if (c == '.' && (i + 1 == line.Length || char.IsWhiteSpace(line[i + 1])) || c == '。') break;
             i++;
         }
         while (i > v && line[i - 1] is ' ' or '\t') i--;
@@ -337,10 +427,10 @@ public sealed class VaultBase
         return j;
     }
 
-    static bool EndsAtColon(string line) => line.TrimEnd().TrimEnd('*', '_', '=', '`').EndsWith(':');
+    static bool EndsAtColon(string line) => line.TrimEnd().TrimEnd('*', '_', '=', '`') is var t && (t.EndsWith(':') || t.EndsWith('：'));
 
-    // "Gmail: abc", "user=abc".
-    static readonly Regex Account = new(@"^[^:=]{1,40}(?:=|:(?!//))[ \t]*\S");
+    // "Gmail: abc", "user=abc", "邮箱：abc".
+    static readonly Regex Account = new(@"^[^:=：＝]{1,40}(?:[=：＝]|:(?!//))[ \t]*\S");
 
     // The line at `j` and the lines indented under it ("password: |⏎  abc⏎  def"), or, when it
     // names an account ("Senhas:⏎Gmail: abc"), the account lines right after it ("GitHub: def").

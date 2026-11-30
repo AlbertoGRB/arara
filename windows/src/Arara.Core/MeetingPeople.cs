@@ -71,7 +71,7 @@ public static class MeetingPeople
             var first = Regex.Escape(Key(p).Split(' ')[0]);
             var thanked = new Regex(Thanks + @"(?:\s+(?:so much|a lot|muito|mesmo))?\s*[,!.]?\s*" + first + @"\b|\b" + first + @"\s*[,!.]?\s*(?:muito\s+)?" + Thanks, RegexOptions.CultureInvariant);
             if (thanked.IsMatch(t)) continue;
-            var at = new Regex(@"(?:^|[.!?]\s+)(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"(?:\s*\?\s*$|\s*,\s*(?!" + Later + @")(?:please |por favor )?(?:" + Asks + @")\b|\s*,.*\?\s*$)"
+            var at = new Regex(@"(?:^|[.!?]\s+)(?:(?:hi|hey|ok|okay|so|and|now|oi|ola|entao|e|agora|bueno|alors)[,\s]+)?" + first + @"(?:\s*\?\s*$|\s*,\s*(?!" + Later + @")(?:please |por favor )?(?:" + Asks + @")\b|\s*,(?!" + Later + @").*\?\s*$)"
                 + @"|\b(?:to you|with you|over to|com voce|para voce|contigo|a vous)[,\s]+" + first + @"\s*[.?!]*$"
                 + @"|,\s*" + first + @"\s*\?$",
                 RegexOptions.CultureInvariant);
@@ -99,10 +99,22 @@ public static class MeetingPeople
     // A request put off isn't the word now, in the clause right after the name: "give me a second,",
     // "me conta depois", "talk to me after the call", "fala mais tarde comigo". "Later" further on
     // doesn't put it off: "go ahead, we'll take questions later", "conta como ficou depois",
-    // "give us a second example".
+    // "give us a second example". Spec 021: any request verb with up to 3 small words before the
+    // time ("pode responder depois", "me conta amanhã", "explica isso depois", "tell us more
+    // later"), a wait ("one second", "só um minuto", "hold that thought", "deixa isso pra
+    // depois") and a promise to come back ("we'll come back to you", "já volto com você"); a
+    // question too ("Maria, pode responder depois?").
+    const string When = @"(?:depois|mais tarde|outra hora|em outro momento|outro dia|amanha|semana que vem|na proxima|numa proxima|no final"
+        + @"|later|tomorrow|next time|another time|some other time|offline|at the end|after (?:the|this) (?:call|meeting))";
     const string Later = @"[^.?!,]*?\b(?:give (?:me|us) (?:a |one )?(?:sec|second|seconds|minute|minutes|moment|min)(?=\s*(?:[,.!]|$)|\s+(?:to|while|please|and)\b)"
-        + @"|(?:conta|conte|fala|fale|falar|explica|explicar|mostra|mostrar|manda|mandar|tell|show|send|talk|ping)(?: (?:me|us|to me|to us|comigo|pra mim|para mim|com a gente))?"
-        + @" (?:depois|mais tarde|outra hora|later|after (?:the|this) (?:call|meeting))\b)";
+        + @"|(?:just |so )?(?:one|a|um|uma) (?:sec|second|moment|minute|segundo|minuto|momento|instante)(?=\s*(?:[,.!?]|$))"
+        + @"|hold (?:on|that thought|that)\b|(?:segura|segure) (?:ai|essa|um pouco)\b|(?:deixa|deixe|vamos deixar) (?:isso |essa |essa pergunta |o resto )?(?:pra|para) depois"
+        + @"|(?:we'?ll|we will|i'?ll|i will|let'?s) (?:come back|get back|return) to (?:you|that|it|this)\b"
+        + @"|(?:ja |a gente |eu )?(?:volto|voltamos|retomo|retomamos) (?:em|a|pra|para|com) (?:voce|isso|ti)\b"
+        + @"|(?:conta|conte|contar|fala|fale|falar|explica|explique|explicar|mostra|mostre|mostrar|manda|mande|mandar|responde|responda|responder"
+        + @"|comenta|comente|comentar|detalha|detalhe|detalhar|tell|show|send|talk|ping|explain|answer|share|walk)"
+        + @"(?: (?:me|us|to me|to us|comigo|pra mim|para mim|com a gente|pra gente|para a gente|isso|isto|essa|esse|aquilo|mais|more|about it|about that"
+        + @"|that|this|it|the rest|o resto|melhor|direito|sobre isso)){0,3} " + When + @"\b)";
 
     /// What a meeting app's captions show, as (who, what they said): a name on its own line and
     /// the text under it (Meet, Teams), or "Name: text" on one line (Zoom). A line is a name when

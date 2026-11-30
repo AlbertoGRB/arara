@@ -11,6 +11,7 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 - A sua fala traduzida em voz, pelo microfone virtual (VB-Cable), em headset, fone Bluetooth, microfone de mesa ou notebook.
 - Voz pela OpenAI ou pela ElevenLabs.
 - Os apps de chamada reconhecidos (Meet, Zoom, Teams, Discord, WhatsApp e outros), a linha da chamada e o fim da gravação quando o app larga o microfone.
+- Aviso quando o microfone para de mandar som: na linha da chamada, enquanto a sua voz passa pelo VB-Cable, e ao soltar a tecla de falar.
 
 **Sugestão de resposta**
 - Resposta montada com o seu perfil e as suas notas do Obsidian, marcada como "fora do perfil" quando as notas não cobrem a pergunta.
@@ -19,6 +20,11 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 
 **Quem fala**
 - O nome de quem fala, tirado da apresentação, da lista de participantes e das legendas do Meet, Teams e Zoom.
+- Um pedido adiado ("pode responder depois", "só um minuto", "we'll come back to you") não conta como a vez da pessoa chamada pelo nome.
+
+**Privacidade**
+- Antes de ir para o serviço de sugestões, o texto perde e-mails, telefones, CPF, CNPJ, chaves de API e senhas.
+- A senha sai em qualquer forma: depois de dois-pontos ou de um verbo ("a senha é…"), numa tabela, num XML e em outros idiomas, inclusive chinês, japonês e coreano.
 
 **Serviços de IA**
 - Principal e reserva para cada função (ouvir, sugerir e falar), com a OpenAI no topo.
@@ -28,3 +34,6 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 - Interface nova, em português, com tema claro e escuro.
 - Manual de uso dentro do app e pasta de instalação com o VB-Cable.
 - Licença do Arara, com o autor e os agradecimentos na tela Sobre.
+
+**Desenvolvimento**
+- CI no GitHub: build e testes a cada push na `main` e a cada pull request.

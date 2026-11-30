@@ -87,6 +87,7 @@ sealed class Controller
     DeviceRecorder? mic;
     /// Dev builds: a WAV that stands in for the microphone (the VM has none).
     string? fakeMic;
+    long pressAt;
     /// Dev builds: the input the talk key reads instead of the microphone (`talkmic CABLE Output`).
     string? talkMic;
     /// Spec 019: my mic passed into the cable while another program reads CABLE Output (CableRoute).
@@ -969,7 +970,7 @@ sealed class Controller
         var words = endWatch is { } w ? (now - w.LastSpeech).TotalSeconds : double.MaxValue;
         var elapsed = Listen.SessionId is { } id && Store.Get(id) is { } s ? (now - s.StartedAt).TotalSeconds : 0;
         var ending = Ending is { } p ? $"{EndingTitle(p)} · termina em {EndingLeft(p)} s" : null;
-        return LiveStatus.Of(MicUse.Said(CallsNow), Math.Min(Listen.SilentFor, words), elapsed, speakersOnCable, ending);
+        return LiveStatus.Of(MicUse.Said(CallsNow), Math.Min(Listen.SilentFor, words), elapsed, speakersOnCable, ending, relay?.Error);
     }
 
     void SetEnding(MeetingEndWatch.Pending? p)
@@ -1101,6 +1102,8 @@ sealed class Controller
             }
         }
         GroundTruth.Write("fala_inicio");
+        // Spec 021: from the mic open, so its opening isn't counted as time it sent nothing.
+        pressAt = Environment.TickCount64;
         Speak.BeginRecording();
         // What you say isn't someone in the room.
         foreach (var r in roomSources) r.Muted = true;
@@ -1159,7 +1162,8 @@ sealed class Controller
         var cable = VoiceOut();
         var mic = TalkMic();
         if (!CableRoute.Relay(cableHeardBy.Count > 0, cable is not null && Endpoints.IsCable(cable), mic is not null)) { StopRelay(); return; }
-        if (relay is { Error: null } r && r.MicId == mic!.Id && r.CableId == cable!.Id) return;
+        // Spec 021: a quiet mic stays open (its packets may come back); the call's line says it.
+        if (relay is { } r && (r.Error is null || r.Quiet) && r.MicId == mic!.Id && r.CableId == cable!.Id) return;
         if (relay is { Error: not null } && DateTime.UtcNow < relayRetry) return;
         StopRelay();
         relay = new MicRelay(mic!.Id, cable!.Id, EchoReference()) { Open = CableRoute.Open(Speak.State) };
@@ -1256,6 +1260,14 @@ sealed class Controller
         if (Speak.State != SpeakEngine.Phase.Recording) return;
         var (recorded, echoCancelled) = StopTalkMic();
         var pcm = fakeMic is { } f ? Wav.Read(f) : recorded;
+        // Spec 021: held, and almost nothing came (a headset that dropped): said, not a silent tap.
+        var held = (Environment.TickCount64 - pressAt) / 1000.0;
+        if (fakeMic is null && MicCheck.Dead(held, recorded.Length, Segmenter.Rate))
+        {
+            Log.Debug($"talk: held {held:F1} s, the mic gave {recorded.Length / (double)Segmenter.Rate:F1} s");
+            Speak.Report(MicCheck.Said(TalkMic()?.Name));
+            return;
+        }
         // A tap, not a sentence.
         if (pcm.Length < Segmenter.Rate * 3 / 10) { Speak.Cancel(); return; }
         // Held but nothing said (a muted mic): Ming would make something up from the hiss.

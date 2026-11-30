@@ -12,9 +12,11 @@ public static class LiveStatus
 
     /// `calls`: as said ("Discord", "Chrome (navegador)"). `silent`: seconds without the call's sound
     /// or anyone's words. `ending`: the meeting's ending line with its time left, while one is pending.
-    public static Line Of(IReadOnlyList<string> calls, double silent, double elapsed, bool speakersOnCable, string? ending)
+    /// `mic` (spec 021): why my mic isn't reaching the call through the cable (MicRelay.Error), or null.
+    public static Line Of(IReadOnlyList<string> calls, double silent, double elapsed, bool speakersOnCable, string? ending, string? mic = null)
     {
         if (speakersOnCable) return new(Connections.State.Fail, "O som do PC foi para o CABLE Input: você não ouve a chamada");
+        if (mic is not null) return new(Connections.State.Fail, $"Sua voz não chega à chamada: {mic}");
         if (ending is not null) return new(Connections.State.Warn, ending);
         var who = calls.Count > 0 ? string.Join(", ", calls) : "Ouvindo o PC";
         if (silent >= QuietAfter) return new(Connections.State.Warn, $"{who} · sem som da chamada há {Ago(silent)}");

@@ -86,7 +86,8 @@ Mais detalhes de desenvolvimento em [windows/README.md](windows/README.md).
 
 Versão 0.1.0, testada por mim no meu próprio PC. Ainda falta ver numa chamada real:
 - se os nomes lidos das legendas do Meet, Teams e Zoom batem;
-- se o Meet larga o microfone quando você fica no mudo.
+- se o Meet larga o microfone quando você fica no mudo;
+- se o aviso de microfone sem som aparece quando um fone Bluetooth cai no meio da chamada.
 
 Os serviços de sugestão além da OpenAI e a voz da ElevenLabs ainda não foram testados com chave real.
 
