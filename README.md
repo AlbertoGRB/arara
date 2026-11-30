@@ -26,7 +26,7 @@ Desenvolvido por Alberto Gabriel sobre o [Cicada](https://github.com/wquguru/cic
 
 O Arara funciona às claras:
 - a janela da chamada e o resto do app aparecem no compartilhamento de tela e na barra de tarefas;
-- a voz traduzida é sintética, não é a sua;
+- a voz traduzida é sintética: a principal é uma voz da OpenAI, e a reserva pode ser uma cópia da sua voz feita com IA;
 - a sugestão leva alguns segundos e vem escrita para você ler;
 - ele não pesquisa na internet durante a chamada nem resolve exercício de código: a resposta fica só com o que você escreveu nas suas notas.
 
