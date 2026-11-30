@@ -13,8 +13,9 @@ instalado, ele também abre pelo item "Manual de uso" do menu do Arara.
    computador", clique em "Mais informações" e depois em "Executar assim mesmo".
 
 2. PRIMEIROS PASSOS
-   O Arara abre os Primeiros passos: escolha o serviço de IA, cole a sua chave
-   e teste o som da chamada. O capítulo 5 do manual ensina a criar a chave.
+   O Arara abre os Primeiros passos: cole as suas chaves de IA (cada uma é
+   verificada na hora), escolha o tema claro ou escuro e teste o som da
+   chamada. O capítulo 5 do manual ensina a criar cada chave.
 
 3. MICROFONE VIRTUAL (só para a Interpretação)
    Para a sua fala sair traduzida em voz na chamada, instale o VB-Cable:
@@ -37,3 +38,10 @@ OPCIONAL
 
 
 Para desinstalar: Configurações do Windows > Aplicativos > Arara > Desinstalar.
+
+
+LICENÇA
+   Desenvolvido por Alberto Gabriel (github.com/AlbertoGRB). O uso do Arara
+   precisa de autorização dele: veja LICENSE.txt. O Arara é baseado em outro
+   projeto de código aberto, cujas partes seguem a Licença Apache 2.0
+   (LICENSE-APACHE.txt). Créditos e agradecimentos em NOTICE.txt.

@@ -1932,6 +1932,13 @@ sealed class Controller
         Toast("Não deu para abrir o manual", "Ele também vem na pasta de instalação: 3 - Manual do Arara.pdf");
     }
 
+    /// Configurações › Sobre: the license, or the credits with the Apache text, in Notepad.
+    public void OpenLegal(string fileName, params string[] names)
+    {
+        if (Legal.Save(Paths.Root, fileName, names) is { } path && Open(path)) return;
+        Toast("Não deu para abrir o arquivo", "Os arquivos LICENSE e NOTICE também vêm na pasta de instalação");
+    }
+
     /// False when no browser took it (none set, or Windows refused).
     public static bool Open(string url)
     {

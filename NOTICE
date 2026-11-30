@@ -1,12 +1,21 @@
 Arara
 Copyright 2026 Alberto Gabriel
 
+Desenvolvido por Alberto Gabriel (github.com/AlbertoGRB).
+O uso do Arara segue a Licença do Arara, no arquivo LICENSE.
+
+Agradecimentos
+Agradeço ao wquguru por publicar o Cicada como código aberto. O Arara nasceu
+dele: a captura do som do Windows, a legenda, a interpretação pelo VB-Cable,
+a identificação das vozes e boa parte da interface vêm do Cicada.
+
 Este produto é baseado no Cicada (https://github.com/wquguru/cicada),
-versão 1.10.1, de wquguru, distribuído sob a Licença Apache, Versão 2.0.
-O código do Cicada foi modificado: o nome, a interface, os serviços de IA
-e as funções novas (sugestão de resposta a partir das notas, preparação
-de entrevista, nomes de quem fala, registro no Obsidian, fim da chamada
-pelos apps de reunião). O histórico do git mostra cada mudança.
+versão 1.10.1, de wquguru, distribuído sob a Licença Apache, Versão 2.0,
+cujo texto está no arquivo LICENSE-APACHE. O código do Cicada foi
+modificado: o nome, a interface, os serviços de IA e as funções novas
+(sugestão de resposta a partir das notas, preparação de entrevista, nomes
+de quem fala, registro no Obsidian, fim da chamada pelos apps de reunião,
+tema claro e escuro, manual). O histórico do git mostra cada mudança.
 
 Este produto inclui:
 

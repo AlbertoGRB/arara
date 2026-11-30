@@ -29,6 +29,9 @@ foreach ($rid in 'win-x64', 'win-arm64') {
         Copy-Item "$out\Arara.exe" "$pack\1 - Arara.exe"
         Copy-Item 'pacote\Instalar VB-Cable.cmd', 'pacote\instalar-vb-cable.ps1' "$pack\2 - Drivers"
         Copy-Item $manual "$pack\3 - Manual do Arara.pdf"
+        # The Arara's license, the credits and the Apache text: the Apache license asks for both in
+        # every copy. With .txt, a double-click opens them.
+        foreach ($f in 'LICENSE', 'LICENSE-APACHE', 'NOTICE') { Copy-Item "..\$f" "$pack\$f.txt" }
         (Get-Content 'pacote\LEIA-ME.txt' -Raw -Encoding UTF8).Replace('{versao}', $version) | Set-Content "$pack\LEIA-ME.txt" -Encoding UTF8
         if (Test-Path "$pack.zip") { Remove-Item "$pack.zip" }
         Compress-Archive $pack "$pack.zip"

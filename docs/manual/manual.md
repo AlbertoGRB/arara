@@ -54,7 +54,10 @@ Arara-<versão>-Windows-x64\
 ├─ 2 - Drivers\
 │  ├─ Instalar VB-Cable.cmd     baixa, confere e abre o instalador oficial
 │  └─ instalar-vb-cable.ps1     o mesmo, para quem quiser ler o que roda
-└─ 3 - Manual do Arara.pdf      este manual
+├─ 3 - Manual do Arara.pdf      este manual
+├─ LICENSE.txt                  a licença do Arara (capítulo 16)
+├─ LICENSE-APACHE.txt           a licença das partes que vieram do Cicada
+└─ NOTICE.txt                   créditos e agradecimentos
 ```
 
 Se o seu PC tiver processador ARM (alguns notebooks com Snapdragon), use a pasta que termina em `ARM64`.
@@ -463,7 +466,7 @@ Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o 
 **Preciso mandar um relato de problema.**
 - Em **Configurações › Sobre**, **Abrir log** abre a pasta do arquivo de registro. Ele guarda tempos e estados, nunca o texto da reunião nem a chave.
 
-![Sobre: a versão, o manual e o log](img/sobre.png)
+![Sobre: a versão, o autor, o manual, o log, a licença e os agradecimentos](img/sobre.png)
 
 ## 14. Privacidade: o que sai do PC
 
@@ -497,3 +500,21 @@ A voz e a fala das outras pessoas são dados pessoais. Avise quem está na chama
 3. Se o Arara estiver ouvindo, ele salva a reunião antes de sair.
 
 Para tirar o VB-Cable: abra `2 - Drivers\VB-Cable\pacote\VBCABLE_Setup_x64.exe` como administrador e clique em **Remove Driver**. Depois, no app da reunião, volte o microfone para o seu microfone de verdade.
+
+## 16. Autor, licença e agradecimentos
+
+O Arara foi desenvolvido por **Alberto Gabriel** ([github.com/AlbertoGRB](https://github.com/AlbertoGRB)).
+
+**Licença.** O Arara tem licença fechada, a Licença do Arara:
+- sem pedir, dá para ler o código;
+- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do autor, pedida pelo GitHub;
+- quem recebe autorização conta o que vai fazer e envia as mudanças que fizer no código. Gravações, transcrições, notas e chaves de quem usa nunca entram nisso.
+
+**Agradecimentos.** Ao **wquguru**, por publicar o **Cicada** ([github.com/wquguru/cicada](https://github.com/wquguru/cicada)) como código aberto. O Arara é baseado nele: a captura do som do Windows, a legenda, a interpretação pelo VB-Cable, a identificação das vozes e boa parte da interface vêm do Cicada. Essas partes continuam sob a Licença Apache 2.0.
+
+Os textos completos estão na pasta de instalação:
+- `LICENSE.txt`: a Licença do Arara;
+- `NOTICE.txt`: os créditos e os agradecimentos;
+- `LICENSE-APACHE.txt`: a Licença Apache 2.0.
+
+No app, **Configurações › Sobre** mostra o mesmo. **Ver a licença** e **Ver créditos** abrem os textos no Bloco de Notas.

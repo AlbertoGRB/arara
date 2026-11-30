@@ -129,12 +129,13 @@ sealed partial class SettingsView : Border
         FrameworkElement[] about =
         [
             Card(null, LF("Arara %@", Controller.Version), null, new Grid(), AppIcon.Small(24)),
+            Card(null, "Desenvolvido por " + Author, "github.com/AlbertoGRB", Ui.LinkText("Ver no GitHub", () => Controller.Open("https://github.com/AlbertoGRB"))),
             // Spec 018: the manual that comes inside the app.
             Card(null, "Manual do Arara", "Instalação, ligações de áudio e uso, passo a passo", Ui.LinkText("Abrir o manual", app.OpenManual)),
             Card(null, L("日志"), null, Ui.LinkText(L("打开日志"), () => OpenFolder(Path.GetDirectoryName(Paths.Log)!))),
             .. (!Paths.Dev && File.Exists(Install.Exe) ? new[] { Card(null, L("卸载Arara"), L("会议记录默认留着"), Ui.LinkText(L("卸载…"), () => Install.Launch("--uninstall"))) } : []),
         ];
-        Section(page, "about", L("关于"), Group(about),
+        Section(page, "about", L("关于"), Group(about), Group(LegalCards()),
             Credit());
         scroll.Content = page;
         scroll.ScrollToVerticalOffset(shownPage == current ? offset : 0);
@@ -147,6 +148,21 @@ sealed partial class SettingsView : Border
     /// The page column is one width whatever it shows (a check running, failed or passed): 640, or
     /// less in a narrow window. Sized by its content it jumped between states.
     double PageWidth() => scroll.ViewportWidth > 0 ? Math.Min(640, scroll.ViewportWidth) : 640;
+
+    const string Author = "Alberto Gabriel";
+
+    /// The license and the thanks, both from the files in the repository's root (Legal.cs).
+    FrameworkElement[] LegalCards()
+    {
+        var cards = new List<FrameworkElement>
+        {
+            Card(null, "Licença", "Uso só com autorização do autor. As partes de outro projeto seguem a Licença Apache 2.0",
+                Ui.LinkText("Ver a licença", () => app.OpenLegal(Legal.LicenseFile, Legal.License))),
+        };
+        if (Legal.Thanks(Legal.Read(Legal.Notice)) is { } thanks)
+            cards.Add(Card(null, "Agradecimentos", thanks, Ui.LinkText("Ver créditos", () => app.OpenLegal(Legal.CreditsFile, Legal.Notice, Legal.Apache))));
+        return [.. cards];
+    }
 
     static FrameworkElement Credit() { var t = Ui.Helper(L("说话人识别用 WeSpeaker 的声纹模型（CC BY 4.0）")); t.Margin = new Thickness(6, 0, 0, 0); return t; }
 

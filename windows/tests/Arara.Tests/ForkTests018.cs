@@ -45,4 +45,23 @@ static partial class Tests
         }
         finally { try { Directory.Delete(folder, true); } catch { } }
     }
+
+    public static void TheLicenseAndCreditsGoInsideTheApp()
+    {
+        Check(Legal.Read(Legal.License) is { } license && license.Contains("Alberto Gabriel") && license.Contains("LICENSE-APACHE"), "the Arara's license, pointing at the Apache text");
+        Check(Legal.Read(Legal.Apache)?.Contains("Apache License") == true, "the Apache text the base project's code keeps");
+        Check(Legal.Thanks(Legal.Read(Legal.Notice))?.StartsWith("Agradeço") == true, "the thanks come from the NOTICE");
+        Equal("Linha um e linha dois.", Legal.Thanks("Arara\r\n\r\nAgradecimentos\r\nLinha um\r\n  e linha dois.\r\n\r\nOutro parágrafo."), "only its paragraph, on one line");
+        Equal(null, Legal.Thanks("Arara\nsem a seção"), "none without the heading");
+        var folder = Path.Combine(Paths.Root, "legal-test");
+        try
+        {
+            var saved = Legal.Save(folder, Legal.CreditsFile, Legal.Notice, Legal.Apache);
+            Equal(Path.Combine(folder, Legal.CreditsFile), saved, "written where the app opens it from");
+            var text = File.ReadAllText(saved!);
+            Check(text.Contains("Agradecimentos") && text.Contains("Apache License"), "the credits, then the Apache text");
+            Equal(null, Legal.Save(folder, "x.txt", "NO-SUCH-FILE"), "nothing for a file the build lacks");
+        }
+        finally { try { Directory.Delete(folder, true); } catch { } }
+    }
 }

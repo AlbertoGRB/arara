@@ -12,7 +12,7 @@
 
 O Arara escuta a chamada, mostra em português o que a outra pessoa diz e, quando ela termina uma pergunta, sugere uma resposta montada só com fatos que você mesmo escreveu. Se você quiser responder no idioma dela, fala em português segurando uma tecla, e a sua fala sai traduzida, em voz, dentro da chamada.
 
-É um projeto de estudo do Alberto Gabriel, feito sobre o [Cicada](https://github.com/wquguru/cicada), de wquguru (veja [Créditos](#créditos)).
+Desenvolvido por Alberto Gabriel sobre o [Cicada](https://github.com/wquguru/cicada), de wquguru (veja [Agradecimentos](#agradecimentos)). O uso precisa de autorização: veja [Licença](#licença).
 
 ## O que ele faz
 
@@ -36,15 +36,15 @@ Use onde as pessoas da chamada sabem que você está usando transcrição e IA.
 
 ## Privacidade
 
-**Sai do PC, para a OpenAI (EUA):**
-- o áudio da chamada, para virar texto, incluindo a voz das outras pessoas;
-- a sua fala, para ser traduzida e virar voz;
-- os trechos das suas notas escolhidos para cada pergunta. Antes de sair, o Arara apaga e-mails, telefones, CPF, CNPJ, chaves de API e senhas;
-- na preparação da entrevista, o nome da empresa e o texto da vaga.
+**Sai do PC, só para os serviços de IA que você escolher.** Cada função (ouvir, sugestões e voz) tem o seu:
+- para o serviço de ouvir: o áudio da chamada, incluindo a voz das outras pessoas, para virar texto e tradução;
+- para o serviço de sugestões: a conversa, o seu perfil e os trechos das suas notas escolhidos para cada pergunta. Antes de sair, o Arara apaga e-mails, telefones, CPF, CNPJ, chaves de API e senhas;
+- para o serviço de voz: o texto da sua fala traduzida;
+- na preparação da entrevista: o nome da empresa e o texto da vaga.
 
-Se você puser um serviço de reserva nas configurações, ele recebe o mesmo quando a OpenAI falha.
+Se você tiver uma reserva, ela recebe o mesmo quando o principal falha. O capítulo 14 do manual diz o que vai para cada serviço e onde ele fica.
 
-**Fica no PC:** configurações, gravações, transcrições, o perfil e as notas. A chave da OpenAI fica selada pelo próprio Windows (DPAPI), em `%APPDATA%\Arara`.
+**Fica no PC:** configurações, gravações, transcrições, o perfil e as notas. As chaves ficam seladas pelo próprio Windows (DPAPI), em `%APPDATA%\Arara`.
 
 A voz e a fala das outras pessoas são dados pessoais. Avise quem está na chamada antes de ligar o Arara.
 
@@ -52,7 +52,7 @@ A voz e a fala das outras pessoas são dados pessoais. Avise quem está na chama
 
 - Windows 10 (versão 2004 ou mais nova) ou Windows 11;
 - [SDK do .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0);
-- uma chave da [OpenAI](https://platform.openai.com/api-keys) com crédito;
+- uma chave de IA com crédito: a da [OpenAI](https://platform.openai.com/api-keys) ouve, sugere e fala; o Ling é a alternativa. As outras chaves (voz da ElevenLabs, outros serviços de sugestão) são opcionais, e o capítulo 5 do manual ensina a criar cada uma;
 - [VB-Cable](https://vb-audio.com/Cable/), para falar traduzido (gratuito);
 - [Obsidian](https://obsidian.md), opcional, para as notas e o registro das chamadas.
 
@@ -62,13 +62,15 @@ O [Manual do Arara](docs/manual/manual.md) ensina a instalar, a ligar o áudio d
 
 ## Como rodar
 
+Rodar o Arara precisa de autorização (veja [Licença](#licença)).
+
 ```powershell
 git clone <este repositório>
 cd arara\windows
 dotnet run --project src/Arara -- --dev
 ```
 
-O `--dev` guarda tudo em `%APPDATA%\Arara Dev`. Na primeira abertura, o app pede a chave da OpenAI e mostra, na página **Conexões**, o que está pronto e o que falta.
+O `--dev` guarda tudo em `%APPDATA%\Arara Dev`. Na primeira abertura, os Primeiros passos pedem as suas chaves de IA, verificam cada uma na hora e deixam escolher o tema: igual ao Windows, claro ou escuro. Depois, a página **Conexões** mostra o que está pronto e o que falta.
 
 No app da chamada, escolha **CABLE Output** como microfone para a sua fala traduzida entrar na chamada.
 
@@ -88,18 +90,30 @@ Versão 0.1.0, testada por mim no meu próprio PC. Ainda falta ver numa chamada 
 - se os nomes lidos das legendas do Meet, Teams e Zoom batem;
 - se o Meet larga o microfone quando você fica no mudo.
 
-## Créditos
+Os serviços de sugestão além da OpenAI e a voz da ElevenLabs ainda não foram testados com chave real.
 
-O Arara é baseado no **[Cicada](https://github.com/wquguru/cicada) v1.10.1**, de **wquguru**, sob a Licença Apache 2.0. Do Cicada vêm a captura do som do Windows, a legenda, a interpretação pelo VB-Cable, a identificação das vozes e boa parte da interface. Sobre essa base entraram:
-- a OpenAI como serviço;
+## Desenvolvedor
+
+Desenvolvido por **Alberto Gabriel** ([github.com/AlbertoGRB](https://github.com/AlbertoGRB)).
+
+## Agradecimentos
+
+Ao **wquguru**, por publicar o **[Cicada](https://github.com/wquguru/cicada)** como código aberto. O Arara é baseado no Cicada v1.10.1, sob a Licença Apache 2.0. Do Cicada vêm a captura do som do Windows, a legenda, a interpretação pelo VB-Cable, a identificação das vozes e boa parte da interface. Sobre essa base entraram:
+- a OpenAI e outros serviços de IA, com principal e reserva para ouvir, sugerir e falar;
 - a sugestão de resposta a partir das notas;
 - a preparação de entrevista;
 - os nomes da reunião;
 - o registro no Obsidian;
-- uma interface nova.
+- uma interface nova, com tema claro e escuro;
+- o manual.
 
 O modelo de voz é o WeSpeaker ResNet34-LM (CC BY 4.0). Veja o [NOTICE](NOTICE).
 
 ## Licença
 
-[Apache 2.0](LICENSE), a mesma do Cicada.
+O Arara tem licença fechada, a [Licença do Arara](LICENSE):
+- sem pedir, dá para ler o código;
+- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do Alberto Gabriel, pedida pelo [GitHub](https://github.com/AlbertoGRB);
+- quem recebe autorização conta o que vai fazer e envia as mudanças que fizer no código. Gravações, transcrições, notas e chaves de quem usa nunca entram nisso.
+
+As partes que vieram do Cicada continuam sob a [Licença Apache 2.0](LICENSE-APACHE), e o próprio Cicada segue livre no repositório dele.

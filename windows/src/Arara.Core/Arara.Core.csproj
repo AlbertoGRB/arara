@@ -9,5 +9,9 @@
     <EmbeddedResource Include="Data/pinyin.tsv" LogicalName="pinyin.tsv" />
     <!-- Spec 018: the user manual, made by scripts/manual-pdf.ps1 (a wildcard: a build without it still works). -->
     <EmbeddedResource Include="../../../docs/manual/*.pdf" LogicalName="manual.pdf" />
+    <!-- The license, the credits and the Apache text, shown in Configurações › Sobre (Legal.cs). -->
+    <EmbeddedResource Include="../../../LICENSE" LogicalName="LICENSE" />
+    <EmbeddedResource Include="../../../NOTICE" LogicalName="NOTICE" />
+    <EmbeddedResource Include="../../../LICENSE-APACHE" LogicalName="LICENSE-APACHE" />
   </ItemGroup>
 </Project>
