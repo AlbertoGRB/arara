@@ -1818,11 +1818,14 @@ static partial class Tests
         public readonly List<(string url, string body)> Sent = [];
         /// The key each request carried ("Bearer …"), in the order of Sent.
         public readonly List<string?> Auth = [];
+        /// ElevenLabs' key header (spec 017), in the order of Sent.
+        public readonly List<string?> Xi = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
             var url = request.RequestUri!.ToString();
-            lock (Sent) { Sent.Add((url, body)); Auth.Add(request.Headers.Authorization?.ToString()); }
+            var xi = request.Headers.TryGetValues("xi-api-key", out var values) ? values.First() : null;
+            lock (Sent) { Sent.Add((url, body)); Auth.Add(request.Headers.Authorization?.ToString()); Xi.Add(xi); }
             return respond(url, body);
         }
     }

@@ -158,6 +158,7 @@ sealed class Controller
         Speak.Reference = OwnVoice;
         Speak.Cloner = () => Services.Cloner;
         Speak.VoiceReserve = () => Services.VoiceReserve;
+        Speak.Eleven = () => Services.For(AIProvider.ElevenLabs.Id);
         Listen.Voiceprint = new WinVoiceprint();
         // No voices on the room side: its numbers would collide with the PC's.
         // The talk key's echo check: the meeting playing through a press is sent back otherwise.
@@ -1414,6 +1415,7 @@ sealed class Controller
         {
             VoiceCatalog.CloneId => ("sua voz", Services.Cloner),
             VoiceCatalog.SystemId => ("voz do Windows", (LingClient?)null),
+            var v when v.StartsWith(VoiceCatalog.ElevenPrefix) => (ElevenVoiceName(v), Services.For(AIProvider.ElevenLabs.Id)),
             var v when v.StartsWith(VoiceCatalog.MingPrefix) => ($"Ling · {v[VoiceCatalog.MingPrefix.Length..]}", Services.For("ling")),
             var v when v.StartsWith(VoiceCatalog.CloudPrefix) => ($"{main.ServiceName} · {v[VoiceCatalog.CloudPrefix.Length..]}", main),
             _ => (main.Config.Voices.FirstOrDefault()?.Id is { } first ? $"{main.ServiceName} · {first}" : main.ServiceName, main),
@@ -1445,6 +1447,16 @@ sealed class Controller
             },
             InCall = MicUse.Said(FakeCalls ?? MicReaders.Calls()),
         };
+    }
+
+    /// "ElevenLabs · Alberto": the account's name for the voice, once the check read the list; the
+    /// first one when none was chosen.
+    public string ElevenVoiceName(string choice)
+    {
+        var id = choice[VoiceCatalog.ElevenPrefix.Length..];
+        var voices = Services.For(AIProvider.ElevenLabs.Id).AccountVoices;
+        var name = id.Length == 0 ? voices.FirstOrDefault()?.Name : voices.FirstOrDefault(x => x.Id == id)?.Name ?? id;
+        return name is null ? "ElevenLabs" : $"ElevenLabs · {name}";
     }
 
     /// Conexões › Conferir de novo: every key in use is checked again.
@@ -1640,7 +1652,8 @@ sealed class Controller
 
     /// The ids the functions name besides the service in use, each once.
     public IReadOnlyList<string> FunctionServiceIds() =>
-        new[] { Settings.HearBackup, Settings.SuggestMain, Settings.SuggestBackup, Settings.VoiceBackup.Split(':')[0], OwnVoice.Exists ? "ling" : "" }
+        new[] { Settings.HearBackup, Settings.SuggestMain, Settings.SuggestBackup, Settings.VoiceMain.StartsWith(VoiceCatalog.ElevenPrefix) ? AIProvider.ElevenLabs.Id : "",
+                Settings.VoiceBackup.Split(':')[0], OwnVoice.Exists ? "ling" : "" }
             .Where(id => id.Length > 0 && id != Settings.AiProvider && AIProvider.Find(id) is not null).Distinct().ToList();
 
     /// Each function's other services with a key is checked once (launch, a change): the settings
@@ -1681,15 +1694,18 @@ sealed class Controller
         s.Save();
         Services.Hear.Reset();
         Services.Suggest.Reset();
+        Speak.Fresh();
         CheckFunctionServices();
         Changed();
     }
 
-    /// A text-only service's model (Settings › Por função); "" goes back to the recommended one.
+    /// A text-only service's model, or a voice-only one's (Settings › Por função); "" goes back to
+    /// the recommended one.
     public void SetFunctionModel(string id, string model)
     {
-        if (AIProvider.Find(id) is not { TextOnly: true }) return;
-        if (model.Length > 0) Settings.AiModels[id] = model; else Settings.AiModels.Remove(id);
+        if (AIProvider.Find(id) is not { } p || !(p.TextOnly || p.VoiceOnly)) return;
+        var table = p.VoiceOnly ? Settings.AiVoiceModels : Settings.AiModels;
+        if (model.Length > 0) table[id] = model; else table.Remove(id);
         Settings.Save();
         Services.For(id).KeyChanged();
         if (Services.For(id).HasKey) _ = Services.For(id).Check();
@@ -1704,6 +1720,7 @@ sealed class Controller
         if (!Key.Save(key, id)) return false;
         var c = Services.For(id);
         c.KeyChanged();
+        Speak.Fresh();
         _ = c.Check();
         Changed();
         return true;
@@ -2118,15 +2135,19 @@ static class DebugServer
                 _ = Task.Run(async () =>
                 {
                     var got = new List<byte>();
+                    // Spec 017: the first sound and the whole sentence, to set ElevenLabs beside marin.
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    long? first = null;
+                    var languageId = client.Config.IsLing ? VoiceCatalog.MingLanguage(lang) : client.Provider.VoiceOnly ? VoiceCatalog.Key(lang) : null;
                     try
                     {
-                        await foreach (var chunk in client.Speech(say, voice, client.Config.IsLing ? VoiceCatalog.MingLanguage(lang) : null)) got.AddRange(chunk);
+                        await foreach (var chunk in client.Speech(say, voice.Length > 0 ? voice : null, languageId)) { first ??= clock.ElapsedMilliseconds; got.AddRange(chunk); }
                     }
                     catch (LingException e) { Log.Debug($"tts: {client.Provider.Id} failed {e.Message}"); return; }
                     var samples = new short[got.Count / 2];
                     Buffer.BlockCopy(got.ToArray(), 0, samples, 0, samples.Length * 2);
                     File.WriteAllBytes(outFile, Wav.Bytes(samples, 24000));
-                    Log.Debug($"tts: {client.Provider.Id} {lang} {samples.Length / 24000.0:F1} s written");
+                    Log.Debug($"tts: {client.Provider.Id} {client.Config.VoiceModel} {lang} first sound {first} ms, all in {clock.ElapsedMilliseconds} ms, {samples.Length / 24000.0:F1} s written");
                 });
                 break;
             }

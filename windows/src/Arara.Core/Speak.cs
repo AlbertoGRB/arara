@@ -34,6 +34,9 @@ public sealed record VoiceOption(string Id, string Name, string Tags);
 public static class VoiceCatalog
 {
     public const string SystemId = "system", MingPrefix = "ming:", CloudPrefix = "cloud:";
+    /// Fork (spec 017): one of the ElevenLabs account's voices, "elevenlabs:<voice_id>"; with no id,
+    /// the account's first (a cloned one when there is one).
+    public const string ElevenPrefix = "elevenlabs:";
 
     public static string Key(string code) { var b = code.Split('-')[0]; return b.Length == 0 ? "en" : b; }
 
@@ -71,10 +74,11 @@ public static class VoiceCatalog
     /// user's own voice without its recording or without Ling falls back the same way, and comes
     /// back with them (AppModel.voiceID). Fork: once recorded, the user's own voice is also what every
     /// language not set otherwise uses (Alberto: the room always hears his voice, also after the
-    /// conversation moves to another language).
-    public static string Chosen(AppSettings settings, string language, AIConfig config, bool speaks, bool windowsHasIt = true, bool clone = false)
+    /// conversation moves to another language). `eleven`: an ElevenLabs key that isn't refused, so
+    /// its voices are offered in every language.
+    public static string Chosen(AppSettings settings, string language, AIConfig config, bool speaks, bool windowsHasIt = true, bool clone = false, bool eleven = false)
     {
-        bool Offered(string id) => Options(language, config, windowsHasIt, clone).Any(v => v.Id == id);
+        bool Offered(string id) => eleven && id.StartsWith(ElevenPrefix) || Options(language, config, windowsHasIt, clone).Any(v => v.Id == id);
         if (settings.SpeakVoices.TryGetValue(Key(language), out var id) && Offered(id)) return id;
         // Fork: then the voice function's principal (Settings › Por função), the same in every language.
         return settings.VoiceMain.Length > 0 && Offered(settings.VoiceMain) ? settings.VoiceMain : DefaultId(language, config, speaks, windowsHasIt);
@@ -116,7 +120,8 @@ public sealed class SpeakEngine
     public string? Said { get; private set; }
     public string? Heard { get; private set; }
     public string? Problem { get; private set; }
-    /// "ming", "cloud" (another service's speech model) or "system": how the last sentence was voiced.
+    /// "ming", "cloud" (another service's speech model), "elevenlabs", "clone", "reserve" or "system":
+    /// how the last sentence was voiced.
     public string? LastVoice { get; private set; }
     public event Action? Changed;
 
@@ -268,15 +273,20 @@ public sealed class SpeakEngine
     /// Fork (spec 006): the voice that speaks when the chosen one can't (another service's, e.g.
     /// OpenAI's marin), before Windows'. Null or returning null: straight to Windows'.
     public Func<(LingClient Client, string Voice)?>? VoiceReserve { get; set; }
+    /// Fork (spec 017): ElevenLabs' client, for a principal "elevenlabs:…". Null: none (tests).
+    public Func<LingClient>? Eleven { get; set; }
 
     LingClient CloneClient => Cloner?.Invoke() ?? ling;
 
     /// Whether the user's own voice can be used now: recorded, and Ling with a working key.
     public bool CloneReady => CloneClient.Clones && Reference?.Exists == true;
 
+    /// ElevenLabs' voices can be chosen: its key is saved and wasn't refused.
+    public bool ElevenUsable => Eleven?.Invoke() is { Usable: true };
+
     /// The voice a language uses now (the choice, or its fallback).
     public string ChosenVoice(string language) =>
-        VoiceCatalog.Chosen(settings, language, ling.Config, ling.Speaks, systemVoice.Has(language), CloneReady);
+        VoiceCatalog.Chosen(settings, language, ling.Config, ling.Speaks, systemVoice.Has(language), CloneReady, ElevenUsable);
 
     /// Fork (spec 006): the clock a failed voice rests by; tests move it.
     public Func<DateTime> Now { get; set; } = () => DateTime.UtcNow;
@@ -284,17 +294,21 @@ public sealed class SpeakEngine
     // functions do, so each sentence doesn't wait for it to fail again (up to 20 s).
     readonly Dictionary<string, DateTime> resting = [];
 
-    /// The chosen voice (one of the service's, or the user's own cloned through Ling), else the
-    /// reserve voice, else Windows'. True once some sound went out. Windows' chosen by the user
-    /// is never replaced by the reserve. A voice that failed in the last minute goes after the reserve.
+    /// The chosen voice (one of the service's, one of ElevenLabs', or the user's own cloned through
+    /// Ling), else the reserve voice, else the user's own when it wasn't tried yet (spec 017), else
+    /// Windows'. True once some sound went out. Windows' chosen by the user is never replaced. A
+    /// voice that failed in the last minute goes after the reserve.
     public async Task<bool> Voice(string text, string language, ISpeechSink sink)
     {
         var config = ling.Config;
+        var el = Eleven?.Invoke();
         // The voice meant for the language, as if the service could speak: with its key refused
         // the default falls to Windows' (ChosenVoice), and that isn't the user choosing Windows'.
-        var id = VoiceCatalog.Chosen(settings, language, config, true, systemVoice.Has(language), CloneReady);
+        // ElevenLabs with its key refused isn't offered: the service's voice is the principal again.
+        var id = VoiceCatalog.Chosen(settings, language, config, true, systemVoice.Has(language), CloneReady, el is { Usable: true });
         var prefix = config.IsLing ? VoiceCatalog.MingPrefix : VoiceCatalog.CloudPrefix;
-        var service = id != VoiceCatalog.CloneId && id.StartsWith(prefix);
+        var eleven = el is not null && id.StartsWith(VoiceCatalog.ElevenPrefix);
+        var service = !eleven && id != VoiceCatalog.CloneId && id.StartsWith(prefix);
         async Task<bool> Own() => Reference?.Reference() is { } reference && CloneClient is { Clones: true } cloner
                                   && await Through(cloner, text, null, VoiceCatalog.MingLanguage(language), reference, sink);
         async Task<bool> Main()
@@ -304,6 +318,14 @@ public sealed class SpeakEngine
                 var ok = await Own();
                 Rested("clone", ok);
                 if (ok) LastVoice = "clone";
+                return ok;
+            }
+            if (eleven)
+            {
+                var chosen = id[VoiceCatalog.ElevenPrefix.Length..];
+                var ok = el!.Speaks && await Through(el, text, chosen.Length > 0 ? chosen : null, VoiceCatalog.Key(language), null, sink);
+                Rested("elevenlabs", ok);
+                if (ok) LastVoice = "elevenlabs";
                 return ok;
             }
             if (!service || !ling.Speaks) return false;
@@ -323,17 +345,30 @@ public sealed class SpeakEngine
                 Log.Debug("speak: reserve: own voice");
                 if (!await Own()) return false;
             }
-            else if (VoiceReserve?.Invoke() is { } r && r.Client.Speaks && !(service && r.Client == ling))
+            else if (VoiceReserve?.Invoke() is { } r && r.Client.Speaks && !(service && r.Client == ling) && !(eleven && r.Client == el))
             {
                 Log.Debug($"speak: reserve {r.Client.Provider.Id} {r.Voice}");
-                if (!await Through(r.Client, text, r.Voice, r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : null, null, sink)) return false;
+                var languageId = r.Client.Config.IsLing ? VoiceCatalog.MingLanguage(language) : r.Client.Provider.VoiceOnly ? VoiceCatalog.Key(language) : null;
+                if (!await Through(r.Client, text, r.Voice, languageId, null, sink)) return false;
             }
             else return false;
             LastVoice = "reserve";
             return true;
         }
-        var rests = Resting(id == VoiceCatalog.CloneId ? "clone" : ling.Provider.Id);
+        // Spec 017: the user's own voice before Windows', when it is neither the principal nor the
+        // reserve (Alberto: ElevenLabs, marin, his voice on Ling, then Windows).
+        async Task<bool> Last()
+        {
+            if (id is VoiceCatalog.SystemId or VoiceCatalog.CloneId || settings.VoiceBackup == VoiceCatalog.CloneId || !CloneReady) return false;
+            Log.Debug("speak: after the reserve: own voice");
+            var ok = await Own();
+            Rested("clone", ok);
+            if (ok) LastVoice = "clone";
+            return ok;
+        }
+        var rests = Resting(id == VoiceCatalog.CloneId ? "clone" : eleven ? "elevenlabs" : ling.Provider.Id);
         if (rests ? await Reserve() || await Main() : await Main() || await Reserve()) return true;
+        if (await Last()) return true;
         var own = await systemVoice.Speak(text, language);
         if (own is not { } v || v.pcm.Length == 0) { LastVoice = null; return false; }
         sink.Begin(v.rate);

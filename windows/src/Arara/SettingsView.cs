@@ -277,6 +277,8 @@ sealed partial class SettingsView : Border
         var config = app.Ling.Config;
         var voices = VoiceCatalog.Options(target, config, app.WindowsVoice.Has(target), app.Speak.CloneReady)
             .Select(v => (v.Id, v.Id == VoiceCatalog.SystemId ? L("Windows 自带") : v.Id == VoiceCatalog.CloneId ? L(v.Name) : v.Tags.Length == 0 ? v.Name : $"{v.Name} · {string.Join(" · ", v.Tags.Split(" · ").Select(L))}")).ToList();
+        // Spec 017: with a working ElevenLabs key, its voices can be set for this language too.
+        if (app.Speak.ElevenUsable) voices.AddRange(ElevenChoices());
         var chosen = app.Speak.ChosenVoice(target);
         var voice = Ui.Row(8,
             Ui.Choice(voices, chosen, v => { s.SpeakVoices[VoiceCatalog.Key(target)] = v; previewNote = null; Save(); Render(); }, 280),
@@ -529,9 +531,12 @@ sealed partial class SettingsView : Border
         // language; the reserve the user's own or one of OpenAI's, then Windows'.
         var target = app.Speak.Target;
         var mains = VoiceCatalog.Options(target, app.Ling.Config, app.WindowsVoice.Has(target), app.Speak.CloneReady)
-            .Select(v => (v.Id, v.Id == VoiceCatalog.CloneId ? "sua voz (Ling)" : v.Id == VoiceCatalog.SystemId ? "Windows" : v.Id.StartsWith(VoiceCatalog.CloudPrefix) ? $"{v.Name} · {L(v.Tags)}" : v.Name));
+            .Select(v => (v.Id, v.Id == VoiceCatalog.CloneId ? "sua voz (Ling)" : v.Id == VoiceCatalog.SystemId ? "Windows" : v.Id.StartsWith(VoiceCatalog.CloudPrefix) ? $"{v.Name} · {L(v.Tags)}" : v.Name))
+            .Concat(ElevenChoices());
+        // ElevenLabs chosen without a working key yet: the menu says so, the key is asked below.
+        var mainNow = s.VoiceMain.StartsWith(VoiceCatalog.ElevenPrefix) ? s.VoiceMain : app.Speak.ChosenVoice(target);
         var voice = Card(null, "Voz", VoiceLine(), Pair(
-            Ui.Choice(mains, app.Speak.ChosenVoice(target), v => Pick("voiceMain", v), 150),
+            Ui.Choice(mains, mainNow, v => Pick("voiceMain", v), 200),
             Ui.Choice([("", "Windows"), (VoiceCatalog.CloneId, "sua voz (Ling)"), .. AIProvider.OpenAI.Voices.Select(v => ("openai:" + v.Id, $"OpenAI {v.Id} · {L(v.Gender)}"))], s.VoiceBackup, v => Pick("voiceBackup", v), 170)));
         yield return Group(hear, suggest, voice);
         var keys = app.FunctionServiceIds().Select(ServiceKeyRows).ToArray();
@@ -603,13 +608,29 @@ sealed partial class SettingsView : Border
         return r.LastFailure is { } f && f.Service != id ? line + $" · {ServiceName(f.Service)} falhou às {f.At:HH:mm}" : line;
     }
 
+    /// Spec 017: ElevenLabs in a voice menu: the account's first voice, then each one the check read
+    /// (the chosen one too, before the list is read).
+    IEnumerable<(string, string)> ElevenChoices()
+    {
+        var listed = app.Services.For(AIProvider.ElevenLabs.Id).AccountVoices;
+        yield return (VoiceCatalog.ElevenPrefix, "ElevenLabs · primeira voz da conta");
+        foreach (var v in listed) yield return (VoiceCatalog.ElevenPrefix + v.Id, $"ElevenLabs · {v.Name}{(v.Own ? " (clonada)" : "")}");
+        var main = app.Settings.VoiceMain;
+        if (main.Length > VoiceCatalog.ElevenPrefix.Length && main.StartsWith(VoiceCatalog.ElevenPrefix) && listed.All(v => VoiceCatalog.ElevenPrefix + v.Id != main))
+            yield return (main, app.ElevenVoiceName(main));
+    }
+
     string VoiceLine()
     {
-        var first = app.Speak.CloneReady ? "Sua voz está pronta"
+        var eleven = app.Services.For(AIProvider.ElevenLabs.Id);
+        var first = app.Settings.VoiceMain.StartsWith(VoiceCatalog.ElevenPrefix) && !app.Speak.ElevenUsable
+                ? (eleven.HasKey ? "A chave da ElevenLabs não funciona; fala a voz do serviço" : "Falta a chave da ElevenLabs, logo abaixo")
+            : app.Speak.CloneReady ? "Sua voz está pronta"
             : app.OwnVoice.Exists ? "Sua voz está gravada; falta a chave do Ling"
             : "Grave sua voz em Interpretação";
         var last = app.Speak.LastVoice switch
         {
+            "elevenlabs" => "última frase: ElevenLabs",
             "clone" => "última frase: sua voz",
             "reserve" => "última frase: a reserva",
             "system" => "última frase: Windows",
@@ -631,7 +652,9 @@ sealed partial class SettingsView : Border
         Brush color = Palette.Secondary;
         if (key is null) desc = "Sem chave";
         else if (check.IsRunning) desc = L("正在检查…");
+        else if (check.Failure?.Why == AICheck.Reason.NoCredit) { desc = $"{AIKey.Masked(key)} · sem crédito na conta"; color = Palette.Danger; }
         else if (AICheckView.Status(check) is { } status) { desc = status; color = Palette.Danger; }
+        else if (p.VoiceOnly && check.Passed) { desc = $"{AIKey.Masked(key)} · {c.AccountVoices.Count} vozes na conta"; color = Palette.Success; }
         else if (AICheckView.Summary(check) is { } passed) { desc = $"{AIKey.Masked(key)} · {passed}"; color = Palette.Success; }
         else desc = AIKey.Masked(key);
         FrameworkElement control;
@@ -662,9 +685,10 @@ sealed partial class SettingsView : Border
         var card = Card(Icons.Key, $"Chave: {p.Name}", desc, control);
         if (card is DockPanel dock && dock.Children.OfType<StackPanel>().LastOrDefault() is { Children.Count: > 1 } text && text.Children[1] is TextBlock line)
             line.Foreground = color;
-        if (!p.TextOnly) return card;
+        if (!p.TextOnly && !p.VoiceOnly) return card;
+        var (models, current) = p.VoiceOnly ? (p.VoiceModels, c.Config.VoiceModel) : (p.TextModels, c.Config.TextModel);
         var model = Card(null, $"Modelo: {p.Name}", null,
-            Ui.Choice(p.TextModels.Select(m => (m.Id, $"{m.Id} · {m.Note}")), c.Config.TextModel, v => app.SetFunctionModel(id, v == p.TextModels[0].Id ? "" : v), 260));
+            Ui.Choice(models.Select(m => (m.Id, $"{m.Id} · {m.Note}")), current ?? models[0].Id, v => app.SetFunctionModel(id, v == models[0].Id ? "" : v), 260));
         return new StackPanel { Children = { card, new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = model } } };
     }
 

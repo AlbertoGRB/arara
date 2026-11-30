@@ -9,6 +9,24 @@ public sealed record AIModel(string Id, string Note = "");
 /// One of a service's speech voices; `Gender` is "女" / "男" (a UI key) or "".
 public sealed record CloudVoice(string Id, string Gender);
 
+/// One voice of the user's ElevenLabs account (spec 017): ElevenLabs' ready ones and those the user
+/// cloned on its site (`Own`).
+public sealed record AccountVoice(string Id, string Name, bool Own)
+{
+    /// `GET /v1/voices`: the cloned ones first, then the rest, each in the account's order.
+    public static List<AccountVoice> From(string json)
+    {
+        JsonNode? root;
+        try { root = JsonNode.Parse(json); } catch (System.Text.Json.JsonException) { return []; }
+        static string? S(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var all = (root?["voices"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+            .Where(v => S(v["voice_id"]) is { Length: > 0 })
+            .Select(v => new AccountVoice(S(v["voice_id"])!, S(v["name"]) ?? S(v["voice_id"])!, S(v["category"]) == "cloned"))
+            .ToList();
+        return [.. all.Where(v => v.Own), .. all.Where(v => !v.Own)];
+    }
+}
+
 /// The AI services the port can use (the Mac's AIProviders.swift, plus what hears audio). Ling is
 /// the reference: Ming hears each stretch of audio and answers language, original and translation
 /// in one call, and only Ling clones the user's voice. The others are OpenAI-compatible and hear
@@ -21,7 +39,7 @@ public sealed record CloudVoice(string Id, string Gender);
 /// interpreting, in the room.
 public sealed record AIProvider(string Id, string Name, string? Base, string? Site,
     AIModel[] TextModels, AIModel[] HearModels, AIModel[] VoiceModels, CloudVoice[] Voices, bool Clones = false, double Spacing = 0.1,
-    bool TextOnly = false, bool JsonMode = true)
+    bool TextOnly = false, bool JsonMode = true, bool VoiceOnly = false)
 {
     public bool HasVoices => VoiceModels.Length > 0;
 
@@ -74,11 +92,19 @@ public sealed record AIProvider(string Id, string Name, string? Base, string? Si
 
     public static readonly AIProvider[] Thinkers = [Gemini, Claude, DeepSeek];
 
+    /// Fork (spec 017): ElevenLabs only speaks, as the voice's principal or reserve. Its voices are
+    /// the account's (AccountVoice), read when the key is checked. Checked against its documentation
+    /// on 2026-11-29: Flash v2.5 starts in ~100 ms; v4 Turbo speaks more languages.
+    public static readonly AIProvider ElevenLabs = new("elevenlabs", "ElevenLabs", "https://api.elevenlabs.io/v1/", "https://elevenlabs.io/app/settings/api-keys",
+        [], [], [new("eleven_flash_v2_5", "Mais rápido"), new("eleven_v4_turbo", "Mais idiomas")], [], VoiceOnly: true);
+
+    public static readonly AIProvider[] Speakers = [ElevenLabs];
+
     /// A service never named is Ling.
     public static AIProvider Named(string? id) => All.FirstOrDefault(p => p.Id == id) ?? Ling;
 
-    /// Any service a function can use, the text-only ones too; null for an unknown id.
-    public static AIProvider? Find(string? id) => All.Concat(Thinkers).FirstOrDefault(p => p.Id == id);
+    /// Any service a function can use, the text-only and voice-only ones too; null for an unknown id.
+    public static AIProvider? Find(string? id) => All.Concat(Thinkers).Concat(Speakers).FirstOrDefault(p => p.Id == id);
 
     /// This computer: a key isn't needed.
     public static bool IsLocal(string hostOrUrl) => Host(hostOrUrl) is "localhost" or "127.0.0.1" or "::1";
@@ -257,6 +283,11 @@ public sealed record AIConfig(AIProvider Provider, string? Base, string TextMode
         {
             var chosen = s.AiModels.TryGetValue(p.Id, out var t) ? t.Trim() : "";
             return new(p, p.Base, chosen.Length > 0 ? chosen : p.TextModels[0].Id, "");
+        }
+        if (p.VoiceOnly)
+        {
+            var chosen = s.AiVoiceModels.TryGetValue(p.Id, out var v) ? v.Trim() : "";
+            return new(p, p.Base, "", "", chosen.Length > 0 ? chosen : p.VoiceModels[0].Id, p.Base, HearBase: p.Base);
         }
         if (p.Id == "ling")
         {

@@ -176,6 +176,9 @@ public sealed class LingClient
     /// The service's models from `/models`, recommended first: all that chat, and those that hear.
     public IReadOnlyList<string> TextCatalog { get; private set; } = [];
     public IReadOnlyList<string> HearCatalog { get; private set; } = [];
+    /// ElevenLabs (spec 017): the account's voices, the cloned ones first; read by the check, or by
+    /// the first sentence when no voice was chosen.
+    public IReadOnlyList<AccountVoice> AccountVoices { get; private set; } = [];
     /// Every model id the service lists, and those it says take audio: whether the chosen ones still exist.
     HashSet<string>? listed, listedHearing;
     /// Reads this computer's proxy settings to word the "can't reach" hint (never used to connect).
@@ -254,6 +257,7 @@ public sealed class LingClient
         LastVoice = null;
         listed = listedHearing = null;
         TextCatalog = HearCatalog = NotesCatalog = [];
+        AccountVoices = [];
         Changed?.Invoke();
     }
 
@@ -315,6 +319,13 @@ public sealed class LingClient
             if (f.Why == AICheck.Reason.Busy) r.Busy(f.Step); else r.Fail(f.Step, f.Why, f.Code);
         }
         var t = DateTime.UtcNow;
+        // Voice only (spec 017): the account's voices prove the key, cost nothing and fill the menu.
+        if (c.Provider.VoiceOnly)
+        {
+            try { AccountVoices = await ListVoices(k); r.Pass(AICheck.StepId.Text, Since(t)); }
+            catch (LingException e) { Failed(e, AICheck.StepId.Text); }
+            return;
+        }
         try
         {
             if (c.IsLing) await Chat("Reply with OK.", "Reply.", Priority.Speak, maxTokens: 5, timeout: 10, model: "Ling-3.0-tiny");
@@ -755,11 +766,63 @@ public sealed class LingClient
         return wait <= MaxPause ? wait : null;
     }
 
-    /// A 429 that says the account is out of credit (`insufficient_quota`), not that it is asking too fast.
-    static async Task<bool> OutOfQuota(HttpResponseMessage res, CancellationToken cancel)
+    /// A 429 that says the account is out of credit (`insufficient_quota`), not that it is asking too
+    /// fast; ElevenLabs says it in a 401 (`quota_exceeded`).
+    static async Task<bool> OutOfQuota(HttpResponseMessage res, CancellationToken cancel, string marker = "insufficient_quota")
     {
-        try { return (await res.Content.ReadAsStringAsync(cancel)).Contains("insufficient_quota"); }
+        try { return (await res.Content.ReadAsStringAsync(cancel)).Contains(marker); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException) { return false; }
+    }
+
+    /// What an ElevenLabs answer other than 200 means: out of credit comes as a 401 too, and isn't a refused key.
+    static async Task<LingException> ElevenFailure(HttpResponseMessage res, CancellationToken cancel)
+    {
+        var code = (int)res.StatusCode;
+        if (code is 401 or 403 or 429 && await OutOfQuota(res, cancel, "quota_exceeded")) return new(LingException.Kind.Http, 402);
+        return code switch
+        {
+            401 or 403 => new(LingException.Kind.InvalidKey),
+            429 => new(LingException.Kind.RateLimited),
+            _ => new(LingException.Kind.Http, code),
+        };
+    }
+
+    /// The same, kept on the steps when it is the key's fault (refused or out of credit): the voice's
+    /// principal falls back while the key is refused, and Conexões says why.
+    async Task<LingException> ElevenFailed(HttpResponseMessage res, CancellationToken cancel)
+    {
+        var e = await ElevenFailure(res, cancel);
+        Log.Debug($"ai elevenlabs: HTTP {(int)res.StatusCode} -> {e.Message}");
+        if (e.Failure == LingException.Kind.InvalidKey || e.Status == 402) Observe(e, 0, audio: false);
+        return e;
+    }
+
+    /// ElevenLabs' `GET /v1/voices`: the voices of the account the key belongs to.
+    async Task<List<AccountVoice>> ListVoices(string k)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(Config.Base!), "voices"));
+        req.Headers.Add("xi-api-key", k);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        HttpResponseMessage res;
+        try { res = await http.SendAsync(req, cts.Token); }
+        catch (OperationCanceledException) { throw new LingException(LingException.Kind.Timeout); }
+        catch (HttpRequestException) { throw new LingException(LingException.Kind.Network); }
+        using (res)
+        {
+            if (res.StatusCode != HttpStatusCode.OK) throw await ElevenFailed(res, cts.Token);
+            var voices = AccountVoice.From(await res.Content.ReadAsStringAsync(cts.Token));
+            Log.Debug($"ai elevenlabs: {voices.Count} voices, {voices.Count(v => v.Own)} cloned");
+            return voices;
+        }
+    }
+
+    /// ElevenLabs' request body (spec 017): the text, the model and the room's language, and
+    /// nothing that tunes the voice (`voice_settings` stays ElevenLabs' default).
+    public static JsonObject ElevenBody(AIConfig c, string text, string? language)
+    {
+        var body = new JsonObject { ["text"] = text, ["model_id"] = c.VoiceModel };
+        if (language is { Length: > 0 }) body["language_code"] = VoiceCatalog.Key(language);
+        return body;
     }
 
     /// A Retry-After header in seconds: a delay or a date. Null when there is none.
@@ -788,14 +851,24 @@ public sealed class LingClient
             Log.Debug($"ai {c.Provider.Id}: voice simulated {fail}");
             throw new LingException(fail);
         }
-        var body = SpeechBody(c, text, voice, languageId, reference);
+        // ElevenLabs (spec 017): its own address, key header and body. No voice chosen: the account's
+        // first, a cloned one when there is one.
+        var eleven = c.Provider.VoiceOnly;
+        if (eleven && voice is not { Length: > 0 })
+        {
+            if (AccountVoices.Count == 0) AccountVoices = await ListVoices(k);
+            voice = AccountVoices.FirstOrDefault()?.Id ?? throw new LingException(LingException.Kind.Http, 404);
+        }
+        var body = eleven ? ElevenBody(c, text, languageId) : SpeechBody(c, text, voice, languageId, reference);
         await Acquire(GateFor(c.VoiceBase), Priority.Speak, c.Provider.Spacing, cancel);
         var started = DateTime.UtcNow;
-        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(c.VoiceBase!), "audio/speech"))
+        var path = eleven ? $"text-to-speech/{Uri.EscapeDataString(voice!)}/stream?output_format=pcm_24000" : "audio/speech";
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(c.VoiceBase!), path))
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
         };
-        if (k.Length > 0) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", k);
+        if (eleven) req.Headers.Add("xi-api-key", k);
+        else if (k.Length > 0) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", k);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         cts.CancelAfter(TimeSpan.FromSeconds(reference is not null && c.IsLing ? 30 : 20));
         HttpResponseMessage res;
@@ -804,6 +877,7 @@ public sealed class LingClient
         catch (HttpRequestException e) { Log.Debug($"ling: voice network error {e.HttpRequestError}"); throw new LingException(LingException.Kind.Network); }
         using (res)
         {
+            if (eleven && res.StatusCode != HttpStatusCode.OK) throw await ElevenFailed(res, cts.Token);
             switch (res.StatusCode)
             {
                 case HttpStatusCode.OK: break;
@@ -838,7 +912,7 @@ public sealed class LingClient
                 }
                 if (chunks == 0) Log.Debug($"ai {c.Provider.Id}: voice came back without audio after {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms{(other is null ? "" : $" ({other})")}");
             }
-            else if (kind.Contains("json"))
+            else if (kind.Contains("json") && !eleven)
             {
                 string all;
                 try { all = await new StreamReader(stream).ReadToEndAsync(cts.Token); }
