@@ -312,7 +312,7 @@ public sealed class SuggestEngine
         // A vault that can't be read now leaves only the profile, it doesn't stop the answer.
         try { found = notes?.Invoke(query); }
         catch (Exception e) { Log.Debug($"suggest: notes not read {e.GetType().Name}"); }
-        if (text is null && found is null) { Finish(mine, State.Failed, null, "Sem base: escolha o cofre do Obsidian em Configurações › Serviço de IA, ou crie o profile.md na pasta de dados do app."); return; }
+        if (text is null && found is null) { Finish(mine, State.Failed, null, "Sem base: escolha o cofre do Obsidian em Configurações › Base das respostas, ou crie o profile.md na pasta de dados do app."); return; }
         if (!Finish(mine, State.Thinking, null, null)) return;
         // Spec 012: who said each line, outside the engine's lock (the app reads the store).
         IReadOnlyDictionary<string, string> who;

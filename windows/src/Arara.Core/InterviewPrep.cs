@@ -372,7 +372,7 @@ public sealed class PrepMaker(
         string? text;
         try { text = profile(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = null; }
-        if (text is null && pieces.Count == 0) throw new PrepException("Sem base: escolha o cofre do Obsidian em Configurações › Serviço de IA, ou crie o profile.md.");
+        if (text is null && pieces.Count == 0) throw new PrepException("Sem base: escolha o cofre do Obsidian em Configurações › Base das respostas, ou crie o profile.md.");
         step?.Invoke("Montando o mapa, as perguntas e as lacunas…");
         var (system, user) = PrepWork.Build(text ?? "", company, prep.CompanySummary, job, pieces);
         string json;

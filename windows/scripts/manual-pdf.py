@@ -7,6 +7,7 @@ every Windows 10 and 11 has.
     python windows/scripts/manual-pdf.py
 """
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -41,7 +42,8 @@ a { color: #1F4FD8; text-decoration: none; }
 code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 9.5pt; background: #EEF3FD; padding: 0 3px; border-radius: 3px; }
 pre { background: #EEF3FD; padding: 3mm 4mm; border-radius: 4px; page-break-inside: avoid; }
 pre code { background: none; padding: 0; }
-img { max-width: 100%; border: 1px solid #D9DEE8; border-radius: 6px; margin: 2mm 0 1mm; page-break-inside: avoid; }
+img { max-width: 100%; max-height: 125mm; border: 1px solid #D9DEE8; border-radius: 6px; margin: 2mm 0 1mm; page-break-inside: avoid; }
+img[src$="chamada.png"], img[src$="bandeja.png"], img[src$=".svg"] { border: none; }
 p:has(> img) { page-break-inside: avoid; text-align: center; margin: 3mm 0; }
 table { border-collapse: collapse; width: 100%; margin: 3mm 0; page-break-inside: avoid; font-size: 9.5pt; }
 th, td { border: 1px solid #D9DEE8; padding: 1.6mm 2.4mm; text-align: left; vertical-align: top; }
@@ -65,19 +67,38 @@ def browser():
     sys.exit("Edge or Chrome not found")
 
 
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
+
+
+def spaced_lists(lines):
+    """GitHub starts a list right under a paragraph line; Python-Markdown needs a blank line first,
+    or the items run into the paragraph. Code blocks stay as they are."""
+    out, fenced = [], False
+    for line in lines:
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and LIST_ITEM.match(line) and out and out[-1].strip() and not LIST_ITEM.match(out[-1]):
+            out.append("")
+        out.append(line)
+    return out
+
+
 def main():
     md = markdown.Markdown(extensions=["tables", "toc", "fenced_code", "sane_lists"],
                            extension_configs={"toc": {"toc_depth": "2"}})
     text = (MANUAL / "manual.md").read_text(encoding="utf-8")
     # The first line is the title, drawn on the cover instead.
-    body = md.convert("\n".join(text.splitlines()[1:]))
+    body = md.convert("\n".join(spaced_lists(text.splitlines()[1:])))
+    # Every chapter starts a page, so the words before the first one go under the contents.
+    intro, h2, chapters = body.partition("<h2")
+    body = h2 + chapters
     base = MANUAL.as_uri() + "/"
     logo = (ROOT / "marca" / "arara.png").as_uri()
     html = f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><base href="{base}">
 <title>Manual do Arara</title><style>{STYLE}</style></head><body>
 <section class="cover"><img src="{logo}" alt=""><h1>Manual do Arara</h1>
 <p>Instalação e uso, passo a passo</p><p class="version">Versão {VERSION} · Windows 10 e 11</p></section>
-<section class="toc"><h1>Sumário</h1>{md.toc}</section>
+<section class="toc">{intro}<h1>Sumário</h1>{md.toc}</section>
 {body}</body></html>"""
     with tempfile.TemporaryDirectory() as tmp:
         page = pathlib.Path(tmp) / "manual.html"

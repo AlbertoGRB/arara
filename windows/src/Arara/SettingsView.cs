@@ -126,6 +126,8 @@ sealed partial class SettingsView : Border
         FrameworkElement[] about =
         [
             Card(null, LF("Arara %@", Controller.Version), null, new Grid(), AppIcon.Small(24)),
+            // Spec 018: the manual that comes inside the app.
+            Card(null, "Manual do Arara", "Instalação, ligações de áudio e uso, passo a passo", Ui.LinkText("Abrir o manual", app.OpenManual)),
             Card(null, L("日志"), null, Ui.LinkText(L("打开日志"), () => OpenFolder(Path.GetDirectoryName(Paths.Log)!))),
             .. (!Paths.Dev && File.Exists(Install.Exe) ? new[] { Card(null, L("卸载Arara"), L("会议记录默认留着"), Ui.LinkText(L("卸载…"), () => Install.Launch("--uninstall"))) } : []),
         ];

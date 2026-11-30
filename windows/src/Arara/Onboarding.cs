@@ -549,7 +549,9 @@ sealed class Onboarding : Window
                 Numbered(Disc(2), L("看右边的纪要窗"), L("字幕和纪要一句句出来；点它不会抢走你正在用的窗口")),
             },
         });
-        return Page(L("看看效果"), L("看字幕和纪要怎么出现。纪要窗口不会抢走焦点，也不会出现在屏幕共享里。"), card);
+        // Fork: the Mac's line said the window stays out of screen sharing. Arara hides nothing from a
+        // capture (spec 001), so that half went.
+        return Page(L("看看效果"), "Veja como as legendas e o resumo aparecem. A janela do resumo não tira o foco do app em que você está.", card);
     }
 
     async Task PlaySample()
@@ -645,17 +647,23 @@ sealed class Onboarding : Window
     {
         var settings = Ui.Button(L("打开任务栏设置"), () => { try { Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true }); } catch { } }, height: 36);
         settings.MinWidth = 0;
+        // Fork: the text over its button. Side by side, the Portuguese button left the text a word wide.
+        settings.HorizontalAlignment = HorizontalAlignment.Left;
         var pin = StepCard(new StackPanel
         {
             Children =
             {
                 TrayPicture(),
-                Gap(Beside(Ui.Text(L("拖不动？在任务栏设置里打开“Arara”"), 13, Palette.Body), settings), 16),
+                Gap(Ui.Text(L("拖不动？在任务栏设置里打开“Arara”"), 13, Palette.Body), 16),
+                Gap(settings, 10),
             },
         });
         FrameworkElement Key(string what, string keys) => Gap(Ui.Spread(Ui.Text(what, 14, Palette.Ink, wrap: false), Ui.Keycap(keys)), 14);
         var startup = Ui.Check(L("开机时启动Arara"), autoStart, v => autoStart = v);
         startup.Margin = new Thickness(0, 28, 0, 0);
+        // Spec 018: the whole manual, with pictures, for everything after the first steps.
+        var manual = Ui.LinkText("Abrir o manual do Arara", app.OpenManual);
+        manual.Margin = new Thickness(0, 18, 0, 0);
         var keys = StepCard(new StackPanel
         {
             Children =
@@ -664,9 +672,10 @@ sealed class Onboarding : Window
                 Key(L("开始 / 结束听"), Hotkey.Label.Replace('+', ' ')),
                 Key(L("按住说话"), PushToTalk.Label),
                 startup,
+                manual,
             },
         });
-        return Page(L("好了，Arara住在任务栏右下角"), L("Windows 会先把新图标收进 ^ 里。拖出来放在时钟旁边，开会时一眼就能看到。"), Columns(pin, keys, 260));
+        return Page(L("好了，Arara住在任务栏右下角"), L("Windows 会先把新图标收进 ^ 里。拖出来放在时钟旁边，开会时一眼就能看到。"), Columns(pin, keys, 310));
     }
 
     /// The corner of the taskbar: the ^ overflow with Arara in it, and a dashed arrow to beside the clock.

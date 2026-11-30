@@ -1898,6 +1898,13 @@ sealed class Controller
         Changed();
     }
 
+    /// Spec 018: the manual inside the app, written beside the settings and opened in the PDF reader.
+    public void OpenManual()
+    {
+        if (Manual.Save(Paths.Root) is { } path && Open(path)) return;
+        Toast("Não deu para abrir o manual", "Ele também vem na pasta de instalação: 3 - Manual do Arara.pdf");
+    }
+
     /// False when no browser took it (none set, or Windows refused).
     public static bool Open(string url)
     {
@@ -2426,7 +2433,7 @@ static class DebugServer
                 if (arg == "on") { app.DemoOn(); return app.FunctionState(); }
                 if (arg.StartsWith("suggest "))
                 {
-                    var q = arg[8..].Split('|', 3);
+                    var q = arg[8..].Replace("\\n", "\n").Split('|', 3);
                     app.Suggest.Show(new Suggestion(q[0].Trim(), q.Length > 1 ? q[1].Trim() : "", false, 1.6, By: q.Length > 2 ? q[2].Trim() : app.Settings.SuggestMain), notesUsed: 3);
                     break;
                 }
