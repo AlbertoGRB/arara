@@ -608,13 +608,13 @@ sealed partial class SettingsView : Border
         return r.LastFailure is { } f && f.Service != id ? line + $" · {ServiceName(f.Service)} falhou às {f.At:HH:mm}" : line;
     }
 
-    /// Spec 017: ElevenLabs in a voice menu: the account's first voice, then each one the check read
-    /// (the chosen one too, before the list is read).
+    /// Spec 017: ElevenLabs in a voice menu: "ElevenLabs" is the account's first voice (a cloned one
+    /// when there is one), then each one the check read (the chosen one too, before the list is read).
     IEnumerable<(string, string)> ElevenChoices()
     {
         var listed = app.Services.For(AIProvider.ElevenLabs.Id).AccountVoices;
-        yield return (VoiceCatalog.ElevenPrefix, "ElevenLabs · primeira voz da conta");
-        foreach (var v in listed) yield return (VoiceCatalog.ElevenPrefix + v.Id, $"ElevenLabs · {v.Name}{(v.Own ? " (clonada)" : "")}");
+        yield return (VoiceCatalog.ElevenPrefix, "ElevenLabs");
+        foreach (var v in listed) yield return (VoiceCatalog.ElevenPrefix + v.Id, $"ElevenLabs · {v.Name}");
         var main = app.Settings.VoiceMain;
         if (main.Length > VoiceCatalog.ElevenPrefix.Length && main.StartsWith(VoiceCatalog.ElevenPrefix) && listed.All(v => VoiceCatalog.ElevenPrefix + v.Id != main))
             yield return (main, app.ElevenVoiceName(main));
