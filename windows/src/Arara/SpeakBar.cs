@@ -14,6 +14,10 @@ sealed class SpeakBar : Window
     readonly Controller app;
     readonly ContentControl body = new();
     readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(4) };
+    /// The bars' frames while the key is held, 25 a second; stopped in every other state.
+    readonly DispatcherTimer beat = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    readonly List<ScaleTransform> bars = [];
+    VoiceMeter? voice;
 
     public SpeakBar(Controller app)
     {
@@ -24,6 +28,14 @@ sealed class SpeakBar : Window
         Content = Ui.Floating(new Border { Padding = new Thickness(8, 8, 18, 8), Child = body, MinHeight = 44 }, new SolidColorBrush(Color.FromArgb(0xF2, 0x0B, 0x1B, 0x3F)), 22, dark: true);
         SizeChanged += (_, _) => Place();
         hide.Tick += (_, _) => { hide.Stop(); Hide(); };
+        beat.Tick += (_, _) => Beat();
+    }
+
+    void Beat()
+    {
+        if (voice is null) return;
+        var heights = voice.Next(app.TalkLevel);
+        for (int i = 0; i < bars.Count; i++) bars[i].ScaleY = heights[i] / VoiceMeter.High;
     }
 
     void Place()
@@ -46,12 +58,16 @@ sealed class SpeakBar : Window
     {
         var s = app.Speak;
         hide.Stop();
+        beat.Stop();
+        voice = null;
         FrameworkElement content;
         var target = Ui.Text(LF("对方听到 %@", Ui.TargetName(s.Target)), 13, Palette.NightText, wrap: false);
         switch (s.State)
         {
             case SpeakEngine.Phase.Recording:
                 content = Ui.Row(12, Key(true), Interpreted(), Wave(), Ui.Text(L("正在听你说 · 松开发送"), 14, Brushes.White, FontWeights.Bold, wrap: false), target);
+                voice = new VoiceMeter();
+                beat.Start();
                 break;
             case SpeakEngine.Phase.Translating:
                 content = Ui.Row(12, Key(false), Interpreted(), Ui.Text(L("正在翻译…"), 14, Brushes.White, FontWeights.Bold, wrap: false), target);
@@ -96,12 +112,23 @@ sealed class SpeakBar : Window
         Child = Ui.Text(L("同传"), 11, new SolidColorBrush(Color.FromRgb(0x8F, 0xB0, 0xFF)), wrap: false),
     };
 
-    /// A still level mark: an animated one would redraw this software-rendered window every frame.
-    static FrameworkElement Wave()
+    /// The bars that follow my voice while the key is held (VoiceMeter), flat when the mic hears
+    /// nothing. Each moves by its transform, so a frame redraws the bars without a layout pass, and
+    /// only while the key is held: this window is redrawn whole, as a transparent one.
+    FrameworkElement Wave()
     {
+        bars.Clear();
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var h in new[] { 6.0, 11, 16, 12, 16, 8 })
-            row.Children.Add(new System.Windows.Shapes.Rectangle { Width = 2.5, Height = h, RadiusX = 1, RadiusY = 1, Fill = Palette.Live, Margin = new Thickness(0, 0, 2.5, 0), VerticalAlignment = VerticalAlignment.Center });
+        for (int i = 0; i < VoiceMeter.Bars; i++)
+        {
+            var scale = new ScaleTransform(1, VoiceMeter.Low / VoiceMeter.High);
+            bars.Add(scale);
+            row.Children.Add(new System.Windows.Shapes.Rectangle
+            {
+                Width = 2.5, Height = VoiceMeter.High, RadiusX = 1, RadiusY = 1, Fill = Palette.Live, Margin = new Thickness(0, 0, 2.5, 0), VerticalAlignment = VerticalAlignment.Center,
+                RenderTransform = scale, RenderTransformOrigin = new Point(0.5, 0.5),
+            });
+        }
         return row;
     }
 

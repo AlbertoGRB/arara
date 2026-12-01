@@ -380,6 +380,8 @@ Com o VB-Cable ligado como no capítulo 6:
 
 Enquanto você segura a tecla, a sua voz direta não passa para a chamada; só a tradução.
 
+Enquanto você segura a tecla, a barra embaixo da tela mostra **Ouvindo · Solte para enviar**, e as barrinhas laranja sobem e descem com a sua voz. Se elas ficam paradas enquanto você fala, o microfone não está ouvindo você: confira **Meu microfone** em **Configurações › Interpretação**.
+
 Em **Configurações › Interpretação** (tela no capítulo 6):
 - **Segurar para falar**: **Alterar** troca a tecla;
 - **Idioma que eu falo**: o idioma em que você fala segurando a tecla. "Seguir o sistema" usa o do Windows;

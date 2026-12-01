@@ -1215,6 +1215,9 @@ sealed class Controller
         return Endpoints.All(Endpoints.Flow.Render).FirstOrDefault(d => !Endpoints.IsCable(d)) ?? Endpoints.Default(Endpoints.Flow.Render);
     }
 
+    /// How loud the press's microphone is now, 0–1, for the talk bar's bars; 0 with none open.
+    public float TalkLevel => echoMic?.Level ?? mic?.Level ?? 0;
+
     /// Ends the press's recording: what it heard, and whether through echo cancellation.
     (short[] pcm, bool echoCancelled) StopTalkMic()
     {

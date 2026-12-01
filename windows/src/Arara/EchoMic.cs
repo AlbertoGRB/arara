@@ -23,6 +23,8 @@ sealed class EchoMic
     public bool EchoCancelled { get; private set; }
     /// For the log: what Windows said about echo cancellation on this stream.
     public string Detail { get; private set; } = "";
+    /// The last packet's loudness, 0–1 (VoiceMeter.Loudness): the talk bar's bars follow it.
+    public volatile float Level;
 
     readonly int rate;
     readonly Action<short[]>? live;
@@ -98,6 +100,7 @@ sealed class EchoMic
                     var buf = new short[frames];
                     if ((flags & 0x2) == 0) Marshal.Copy(data, buf, 0, (int)frames);
                     cap.ReleaseBuffer(frames);
+                    Level = VoiceMeter.Loudness(buf);
                     if (live is not null) live(buf);
                     else lock (samples) samples.AddRange(buf);
                 }

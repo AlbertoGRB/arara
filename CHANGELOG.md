@@ -12,6 +12,7 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 - Voz pela OpenAI ou pela ElevenLabs.
 - Os apps de chamada reconhecidos (Meet, Zoom, Teams, Discord, WhatsApp e outros), a linha da chamada e o fim da gravação quando o app larga o microfone.
 - Aviso quando o microfone para de mandar som: na linha da chamada, enquanto a sua voz passa pelo VB-Cable, e ao soltar a tecla de falar.
+- Barrinhas que sobem e descem com a sua voz enquanto você segura a tecla de falar, e ficam paradas quando o microfone não ouve nada.
 
 **Sugestão de resposta**
 - Resposta montada com o seu perfil e as suas notas do Obsidian, marcada como "fora do perfil" quando as notas não cobrem a pergunta.
