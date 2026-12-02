@@ -108,7 +108,7 @@ sealed partial class MainWindow : Window
         Content = Ui.Frameless(this, root);
         tick.Tick += (_, _) => Tick();
         IsVisibleChanged += (_, _) => { if (IsVisible) tick.Start(); else tick.Stop(); };
-        // Spec 023: back from Obsidian, an answer just written shows as answered.
+        // Spec 023: an answer changed in Obsidian by hand shows when the window comes back.
         Activated += (_, _) => { if (this.page == "estudar") ShowStudyPage(); };
         Closed += (_, _) => { tick.Stop(); ClosePlayer(); };
         playTick.Tick += (_, _) => UpdatePlayer();

@@ -433,7 +433,7 @@ Reuniões de antes do Painel mostram só um aviso.
 
 ### Estudar
 
-A página **Estudar**, no menu à esquerda, junta as perguntas que ficaram sem base em todas as reuniões, a mais repetida primeiro, com quantas vezes e quando veio a última. **Escrever a resposta** cria uma nota com a pergunta na pasta **Respostas** (ao lado das reuniões, no Obsidian) e abre no Obsidian. Escreva embaixo a resposta verdadeira, só com fatos seus: da próxima vez, a sugestão já sai dela, e a pergunta passa a aparecer como **Respondida**. **Ver na reunião** abre a reunião em que ela apareceu. Para escrever as respostas, escolha a pasta em **Configurações › Privacidade e inicialização › Salvar em pasta**.
+A página **Estudar**, no menu à esquerda, junta as perguntas que ficaram sem base em todas as reuniões, a mais repetida primeiro, com quantas vezes e quando veio a última. **Escrever a resposta** abre uma caixa no próprio Arara. Escreva a resposta verdadeira, só com fatos seus, e clique em **Salvar no Obsidian**: o Arara grava uma nota com a pergunta na pasta **Respostas** (ao lado das reuniões, no Obsidian), sem abrir o Obsidian. A resposta aparece no Arara, embaixo da pergunta, que passa a aparecer como **Respondida**; da próxima vez, a sugestão já sai dela. **Editar a resposta** abre a mesma caixa com o que já está escrito. **Ver na reunião** abre a reunião em que ela apareceu. Para escrever as respostas, escolha a pasta em **Configurações › Privacidade e inicialização › Salvar em pasta**.
 
 ## 12. Conexões
 

@@ -35,12 +35,38 @@ static partial class Tests
 
     public static void OnlyTheUsersWordsCountAsAnAnswer()
     {
-        var template = Study.Template("Você já usou Kubernetes?");
-        Check(template.StartsWith("# Você já usou Kubernetes?\n"), "the question is the title");
-        Check(!Study.HasAnswer(template), "the note as the app made it has no answer");
+        var empty = Study.Note("Você já usou Kubernetes?", "  ");
+        Equal("# Você já usou Kubernetes?\n\n", empty, "the question is the title");
+        Check(!Study.HasAnswer(empty), "the note with only the question has no answer");
         Check(!Study.HasAnswer("---\ntags: [x]\n---\n# Título\n\n<!-- nada -->\n"), "front matter, headings and comments are not an answer");
-        Check(Study.HasAnswer(template + "Usei no Clinix, com deploy pelo GitHub Actions.\n"), "a line of the user's is");
-        Equal(0, VaultBase.Pieces("Você já usou Kubernetes", template).Count, "the empty note gives the base nothing");
+        Check(Study.HasAnswer(empty + "Usei no Clinix, com deploy pelo GitHub Actions.\n"), "a line of the user's is");
+        Equal(0, VaultBase.Pieces("Você já usou Kubernetes", empty).Count, "the empty note gives the base nothing");
+    }
+
+    public static void TheAnswerIsTypedInTheAppAndSavedToObsidian()
+    {
+        var answers = Path.Combine(Path.GetTempPath(), "arara-023-" + Guid.NewGuid().ToString("N"), Study.Folder);
+        const string q = "Você já usou Kubernetes?";
+        try
+        {
+            Equal(null, Study.Save(answers, q, " \r\n "), "an empty answer makes no note");
+            Check(!Directory.Exists(answers), "nor the folder");
+            Equal("", Study.Read(answers, q), "no note, no answer");
+
+            var file = Study.Save(answers, q, "Usei no Clinix,\r\ncom deploy pelo GitHub Actions.\r\n")!;
+            Equal("# Você já usou Kubernetes?\n\nUsei no Clinix,\ncom deploy pelo GitHub Actions.\n", File.ReadAllText(file), "the question as the title, then the answer as typed");
+            Equal("Usei no Clinix,\ncom deploy pelo GitHub Actions.", Study.Read(answers, q), "read back without the title, to edit in the app");
+
+            File.WriteAllText(file, "---\ntags: [estudo]\n---\n" + File.ReadAllText(file) + "\nVer também [[Clinix]].\n");
+            Equal("Usei no Clinix,\ncom deploy pelo GitHub Actions.\n\nVer também [[Clinix]].", Study.Read(answers, q), "what was added in Obsidian comes back into the box");
+            Study.Save(answers, q, "Usei no Clinix em produção.");
+            Equal("---\ntags: [estudo]\n---\n# Você já usou Kubernetes?\n\nUsei no Clinix em produção.\n", File.ReadAllText(file), "saving again keeps the front matter and replaces the answer");
+
+            var old = "# Você já usou Kubernetes?\n\n%% Escreva embaixo a sua resposta verdadeira, só com fatos seus. O que estiver escrito aqui entra na base das sugestões; este comentário não. %%\n\n";
+            Equal("", Study.Answer(old), "the first notes' hint is not shown as an answer");
+            Equal("Usei no Clinix.", Study.Answer(old + "Usei no Clinix.\n"), "only the words under it");
+        }
+        finally { try { Directory.Delete(Path.GetDirectoryName(answers)!, true); } catch (IOException) { } }
     }
 
     public static void TheAnswersFolderIsReadThoughTheExportFolderIsNot()
@@ -54,12 +80,7 @@ static partial class Tests
             File.WriteAllText(Path.Combine(root, "memory", "perfil.md"), "# Perfil\n\nDesenvolvedor full stack.\n");
             Directory.CreateDirectory(export);
             File.WriteAllText(Path.Combine(export, "Reunião.md"), "# Reunião\n\nO que a IA respondeu.\n");
-            var file = Study.Ensure(answers, "Você já usou Kubernetes?");
-            Check(!Study.Answered(answers, "Você já usou Kubernetes?"), "made, not answered");
-            File.AppendAllText(file, "Usei no Clinix.\n");
-            Check(Study.Answered(answers, "Você já usou Kubernetes?"), "answered once the user writes");
-            Study.Ensure(answers, "Você já usou Kubernetes?");
-            Check(File.ReadAllText(file).Contains("Usei no Clinix."), "a note already there is never touched");
+            Study.Save(answers, "Você já usou Kubernetes?", "Usei no Clinix.");
 
             var names = VaultBase.NoteFiles(new VaultSource(root, ["memory", "Arara"], [], export, answers)).Select(Path.GetFileNameWithoutExtension).ToList();
             Equal("perfil,Você já usou Kubernetes", string.Join(",", names), "the answers go in; the meetings' notes don't, even with their folder chosen");

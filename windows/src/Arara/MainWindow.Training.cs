@@ -180,9 +180,9 @@ sealed partial class MainWindow
         var answered = run.Answers.Where(a => !a.Skipped).ToList();
         stack.Children.Add(Ui.Text($"{answered.Count} {(answered.Count == 1 ? "resposta" : "respostas")} em {TrayText.LanguageName(run.Language)} · {TrainingWork.Clock(answered.Sum(a => a.Seconds))} falando", 15, Palette.Ink, FontWeights.Bold));
         stack.Children.Add(Spaced(Ui.Text("O retorno é da IA, sobre a transcrição da sua fala. Os fatos certos são os das suas notas.", 13, Palette.Secondary), 6, top: true));
-        var buttons = new List<UIElement> { Ui.Button("Treinar de novo", () => { trainPhase = TrainPhase.Setup; trainRun = null; trainNote = null; TrainRedraw(); }, Ui.Kind.Primary, height: 36) };
-        if (trainNote is { } note && File.Exists(note)) buttons.Add(Ui.Button("Abrir a nota", () => OpenNote(note), height: 36));
-        stack.Children.Add(Spaced(Ui.Row(8, [.. buttons]), 14, top: true));
+        stack.Children.Add(Spaced(Ui.Row(8, Ui.Button("Treinar de novo", () => { trainPhase = TrainPhase.Setup; trainRun = null; trainNote = null; TrainRedraw(); }, Ui.Kind.Primary, height: 36)), 14, top: true));
+        // Everything is read here; the note only goes to Obsidian, which the app doesn't open.
+        if (trainNote is { } note && File.Exists(note)) stack.Children.Add(Spaced(Ui.Text($"Salvo no Obsidian, em {FolderExportFormat.ShortPath(System.IO.Path.GetDirectoryName(note) ?? "")}.", 13, Palette.Success), 10, top: true));
         if (trainNotice is { } notice) stack.Children.Add(Spaced(Ui.Text(notice, 13, Palette.WarnIcon), 10, top: true));
         for (int i = 0; i < run.Answers.Count; i++) stack.Children.Add(Spaced(TrainCard(i, run.Answers[i]), 12, top: true));
         return stack;

@@ -9,9 +9,9 @@ namespace Arara;
 public sealed record StudyItem(string Question, int Times, DateTimeOffset Last, string SessionId, double T);
 
 /// Spec 023: the questions outside the profile from every meeting, in one list to study. The
-/// answer is the user's: the app only makes a note with the question in the answers folder, and
-/// what the user writes in it goes into the base (the folder is the one exception to "the export
-/// folder is never read"). An empty note, or one with only the question, adds nothing.
+/// answer is the user's: typed in the app, it is written as a note with the question in the
+/// answers folder, and from there it goes into the base (the folder is the one exception to "the
+/// export folder is never read"). An empty note, or one with only the question, adds nothing.
 public static class Study
 {
     /// Inside the export folder, beside "Perguntas sem base".
@@ -73,12 +73,6 @@ public static class Study
 
     public static string FileFor(string folder, string question) => Path.Combine(folder, FileName(question) + ".md");
 
-    /// What the app writes: the question as the title and a hint in an Obsidian comment, which the
-    /// base never reads.
-    public static string Template(string question) =>
-        $"# {FolderExportFormat.OneLine(question)}\n\n" +
-        "%% Escreva embaixo a sua resposta verdadeira, só com fatos seus. O que estiver escrito aqui entra na base das sugestões; este comentário não. %%\n\n";
-
     static readonly Regex Front = new(@"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(\r?\n|\z)", RegexOptions.Singleline);
     static readonly Regex Comment = new(@"<!--.*?-->|%%.*?%%", RegexOptions.Singleline);
 
@@ -89,20 +83,46 @@ public static class Study
         return t.Replace("\r", "").Split('\n').Any(l => l.Trim() is { Length: > 0 } line && !line.StartsWith('#'));
     }
 
-    /// The answer's note exists and has the user's words in it.
-    public static bool Answered(string folder, string question)
+    /// The hint the first notes carried, before the answer was typed in the app: read back, it is
+    /// left out.
+    const string OldHint = "%% Escreva embaixo a sua resposta verdadeira, só com fatos seus. O que estiver escrito aqui entra na base das sugestões; este comentário não. %%";
+
+    /// What the user wrote under the question: the note without its front matter, its title and the
+    /// old hint. Anything else they added in Obsidian stays, so saving again keeps it.
+    public static string Answer(string note)
     {
-        var file = FileFor(folder, question);
-        try { return File.Exists(file) && HasAnswer(File.ReadAllText(file)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        var t = note.Replace("\r\n", "\n");
+        t = t[Front.Match(t).Length..].TrimStart('\n');
+        if (t.StartsWith("# ")) t = t.IndexOf('\n') is var end and >= 0 ? t[(end + 1)..] : "";
+        return t.Replace(OldHint, "").Trim();
     }
 
-    /// Makes the note when it isn't there yet; one already there is never touched.
-    public static string Ensure(string folder, string question)
+    /// The note as the app writes it: the front matter the user gave it in Obsidian, the question
+    /// as the title, then the answer.
+    public static string Note(string question, string answer, string? before = null)
     {
-        Directory.CreateDirectory(folder);
+        var front = before is null ? "" : Front.Match(before.Replace("\r\n", "\n")).Value;
+        if (front.Length > 0 && !front.EndsWith('\n')) front += "\n";
+        var body = answer.Replace("\r\n", "\n").Trim();
+        return $"{front}# {FolderExportFormat.OneLine(question)}\n\n{(body.Length > 0 ? body + "\n" : "")}";
+    }
+
+    /// The answer already written for the question, "" when there is none.
+    public static string Read(string folder, string question)
+    {
         var file = FileFor(folder, question);
-        if (!File.Exists(file)) File.WriteAllText(file, Template(question), new UTF8Encoding(false));
+        return File.Exists(file) ? Answer(File.ReadAllText(file)) : "";
+    }
+
+    /// Writes the answer typed in the app into the question's note, in the Obsidian folder. An empty
+    /// answer makes no note; one already there keeps its front matter.
+    public static string? Save(string folder, string question, string answer)
+    {
+        var file = FileFor(folder, question);
+        var before = File.Exists(file) ? File.ReadAllText(file) : null;
+        if (before is null && answer.Trim().Length == 0) return null;
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(file, Note(question, answer, before), new UTF8Encoding(false));
         return file;
     }
 }
