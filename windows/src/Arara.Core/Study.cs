@@ -1,0 +1,108 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Arara;
+
+/// One question the calls left without base, however many times it came: how it was last put,
+/// how many times, when last, where (the meeting and the second, for "Ver na reunião").
+public sealed record StudyItem(string Question, int Times, DateTimeOffset Last, string SessionId, double T);
+
+/// Spec 023: the questions outside the profile from every meeting, in one list to study. The
+/// answer is the user's: the app only makes a note with the question in the answers folder, and
+/// what the user writes in it goes into the base (the folder is the one exception to "the export
+/// folder is never read"). An empty note, or one with only the question, adds nothing.
+public static class Study
+{
+    /// Inside the export folder, beside "Perguntas sem base".
+    public const string Folder = "Respostas";
+
+    /// The same question asked again counts once: compared without case, accents, punctuation
+    /// or the spaces between words.
+    public static string Key(string question)
+    {
+        var plain = question.Normalize(NormalizationForm.FormD);
+        var b = new StringBuilder(plain.Length);
+        foreach (var ch in plain)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
+            b.Append(char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : ' ');
+        }
+        return string.Join(' ', b.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// Every meeting's questions outside the profile, once each: the most asked first, then the
+    /// newest. `skip` leaves out the meeting still being heard.
+    public static List<StudyItem> Items(IEnumerable<Session> sessions, string? skip = null)
+    {
+        var found = new Dictionary<string, StudyItem>();
+        foreach (var s in sessions)
+        {
+            if (s.Id == skip) continue;
+            foreach (var a in MeetingList.Unanswered(s))
+            {
+                var question = MeetingList.Asked(a);
+                var key = Key(question);
+                if (key.Length == 0) continue;
+                var at = s.StartedAt.AddSeconds(a.T);
+                if (found.TryGetValue(key, out var had))
+                    found[key] = at > had.Last ? new StudyItem(question, had.Times + 1, at, s.Id, a.T) : had with { Times = had.Times + 1 };
+                else found[key] = new StudyItem(question, 1, at, s.Id, a.T);
+            }
+        }
+        return found.Values.OrderByDescending(i => i.Times).ThenByDescending(i => i.Last).ToList();
+    }
+
+    static readonly char[] NotInName = [.. Path.GetInvalidFileNameChars(), '\\', '/', ':', '*', '?', '"', '<', '>', '|', '[', ']', '#', '^'];
+
+    /// The answer's note name: the question, without what a file or a link can't hold, at most
+    /// 80 characters, cut at a space.
+    public static string FileName(string question)
+    {
+        var b = new StringBuilder();
+        foreach (var ch in question) b.Append(Array.IndexOf(NotInName, ch) >= 0 || char.IsControl(ch) ? ' ' : ch);
+        var name = string.Join(' ', b.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length > 80)
+        {
+            var cut = name.LastIndexOf(' ', 80);
+            name = name[..(cut > 40 ? cut : 80)];
+        }
+        name = name.Trim().TrimEnd('.', ' ');
+        return name.Length == 0 ? "Pergunta" : name;
+    }
+
+    public static string FileFor(string folder, string question) => Path.Combine(folder, FileName(question) + ".md");
+
+    /// What the app writes: the question as the title and a hint in an Obsidian comment, which the
+    /// base never reads.
+    public static string Template(string question) =>
+        $"# {FolderExportFormat.OneLine(question)}\n\n" +
+        "%% Escreva embaixo a sua resposta verdadeira, só com fatos seus. O que estiver escrito aqui entra na base das sugestões; este comentário não. %%\n\n";
+
+    static readonly Regex Front = new(@"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(\r?\n|\z)", RegexOptions.Singleline);
+    static readonly Regex Comment = new(@"<!--.*?-->|%%.*?%%", RegexOptions.Singleline);
+
+    /// The note has an answer: something besides its front matter, comments and headings.
+    public static bool HasAnswer(string text)
+    {
+        var t = Comment.Replace(Front.Replace(text, "", 1), "");
+        return t.Replace("\r", "").Split('\n').Any(l => l.Trim() is { Length: > 0 } line && !line.StartsWith('#'));
+    }
+
+    /// The answer's note exists and has the user's words in it.
+    public static bool Answered(string folder, string question)
+    {
+        var file = FileFor(folder, question);
+        try { return File.Exists(file) && HasAnswer(File.ReadAllText(file)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// Makes the note when it isn't there yet; one already there is never touched.
+    public static string Ensure(string folder, string question)
+    {
+        Directory.CreateDirectory(folder);
+        var file = FileFor(folder, question);
+        if (!File.Exists(file)) File.WriteAllText(file, Template(question), new UTF8Encoding(false));
+        return file;
+    }
+}

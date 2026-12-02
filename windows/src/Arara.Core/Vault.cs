@@ -9,8 +9,9 @@ namespace Arara;
 public sealed record VaultPiece(string Note, string Heading, string Text);
 
 /// Where the base comes from: the vault, its folders that go in, the notes left out by name, and
-/// the folder the app exports meetings to (never read, even inside a chosen folder).
-public sealed record VaultSource(string Root, IReadOnlyList<string> Folders, IReadOnlyList<string> Skip, string? Exclude);
+/// the folder the app exports meetings to (never read, even inside a chosen folder). Spec 023:
+/// `Answers`, the user's answers to the questions without base, is read even inside it.
+public sealed record VaultSource(string Root, IReadOnlyList<string> Folders, IReadOnlyList<string> Skip, string? Exclude, string? Answers = null);
 
 /// Fork (spec 008): the user's Obsidian vault as the base for the answers. Only the chosen
 /// folders' own notes are read, not their subfolders; each note is cut at its headings, and
@@ -117,6 +118,11 @@ public sealed class VaultBase
             files.AddRange(Directory.GetFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
                 .Where(f => !skip.Contains(Path.GetFileNameWithoutExtension(f))).Order(StringComparer.Ordinal));
         }
+        // The answers are the user's own words, wherever the export folder is; a note with only
+        // its question gives no piece.
+        if (s.Answers is { Length: > 0 } answers && Directory.Exists(answers))
+            files.AddRange(Directory.GetFiles(Path.GetFullPath(answers), "*.md", SearchOption.TopDirectoryOnly)
+                .Where(f => !skip.Contains(Path.GetFileNameWithoutExtension(f)) && !files.Contains(f, StringComparer.OrdinalIgnoreCase)).Order(StringComparer.Ordinal));
         return files;
     }
 

@@ -108,6 +108,8 @@ sealed partial class MainWindow : Window
         Content = Ui.Frameless(this, root);
         tick.Tick += (_, _) => Tick();
         IsVisibleChanged += (_, _) => { if (IsVisible) tick.Start(); else tick.Stop(); };
+        // Spec 023: back from Obsidian, an answer just written shows as answered.
+        Activated += (_, _) => { if (this.page == "estudar") ShowStudyPage(); };
         Closed += (_, _) => { tick.Stop(); ClosePlayer(); };
         playTick.Tick += (_, _) => UpdatePlayer();
         barTick.Tick += (_, _) => Bounce();
@@ -142,6 +144,7 @@ sealed partial class MainWindow : Window
         Nav();
         if (page == "inicio") { ShowHome(); return; }
         if (page == "preparar") { ShowPrepPage(); return; }
+        if (page == "estudar") { ShowStudyPage(); return; }
         if (page == "configuracoes") { ShowSettingsPage(); return; }
         if (pageHost.Content != meetings) { pageHost.Content = meetings; shownKey = null; }
         var all = app.Store.All();

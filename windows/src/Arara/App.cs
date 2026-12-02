@@ -69,6 +69,9 @@ sealed class Controller
     public readonly LiveFixes Fixes;
     /// 存到文件夹 (设置 › 隐私与启动): settled meetings written as Markdown into a folder.
     public readonly FolderExporter FolderExport;
+    /// Spec 023: where the user answers the questions without base ("Respostas", beside the
+    /// meetings' notes); null while no export folder is chosen.
+    public string? AnswersFolder => Settings.ExportFolder.Length > 0 ? Path.Combine(Settings.ExportFolder, Study.Folder) : null;
     /// 我自己的声音: the recording Ming clones the user's voice from, sealed like the keys.
     public readonly VoiceReference OwnVoice = new(new DpapiProtector());
     /// Dev (`silentlisten`): the language `heard` lines are in.
@@ -195,7 +198,7 @@ sealed class Controller
         // Spec 008: the pieces of the vault that talk about the question go with it; the meetings
         // the app exports into the vault are never read back.
         Vault = new VaultBase(() => Settings.VaultOn && VaultBase.Root(Settings.VaultFolder, Settings.ExportFolder) is { } root
-            ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder) : null);
+            ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder, AnswersFolder) : null);
         Suggest = new SuggestEngine(
             (prefix, conversation, cancel) => Services.Suggest.Race(async c => (Json: await c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), By: (string?)c.Provider.Id),
                 _ => SuggestEngine.Hedge, r => SuggestPrompt.Parse(r.Json, 0) is not null, cancel),

@@ -13,7 +13,7 @@ namespace Arara.App;
 // with the interview in use and the last meetings. Texts are the fork's Portuguese, not L() keys.
 sealed partial class MainWindow
 {
-    /// "inicio", "preparar", "reunioes" or "configuracoes".
+    /// "inicio", "preparar", "reunioes", "estudar" or "configuracoes".
     string page;
     string filter = MeetingList.All;
     readonly ContentControl pageHost = new();
@@ -32,7 +32,7 @@ sealed partial class MainWindow
     DateTime rowsAt;
 
     static readonly (string Id, string Icon, string Label)[] Pages =
-        [("inicio", Icons.Home, "Início"), ("preparar", Icons.Clipboard, "Preparar entrevista"), ("reunioes", Icons.Notes, "Reuniões"), ("configuracoes", Icons.Gear, "Configurações")];
+        [("inicio", Icons.Home, "Início"), ("preparar", Icons.Clipboard, "Preparar entrevista"), ("reunioes", Icons.Notes, "Reuniões"), ("estudar", Icons.Bulb, "Estudar"), ("configuracoes", Icons.Gear, "Configurações")];
 
     /// The page the menu shows, for the debug pipe.
     public string Page => page;

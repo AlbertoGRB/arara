@@ -130,8 +130,9 @@ public static class FolderExportFormat
 
     public const string GapsHeader =
         "---\ntags: [\"arara\", \"lacunas\"]\n---\n# Perguntas sem base\n\n" +
-        "Perguntas das chamadas que o perfil e as notas não cobriram. Escreva a resposta verdadeira numa das notas que a base lê " +
-        "(Configurações › Base das respostas): a próxima resposta já sai dela. Marque [x] quando estiver coberta. " +
+        "Perguntas das chamadas que o perfil e as notas não cobriram. Escreva a resposta verdadeira pela página Estudar do Arara " +
+        "(ela cria uma nota na pasta Respostas, que a base lê) ou numa das notas que a base lê (Configurações › Base das respostas): " +
+        "a próxima resposta já sai dela. Marque [x] quando estiver coberta. " +
         "O app só acrescenta linhas no fim, nunca muda as que já estão aqui.\n\n";
 
     /// The call's answers that were outside the profile, once per question (asked again, or
