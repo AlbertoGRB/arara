@@ -24,6 +24,15 @@ public sealed class VoiceMeter
         return (float)Math.Clamp((20 * Math.Log10(rms) + 50) / 38, 0, 1);
     }
 
+    /// A recording's loudness `seconds` into it, over a packet's 20 ms, as if it were being said
+    /// now; 0 past its end. For the dev pipe's fake mic, which stands in for the microphone.
+    public static float At(short[] pcm, int rate, double seconds)
+    {
+        var start = (long)(seconds * rate);
+        if (start < 0 || start >= pcm.Length) return 0;
+        return Loudness(pcm.AsSpan((int)start, (int)Math.Min(rate / 50, pcm.Length - start)));
+    }
+
     /// One frame: the latest loudness in, each bar's height out. Up at once and down over a few
     /// frames, so a pause between words doesn't drop the bars; each bar sways on its own beat so
     /// they don't move as one block.

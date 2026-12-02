@@ -1090,7 +1090,8 @@ sealed class Controller
     public Rect? NotesBounds => NotesVisible
         ? new Rect(notesWindow!.Left, notesWindow.Top, notesWindow.ActualWidth, notesWindow.ActualHeight) : null;
 
-    public void SetFakeMic(string? path) { fakeMic = path; Log.Debug($"speak: fake mic {(path is null ? "off" : "on")}"); }
+    public void SetFakeMic(string? path) { fakeMic = path; fakePcm = null; Log.Debug($"speak: fake mic {(path is null ? "off" : "on")}"); }
+    short[]? fakePcm;
     /// The dev pipe's "fakemic" WAV: what the talk key and the training send instead of the microphone.
     public string? FakeMic => fakeMic;
     public void SetTalkMic(string? name) { talkMic = name; Log.Debug($"speak: talk mic {name ?? "default"}"); }
@@ -1241,7 +1242,17 @@ sealed class Controller
     }
 
     /// How loud the press's microphone is now, 0–1, for the talk bar's bars; 0 with none open.
-    public float TalkLevel => echoMic?.Level ?? mic?.Level ?? 0;
+    public float TalkLevel => echoMic?.Level ?? mic?.Level ?? FakeLevel();
+
+    /// Dev: with the pipe's fake mic and no microphone open, the bars follow the WAV as if it were
+    /// being said since the key went down.
+    float FakeLevel()
+    {
+        if (fakeMic is null || Speak.State != SpeakEngine.Phase.Recording) return 0;
+        try { fakePcm ??= Wav.Read(fakeMic); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return 0; }
+        return VoiceMeter.At(fakePcm, Segmenter.Rate, (Environment.TickCount64 - pressAt) / 1000.0);
+    }
 
     /// Ends the press's recording: what it heard, and whether through echo cancellation.
     (short[] pcm, bool echoCancelled) StopTalkMic()

@@ -18,6 +18,18 @@ static partial class Tests
         Check(VoiceMeter.Loudness(Steady(1000)) < VoiceMeter.Loudness(Steady(3000)) && VoiceMeter.Loudness(Steady(3000)) < VoiceMeter.Loudness(Steady(10000)), "louder is higher");
     }
 
+    public static void TheFakeMicMovesTheBarsAsItIsSaid()
+    {
+        // A second of silence, then a second of voice: the dev pipe's fake mic, at 16 kHz.
+        var pcm = new short[32000];
+        Array.Fill(pcm, (short)3277, 16000, 16000);
+        Equal(0f, VoiceMeter.At(pcm, 16000, 0.5), "the silence");
+        Equal(VoiceMeter.Loudness(Steady(3277)), VoiceMeter.At(pcm, 16000, 1.5), "the voice, as the mic would give it");
+        Equal(0f, VoiceMeter.At(pcm, 16000, 2.5), "past its end");
+        Equal(0f, VoiceMeter.At(pcm, 16000, -1), "before it");
+        Check(VoiceMeter.At(pcm, 16000, 1.999) > 0, "the last packet, shorter");
+    }
+
     public static void TheBarsStayFlatWhenNothingIsHeard()
     {
         var meter = new VoiceMeter();
