@@ -127,12 +127,10 @@ sealed partial class MainWindow
         var where = note is null ? "nota não gravada" : "nota em " + FolderExportFormat.ShortPath(Path.GetDirectoryName(note) ?? "");
         body.Children.Add(Spaced(Ui.Text($"Preparada em {p.CreatedAt.ToLocalTime():dd/MM/yyyy} às {p.CreatedAt.ToLocalTime():HH:mm} · {where}", 13, Palette.Secondary), 8, top: true));
 
-        // Row spaces only the children it is given.
-        var buttons = new List<UIElement> { on
+        var use = on
             ? Ui.Button("Parar de usar", () => app.UsePrep(null), height: 40)
-            : Ui.Button("Usar nesta entrevista", () => app.UsePrep(p), Ui.Kind.Primary, height: 40) };
-        if (note is not null) buttons.Add(Ui.Button("Abrir a nota", () => OpenNote(note), height: 40));
-        body.Children.Add(Spaced(Ui.Row(8, [.. buttons]), 18, top: true));
+            : Ui.Button("Usar nesta entrevista", () => app.UsePrep(p), Ui.Kind.Primary, height: 40);
+        body.Children.Add(Spaced(Ui.Row(8, use), 18, top: true));
         body.Children.Add(Spaced(Ui.Text(on
             ? "Em uso: durante a chamada, a sugestão sabe a empresa, o cargo e os requisitos. Os rascunhos ficam só na nota."
             : "Fora de uso: a sugestão não sabe desta vaga.", 14, on ? Palette.Body : Palette.Secondary), 10, top: true));
@@ -312,15 +310,6 @@ sealed partial class MainWindow
     {
         if (e.Parent is Panel p) p.Children.Remove(e);
         return e;
-    }
-
-    /// In Obsidian when the note is in a vault, else selected in Explorer.
-    static void OpenNote(string file)
-    {
-        var folder = Path.GetDirectoryName(file) ?? "";
-        if (FolderExportFormat.Vault(folder) is null) { FolderExportUi.Reveal(file); return; }
-        try { Process.Start(new ProcessStartInfo("obsidian://open?path=" + Uri.EscapeDataString(file)) { UseShellExecute = true }); }
-        catch (Exception e) { Log.Debug($"prep: note not opened {e.GetType().Name}"); FolderExportUi.Reveal(file); }
     }
 
     /// A source in the browser: only web addresses.

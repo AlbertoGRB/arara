@@ -419,7 +419,9 @@ Em cada reunião:
 
 Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o Arara grava cada reunião em Markdown numa pasta que você escolhe (**Alterar…**). Se for uma pasta do seu cofre do Obsidian, as reuniões aparecem lá, com:
 - a nota da reunião: transcrição, sugestões e as notas usadas em cada resposta;
-- a nota **Perguntas sem base**: cada pergunta que ficou sem resposta nas suas notas, para você escrever a resposta verdadeira e marcar `[x]`. Na próxima vez, a sugestão já usa o que você escreveu.
+- a nota **Perguntas sem base**: cada pergunta que ficou sem resposta nas suas notas. A resposta verdadeira você escreve no próprio Arara, na página **Estudar** (o botão **Abrir Estudar** fica ao lado dessa nota, nas Configurações), e o Arara a grava no Obsidian. Na próxima vez, a sugestão já usa o que você escreveu.
+
+O Arara só grava no Obsidian: ele nunca abre o Obsidian.
 
 ### O Painel da reunião
 
