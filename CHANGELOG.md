@@ -18,6 +18,8 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 - Resposta montada com o seu perfil e as suas notas do Obsidian, marcada como "fora do perfil" quando as notas não cobrem a pergunta.
 - Preparação de entrevista: pesquisa da empresa com as fontes, mapa da vaga, perguntas prováveis e lacunas.
 - A chamada inteira registrada no Obsidian, com a nota de lacunas para estudar.
+- Modo treino: o app lê em voz alta as perguntas da preparação (em português ou no idioma da entrevista), grava a sua resposta e mostra o tempo, os requisitos que ela cobriu e os fatos das suas notas que ficaram de fora. O treino vira uma nota no Obsidian.
+- Página Estudar: as perguntas sem base de todas as chamadas, a mais repetida primeiro, com um botão que cria a nota da resposta. O que você escreve nela entra na base da próxima sugestão.
 
 **Quem fala**
 - O nome de quem fala, tirado da apresentação, da lista de participantes e das legendas do Meet, Teams e Zoom.
@@ -30,6 +32,7 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 **Serviços de IA**
 - Principal e reserva para cada função (ouvir, sugerir e falar), com a OpenAI no topo.
 - Primeiros passos com todas as chaves, verificadas na hora.
+- Painel da reunião: minutos ouvidos, texto e voz, custo estimado pela tabela da OpenAI, tempo de cada etapa, quantas vezes a reserva respondeu e os trechos das notas que foram em cada sugestão.
 
 **Interface**
 - Interface nova, em português, com tema claro e escuro.
@@ -38,3 +41,4 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 
 **Desenvolvimento**
 - CI no GitHub: build e testes a cada push na `main` e a cada pull request.
+- Versão publicada pelo GitHub: uma tag `vX.Y.Z` roda os testes, monta a pasta de instalação de cada arquitetura e publica na página de versões.

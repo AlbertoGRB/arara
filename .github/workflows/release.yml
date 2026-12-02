@@ -1,0 +1,70 @@
+name: Release
+
+# Uma versão nova: a tag vX.Y.Z (igual ao arquivo VERSION) monta a pasta de instalação de cada
+# arquitetura, como o scripts\build.ps1 -Release faz na máquina, e publica na página de versões
+# do GitHub com a seção da versão no CHANGELOG. Também roda à mão (Actions › Release › Run).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da versão, igual ao VERSION (ex.: v0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Pasta de instalação
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: A tag confere com o VERSION
+        run: |
+          $version = (Get-Content ..\VERSION -Raw).Trim()
+          if ($env:TAG -ne "v$version") { throw "A tag $env:TAG não confere com o VERSION ($version)." }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Testes
+        run: |
+          dotnet build tests/Arara.Tests -c Debug -o build/pt
+          dotnet build/pt/Arara.Tests.dll
+
+      - name: Build da pasta de instalação
+        run: .\scripts\build.ps1 -Release
+
+      - name: Publicar a versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $log = Get-Content ..\CHANGELOG.md -Raw -Encoding UTF8
+          $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($env:VERSION))\b[^\n]*\n(.*?)(?=^## |\z)")
+          $changes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { 'Veja o CHANGELOG.md.' }
+          $notes = @"
+          **Para instalar:** baixe o .zip da sua máquina (x64 na maioria dos PCs, ARM64 nos com Snapdragon), descompacte e siga o LEIA-ME.txt: primeiro o Arara, depois o VB-Cable, e o manual junto.
+
+          $changes
+          "@
+          Set-Content release-notes.md $notes -Encoding UTF8
+          $files = Get-ChildItem build -File -Filter "Arara-$env:VERSION-Windows-*" | ForEach-Object { $_.FullName }
+          if ($files.Count -lt 4) { throw "Faltam arquivos: $($files -join ', ')" }
+          gh release create $env:TAG $files --title "Arara $env:VERSION" --notes-file release-notes.md --target $env:GITHUB_SHA

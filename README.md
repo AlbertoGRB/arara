@@ -19,6 +19,9 @@ Desenvolvido por Alberto Gabriel sobre o [Cicada](https://github.com/wquguru/cic
 - **Fala por você em outro idioma.** Segurando a tecla de falar, você fala em português e a tradução sai em voz pelo microfone virtual (VB-Cable), que você escolhe como microfone no app da chamada.
 - **Sabe quem está falando.** Pega o nome quando a pessoa se apresenta, lê a lista de participantes e as legendas do Meet, Teams e Zoom, e aceita correção com um clique.
 - **Prepara a entrevista.** Com a vaga e o nome da empresa, pesquisa a empresa (com as fontes) e monta o mapa do que a vaga pede, perguntas prováveis com rascunho e as lacunas que as suas notas não cobrem.
+- **Treina com você.** Lê em voz alta as perguntas prováveis da preparação, em português ou no idioma da entrevista, grava a sua resposta e mostra, para cada uma, o que a vaga pede que você cobriu, que fatos das suas notas ficaram de fora e quanto tempo levou.
+- **Transforma lacuna em estudo.** A página **Estudar** junta as perguntas que ficaram sem base em todas as chamadas, a mais repetida primeiro. A resposta que você escrever ali, com fatos seus, vira base da próxima sugestão.
+- **Mostra o que cada reunião gastou.** O **Painel** da reunião diz os minutos ouvidos, o texto e a voz, o custo estimado, o tempo de cada etapa, se a reserva respondeu e o que foi para a IA em cada sugestão.
 - **Guarda a chamada no Obsidian.** A transcrição, as sugestões e as notas usadas vão para uma nota da reunião. As perguntas que ficaram sem base entram numa lista para você estudar.
 - **Para sozinho.** Quando o app da reunião larga o microfone, a gravação acaba.
 
@@ -38,7 +41,8 @@ Use onde as pessoas da chamada sabem que você está usando transcrição e IA.
 - para o serviço de ouvir: o áudio da chamada, incluindo a voz das outras pessoas, para virar texto e tradução;
 - para o serviço de sugestões: a conversa, o seu perfil e os trechos das suas notas escolhidos para cada pergunta. Antes de sair, o Arara apaga e-mails, telefones, CPF, CNPJ, chaves de API e senhas;
 - para o serviço de voz: o texto da sua fala traduzida;
-- na preparação da entrevista: o nome da empresa e o texto da vaga.
+- na preparação da entrevista: o nome da empresa e o texto da vaga;
+- no treino: a sua voz, para virar texto, e cada resposta com os requisitos da vaga e os trechos das suas notas, para o retorno.
 
 Se você tiver uma reserva, ela recebe o mesmo quando o principal falha. O capítulo 14 do manual diz o que vai para cada serviço e onde ele fica.
 
@@ -53,6 +57,10 @@ A voz e a fala das outras pessoas são dados pessoais. Avise quem está na chama
 - uma chave de IA com crédito: a da [OpenAI](https://platform.openai.com/api-keys) ouve, sugere e fala; o Ling é a alternativa. As outras chaves (voz da ElevenLabs, outros serviços de sugestão) são opcionais, e o capítulo 5 do manual ensina a criar cada uma;
 - [VB-Cable](https://vb-audio.com/Cable/), para falar traduzido (gratuito);
 - [Obsidian](https://obsidian.md), opcional, para as notas e o registro das chamadas.
+
+## Baixar
+
+Cada versão fica na página de [versões](../../releases): baixe o .zip da sua máquina (x64 na maioria dos PCs, ARM64 nos com Snapdragon), descompacte e siga o LEIA-ME.txt. A pasta tem o Arara, o instalador do VB-Cable e o manual, na ordem em que se instala. O GitHub monta essa pasta sozinho a cada versão nova.
 
 ## Manual
 

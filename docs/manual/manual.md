@@ -325,6 +325,16 @@ Depois, clique em **Usar nesta entrevista**. Durante a chamada, a sugestão pass
 
 Nada é pesquisado durante a chamada: a pesquisa acontece só aqui, antes.
 
+### Treinar em voz alta
+
+Na aba **Treinar** da preparação, o Arara faz as perguntas prováveis em voz alta e você responde no microfone, como na entrevista:
+1. escolha o **Idioma** (português ou o da entrevista; as perguntas são traduzidas antes de começar) e quantas **Perguntas**;
+2. clique em **Começar o treino**. O Arara lê a pergunta pelo alto-falante; **Responder já** corta a leitura;
+3. responda. As barrinhas mostram que o microfone ouve você, e o relógio conta até 3 minutos. Clique em **Terminei** (ou **Pular**) para ir à próxima;
+4. no fim, cada resposta mostra o tempo (curta, boa duração ou longa), o que a vaga pede que ela **cobriu** e os fatos das suas notas que **ficaram de fora**, com um comentário curto.
+
+O treino fica numa nota na pasta **Treino**, ao lado das reuniões no Obsidian. A base das respostas não lê essa pasta: o retorno da IA nunca vira fato seu. Enquanto o Arara ouve uma reunião, o treino fica desligado.
+
 ## 9. Durante a chamada
 
 ### Começar a ouvir
@@ -399,7 +409,7 @@ Em **Reuniões** fica cada chamada que o Arara ouviu. A busca (**Ctrl + F**) pro
 
 Em cada reunião:
 - o lápis ao lado do título troca o nome;
-- **Resumo**, **Transcrição** e **Sem base** (as perguntas que as suas notas não cobriram);
+- **Resumo**, **Transcrição**, **Sem base** (as perguntas que as suas notas não cobriram) e **Painel**;
 - **Gerar resumo** escreve o resumo de novo;
 - **Exportar…** salva a reunião como arquivo;
 - **Mostrar no Explorador de Arquivos** abre a pasta onde ela está;
@@ -410,6 +420,20 @@ Em cada reunião:
 Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o Arara grava cada reunião em Markdown numa pasta que você escolhe (**Alterar…**). Se for uma pasta do seu cofre do Obsidian, as reuniões aparecem lá, com:
 - a nota da reunião: transcrição, sugestões e as notas usadas em cada resposta;
 - a nota **Perguntas sem base**: cada pergunta que ficou sem resposta nas suas notas, para você escrever a resposta verdadeira e marcar `[x]`. Na próxima vez, a sugestão já usa o que você escreveu.
+
+### O Painel da reunião
+
+A aba **Painel** mostra o que a reunião gastou e como cada parte respondeu:
+- **Custo**: uma estimativa em dólar pela tabela de preços da OpenAI (a data da tabela aparece junto), com os minutos de fala ouvidos, o texto enviado e recebido e a voz. O valor cobrado de fato está na página de uso da sua conta. Ling e ElevenLabs ficam fora da conta, porque o preço deles depende do plano;
+- **Tempo por etapa**: quantas vezes cada etapa rodou (ouvir, sugestões, voz, notas…), a média e a mais lenta;
+- **Reserva**: se o serviço principal respondeu tudo ou quantas vezes a reserva respondeu;
+- **O que foi para a IA**: o que vai sempre e, em cada sugestão, os trechos das suas notas que foram com ela, já sem senhas, CPF, telefones e chaves.
+
+Reuniões de antes do Painel mostram só um aviso.
+
+### Estudar
+
+A página **Estudar**, no menu à esquerda, junta as perguntas que ficaram sem base em todas as reuniões, a mais repetida primeiro, com quantas vezes e quando veio a última. **Escrever a resposta** cria uma nota com a pergunta na pasta **Respostas** (ao lado das reuniões, no Obsidian) e abre no Obsidian. Escreva embaixo a resposta verdadeira, só com fatos seus: da próxima vez, a sugestão já sai dela, e a pergunta passa a aparecer como **Respondida**. **Ver na reunião** abre a reunião em que ela apareceu. Para escrever as respostas, escolha a pasta em **Configurações › Privacidade e inicialização › Salvar em pasta**.
 
 ## 12. Conexões
 
@@ -458,7 +482,7 @@ Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o 
 - Veja em **Conexões** as linhas **Ouvir e traduzir** e **Som da chamada**.
 
 **A sugestão diz "fora do perfil" ou "sem base".**
-- As suas notas não falam do assunto. A pergunta vai para **Perguntas sem base**: escreva a resposta numa nota e ela entra na próxima vez.
+- As suas notas não falam do assunto. A pergunta vai para a página **Estudar** e para **Perguntas sem base**: escreva a resposta e ela entra na próxima vez.
 
 **O Windows avisou "O Windows protegeu o computador".**
 - Clique em **Mais informações › Executar assim mesmo** (capítulo 3).
@@ -479,7 +503,8 @@ Em **Configurações › Privacidade e inicialização › Salvar em pasta**, o 
 - **para o serviço de ouvir**: o som da chamada, com a voz das outras pessoas, para virar texto e tradução;
 - **para o serviço de sugestões**: a conversa, o seu perfil e os trechos das notas escolhidos para cada pergunta, já sem e-mails, telefones, CPF, CNPJ e chaves;
 - **para o serviço de voz**: o texto da sua fala traduzida; com o Ling, também a gravação da sua voz, se você gravar;
-- **na preparação da entrevista**: o nome da empresa e o texto da vaga, para a pesquisa e o mapa.
+- **na preparação da entrevista**: o nome da empresa e o texto da vaga, para a pesquisa e o mapa;
+- **no treino**: a sua voz, para virar texto, e cada resposta com os requisitos da vaga e os trechos das suas notas, para o retorno.
 
 Se você escolher uma reserva, ela recebe o mesmo quando o principal falha. A OpenAI fica nos EUA. O Ling e o DeepSeek são serviços chineses.
 
