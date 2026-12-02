@@ -12,6 +12,12 @@ O Arara escuta a chamada, mostra em português o que a outra pessoa diz e, quand
 
 Desenvolvido por Alberto Gabriel sobre o [Cicada](https://github.com/wquguru/cicada), de wquguru (veja [Agradecimentos](#agradecimentos)). O uso precisa de autorização: veja [Licença](#licença).
 
+<p align="center">
+  <img src="docs/demonstracao.gif" width="566" alt="A janela da chamada do Arara durante uma entrevista em inglês. A legenda mostra a pergunta da entrevistadora traduzida para o português, e logo abaixo aparece a sugestão de resposta, montada com as notas da candidata. Em seguida, ela segura Ctrl direito e fala em português; as barrinhas acompanham a voz, e a frase sai traduzida para o inglês e é enviada à reunião.">
+</p>
+
+<p align="center"><sub>Em tempo real, com uma pessoa inventada e chamadas de verdade à IA. Só foi cortado o começo, antes da primeira fala.</sub></p>
+
 ## O que ele faz
 
 - **Ouve qualquer chamada.** Grava o som que o PC toca, menos o próprio app: Meet, Zoom, Teams, Discord, WhatsApp ou um vídeo. Descobre o idioma sozinho e legenda em português.
