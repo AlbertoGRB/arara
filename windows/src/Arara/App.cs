@@ -72,6 +72,9 @@ sealed class Controller
     /// Spec 023: where the user answers the questions without base ("Respostas", beside the
     /// meetings' notes); null while no export folder is chosen.
     public string? AnswersFolder => Settings.ExportFolder.Length > 0 ? Path.Combine(Settings.ExportFolder, Study.Folder) : null;
+    /// Spec 025: where a training's note goes ("Treino", beside the meetings' notes, which the base
+    /// never reads); null while no export folder is chosen.
+    public string? TrainingFolder => Settings.ExportFolder.Length > 0 ? Path.Combine(Settings.ExportFolder, "Treino") : null;
     /// 我自己的声音: the recording Ming clones the user's voice from, sealed like the keys.
     public readonly VoiceReference OwnVoice = new(new DpapiProtector());
     /// Dev (`silentlisten`): the language `heard` lines are in.
@@ -1334,6 +1337,20 @@ sealed class Controller
         Log.Debug($"preview: {language} {result}");
         Changed();
         return result;
+    }
+
+    /// Spec 025: a training's question read aloud on the speakers, in the voice chosen for its
+    /// language (never into the meeting); StopPreview stops it. False when nothing played.
+    public async Task<bool> SayAloud(string text, string language)
+    {
+        previewing?.Stop();
+        var speaker = new DeviceSpeaker(PreviewOut);
+        if (!speaker.Ready) return false;
+        previewing = speaker;
+        Changed();
+        try { return await Speak.Voice(text, language, speaker) && !speaker.Failed && !speaker.Stopped; }
+        catch (Exception e) { Log.Debug($"training: question not read {e.GetType().Name}"); return false; }
+        finally { if (previewing == speaker) previewing = null; Changed(); }
     }
 
     // MARK: 我自己的声音

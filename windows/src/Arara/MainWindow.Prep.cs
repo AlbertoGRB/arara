@@ -43,7 +43,8 @@ sealed partial class MainWindow
         var form = prepNew || prepWorking || all.Count == 0;
         var chosen = form ? null : all.FirstOrDefault(p => p.Id == prepChosen) ?? all.FirstOrDefault(p => p.Id == app.ActivePrep?.Id) ?? all[0];
         var key = string.Join("|", form, chosen?.Id, prepTab, prepWorking, prepStep, prepProblem, app.ActivePrep?.Id, string.Join(",", all.Select(p => p.Id)),
-            form && app.Listen.Listening, form ? string.Join(",", app.Services.Suggest.Chain().Select(c => c.Provider.Id)) : "");
+            form && app.Listen.Listening, form ? string.Join(",", app.Services.Suggest.Chain().Select(c => c.Provider.Id)) : "",
+            !form && prepTab == "treino" ? TrainKey() : "");
         if (key == prepKey && prepView is not null && pageHost.Content == prepView) return;
         prepKey = key;
         if (chosen is not null) prepChosen = chosen.Id;
@@ -145,13 +146,14 @@ sealed partial class MainWindow
         }
         body.Children.Add(Spaced(tags, 20, top: true));
 
-        body.Children.Add(Spaced(Ui.Tabs([("mapa", "Mapa da vaga"), ("perguntas", "Perguntas"), ("lacunas", "Lacunas"), ("empresa", "A empresa")],
+        body.Children.Add(Spaced(Ui.Tabs([("mapa", "Mapa da vaga"), ("perguntas", "Perguntas"), ("lacunas", "Lacunas"), ("empresa", "A empresa"), ("treino", "Treinar")],
             prepTab, v => { prepTab = v; ShowPrepPage(); }, 15), 24, top: true));
         body.Children.Add(Spaced(prepTab switch
         {
             "perguntas" => Questions(p),
             "lacunas" => PrepGaps(p),
             "empresa" => Company(p),
+            "treino" => Training(p),
             _ => JobMap(p),
         }, 16, top: true));
     }
