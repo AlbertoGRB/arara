@@ -19,7 +19,7 @@ Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](R
 - Preparação de entrevista: pesquisa da empresa com as fontes, mapa da vaga, perguntas prováveis e lacunas.
 - A chamada inteira registrada no Obsidian, com a nota de lacunas para estudar.
 - Modo treino: o app lê em voz alta as perguntas da preparação (em português ou no idioma da entrevista), grava a sua resposta e mostra o tempo, os requisitos que ela cobriu e os fatos das suas notas que ficaram de fora. O treino vira uma nota no Obsidian.
-- Página Estudar: as perguntas sem base de todas as chamadas, a mais repetida primeiro, com a resposta escrita no próprio app e gravada numa nota no Obsidian. O que você escreve entra na base da próxima sugestão.
+- Página Estudar: as perguntas sem base de todas as chamadas, a mais repetida primeiro, com a resposta escrita no próprio app e gravada numa nota no Obsidian. O que você escreve entra na base da próxima sugestão. A mesma pergunta, em outro idioma ou com outras palavras, aparece uma vez só.
 
 **Quem fala**
 - O nome de quem fala, tirado da apresentação, da lista de participantes e das legendas do Meet, Teams e Zoom.

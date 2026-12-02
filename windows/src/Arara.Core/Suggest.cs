@@ -83,9 +83,10 @@ public static class SuggestPrompt
     public const string Rules = """
         Você ajuda uma pessoa numa conversa ao vivo (entrevista ou reunião) com alguém que fala outro idioma.
         Leia a conversa e a última pergunta da outra pessoa e responda só com JSON, neste formato:
-        {"pergunta": "<a última pergunta da outra pessoa, em português do Brasil>", "resposta": "<a resposta completa>", "foraDoPerfil": false}
+        {"pergunta": "<a última pergunta da outra pessoa, traduzida para o português do Brasil>", "resposta": "<a resposta completa>", "foraDoPerfil": false}
 
         Regras:
+        - "pergunta": sempre em português do Brasil, mesmo quando a outra pessoa fala outro idioma. Nunca copie a pergunta no idioma em que foi dita.
         - "resposta": a resposta completa à pergunta, em português do Brasil, em primeira pessoa, de 4 a 6 frases. A pessoa vai lê-la e falar.
         - Use só fatos que estão em <perfil> e em <notas>: projetos, stack, números e resultados. Nunca invente números, empresas, projetos, cargos, datas nem anos.
         - Responda com o que é mais concreto para a pergunta: o projeto, a stack que usou e o que resultou.
@@ -125,6 +126,24 @@ public static class SuggestPrompt
 
     /// The notes keep their lines, but can't close the block or open one of their own.
     static string Block(string text) => text.Replace('<', '‹').Replace('>', '›').Replace("\r", "");
+
+    /// The question in Portuguese. The model is asked for it so, but now and then it copies the
+    /// question as it was heard; then the line's translation stands in, or the same question would
+    /// be two in Estudar (023), one in each language. `lang` is the language it was heard in.
+    public static string QuestionInPortuguese(string question, string heard, string? lang, string? translation)
+    {
+        if (translation is not { Length: > 0 } pt || (lang ?? "").StartsWith("pt", StringComparison.OrdinalIgnoreCase)) return question;
+        return AsHeard(question, heard) ? pt : question;
+    }
+
+    /// Most of the question's words are in the line heard: copied, not translated. Tools and names
+    /// are the same in both languages, so some shared words are no sign.
+    static bool AsHeard(string question, string heard)
+    {
+        var words = Study.Key(question).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var said = Study.Key(heard).Split(' ').ToHashSet();
+        return words.Length == 0 || words.Count(said.Contains) * 10 >= words.Length * 7;
+    }
 
     /// The model's JSON, or null when it has no answer. Text around the object (a ```json fence)
     /// is ignored; an answer given as a list of sentences is joined.
@@ -340,7 +359,7 @@ public sealed class SuggestEngine
             var (json, by) = await ask(prefix, conversation, cancel.Token).WaitAsync(TimeSpan.FromSeconds(timeout));
             var seconds = now() - started;
             if (SuggestPrompt.Parse(json, seconds) is not { } parsed) { Failed("A resposta veio num formato errado."); return; }
-            var s = parsed with { Line = line, By = by };
+            var s = parsed with { QuestionPt = SuggestPrompt.QuestionInPortuguese(parsed.QuestionPt, heard, lang, pt), Line = line, By = by };
             // No profile and no note for the question: nothing backs the answer, whatever the model says.
             var noProfile = string.IsNullOrWhiteSpace(text);
             if (noProfile && (found?.Count ?? 0) == 0) s = s with { OutsideProfile = true };

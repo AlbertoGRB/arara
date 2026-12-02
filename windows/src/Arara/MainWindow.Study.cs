@@ -28,7 +28,7 @@ sealed partial class MainWindow
         var skip = app.Listen.Listening ? app.Listen.SessionId : null;
         var items = Study.Items(app.Store.All(), skip);
         var folder = app.AnswersFolder;
-        var answers = items.Select(i => folder is null ? "" : ReadAnswer(folder, i.Question)).ToList();
+        var answers = items.Select(i => folder is null ? "" : ReadAnswer(folder, i)).ToList();
         var key = string.Join("|", folder, studyEditing, studySaved, studyProblem, string.Join("\n", items.Select((i, n) => $"{i.Question}:{i.Times}:{i.Last.Ticks}:{answers[n]}")));
         if (key == studyKey && studyView is not null && pageHost.Content == studyView) return;
         studyKey = key;
@@ -58,9 +58,9 @@ sealed partial class MainWindow
         pageHost.Content = studyView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body, Background = Palette.Surface };
     }
 
-    static string ReadAnswer(string folder, string question)
+    static string ReadAnswer(string folder, StudyItem item)
     {
-        try { return Study.Read(folder, question); }
+        try { return Study.Read(folder, item); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
 
@@ -83,7 +83,7 @@ sealed partial class MainWindow
 
         if (folder is not null && studyEditing == key)
         {
-            card.Children.Add(Spaced(AnswerBox(folder, question), 4, top: true));
+            card.Children.Add(Spaced(AnswerBox(folder, item), 4, top: true));
             return Sheet(card);
         }
         if (answered) card.Children.Add(Spaced(Ui.Text(answer, 14, Palette.Body), 4, top: true));
@@ -106,8 +106,9 @@ sealed partial class MainWindow
     }
 
     /// The box the answer is typed in, with where it goes.
-    FrameworkElement AnswerBox(string folder, string question)
+    FrameworkElement AnswerBox(string folder, StudyItem item)
     {
+        var question = item.Question;
         var box = new TextBox
         {
             Text = studyDraft, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -123,19 +124,19 @@ sealed partial class MainWindow
             Ui.Text($"Só fatos seus, como você contaria. Ao salvar, a resposta vai para uma nota com a pergunta em {FolderExportFormat.ShortPath(folder)}, e a base das sugestões passa a usá-la.", 13, Palette.Secondary),
             field,
             Ui.Row(8,
-                Ui.Button("Salvar no Obsidian", () => SaveAnswer(folder, question), Ui.Kind.Primary, height: 36),
+                Ui.Button("Salvar no Obsidian", () => SaveAnswer(folder, item), Ui.Kind.Primary, height: 36),
                 Ui.Button("Cancelar", () => { studyEditing = null; studyDraft = ""; studyProblem = null; ShowStudyPage(); }, height: 36)));
         if (studyProblem is not null) stack.Children.Add(Ui.Text(studyProblem, 13, Palette.Danger));
         Dispatcher.BeginInvoke(() => { box.Focus(); box.CaretIndex = box.Text.Length; }, DispatcherPriority.Input);
         return stack;
     }
 
-    void SaveAnswer(string folder, string question)
+    void SaveAnswer(string folder, StudyItem item)
     {
         try
         {
-            var file = Study.Save(folder, question, studyDraft);
-            studySaved = file is null ? null : Study.Key(question);
+            var file = Study.Save(folder, item, studyDraft);
+            studySaved = file is null ? null : Study.Key(item.Question);
             studyEditing = null; studyDraft = ""; studyProblem = null;
             Log.Debug($"study: answer {(file is null ? "empty, no note" : "saved")}");
         }
