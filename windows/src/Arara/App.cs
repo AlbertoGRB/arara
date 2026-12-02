@@ -1091,6 +1091,8 @@ sealed class Controller
         ? new Rect(notesWindow!.Left, notesWindow.Top, notesWindow.ActualWidth, notesWindow.ActualHeight) : null;
 
     public void SetFakeMic(string? path) { fakeMic = path; Log.Debug($"speak: fake mic {(path is null ? "off" : "on")}"); }
+    /// The dev pipe's "fakemic" WAV: what the talk key and the training send instead of the microphone.
+    public string? FakeMic => fakeMic;
     public void SetTalkMic(string? name) { talkMic = name; Log.Debug($"speak: talk mic {name ?? "default"}"); }
 
     /// Dev: what the meeting hears. Records "CABLE Output" for `seconds` into `path` ("8 C:\x.wav").
@@ -2096,6 +2098,8 @@ sealed class Controller
         // Fork (spec 015): the call window, its folded panel ("closed", "notes", "transcript"), and the bar.
         ["callVisible"] = NotesVisible,
         ["page"] = mainWindow is { IsVisible: true } main ? main.Page : null,
+        // Spec 025: the training's phase, "Recording 1/3", with the problem when it stopped.
+        ["train"] = mainWindow?.TrainState,
         ["filter"] = mainWindow?.Filter,
         ["callPanel"] = notesWindow?.PanelState,
         ["barVisible"] = SubtitleBarVisible,

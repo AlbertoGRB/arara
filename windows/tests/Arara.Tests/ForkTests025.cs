@@ -31,9 +31,24 @@ static partial class Tests
         Check(user.Contains("- Deploy em nuvem ‹cloud›") && !user.Contains("<cloud>"), "the requirements can't open a block of their own");
         Check(user.Contains("40 tabelas") && user.Contains("I built the scheduling app") && user.Contains("(em português: Eu fiz o app"), "the notes, and what was said as heard and in Portuguese");
 
-        Check(TrainingWork.Fill(a, "{\"cobriu\": [\"Experiência com Postgres\", \"\", \"Experiência com Postgres\"], \"faltou\": [\"40 tabelas\"], \"comentario\": \"Diga o número.\"}"), "read");
+        var notes = "### agenda › Banco\nPostgres no Supabase, 40 tabelas.";
+        Check(TrainingWork.Fill(a, "{\"cobriu\": [\"Experiência com Postgres\", \"\", \"Experiência com Postgres\"], \"faltou\": [\"40 tabelas\"], \"comentario\": \"Diga o número.\"}", notes), "read");
         Equal("Experiência com Postgres|40 tabelas|Diga o número.", $"{string.Join(",", a.Covered)}|{string.Join(",", a.Missed)}|{a.Comment}", "without blanks or repeats");
-        Check(!TrainingWork.Fill(new TrainingAnswer(), "{\"outra\": 1}") && !TrainingWork.Fill(new TrainingAnswer(), "no"), "nothing in it: not read");
+        Check(!TrainingWork.Fill(new TrainingAnswer(), "{\"outra\": 1}", notes) && !TrainingWork.Fill(new TrainingAnswer(), "no", notes), "nothing in it: not read");
+    }
+
+    public static void WhatWasLeftOutIsOnlyWhatTheNotesSay()
+    {
+        // As the end-to-end test saw it: the job's requirements came back as "left out of your notes".
+        var notes = "### experiencia › Loja Bairro\nLoja virtual para comércio local. Next.js e Stripe. Cuidou do checkout e dos testes ponta a ponta.\n" +
+                    "### agenda-facil\nProjeto de que mais se orgulha: começou sozinha, chegou a 40 clínicas.";
+        var a = new TrainingAnswer();
+        Check(TrainingWork.Fill(a, "{\"faltou\": [\"testes ponta a ponta na Loja Bairro\", \"experiência com times pequenos\", \"eng inglês avançado\", \"TypeScript\", \"chegou a 40 clínicas\", \"checkout com Stripe\"], \"comentario\": \"x\"}", notes), "read");
+        Equal("testes ponta a ponta na Loja Bairro|chegou a 40 clínicas|checkout com Stripe", string.Join("|", a.Missed), "only the facts the notes back, in order");
+        Check(TrainingWork.Rules.Contains("nunca entra em \"faltou\""), "the rules say a requirement is not the user's fact");
+        var none = new TrainingAnswer();
+        TrainingWork.Fill(none, "{\"faltou\": [\"Kubernetes\"], \"comentario\": \"x\"}", "");
+        Equal(0, none.Missed.Count, "no notes, nothing left out of them");
     }
 
     public static void AnAnswerIsHeardInPiecesCutAtAPause()

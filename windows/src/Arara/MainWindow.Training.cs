@@ -140,7 +140,9 @@ sealed partial class MainWindow
         {
             case TrainPhase.Asking:
                 card.Children.Add(Ui.Text("Ouvindo a pergunta…", 14, Palette.Body));
-                card.Children.Add(Spaced(Ui.Row(8, Ui.Button("Responder já", () => app.StopPreview(), Ui.Kind.Primary, height: 36)), 12, top: true));
+                card.Children.Add(Spaced(Ui.Row(8,
+                    Ui.Button("Responder já", () => app.StopPreview(), Ui.Kind.Primary, height: 36),
+                    Ui.Button("Encerrar o treino", () => _ = EndTraining(), Ui.Kind.Subtle, height: 36)), 12, top: true));
                 break;
             case TrainPhase.Recording:
                 var bars = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = VoiceMeter.High };
@@ -164,6 +166,9 @@ sealed partial class MainWindow
     }
 
     List<string> trainAsked = [];
+
+    public string? TrainState => trainPhase == TrainPhase.Setup ? null
+        : $"{trainPhase} {trainIndex}/{trainQuestions.Count}{(trainProblem is { } why ? ": " + why : "")}";
 
     FrameworkElement TrainFailed(InterviewPrep p)
     {
@@ -273,7 +278,7 @@ sealed partial class MainWindow
             // Left the page: the training stops, no question is read to an empty room.
             if (pageHost.Content != prepView || prepTab != "treino") { StopTraining(keep: false); return; }
             var seconds = (DateTime.UtcNow - trainStarted).TotalSeconds;
-            if (seconds >= 2.5 && rec.Captured == 0)
+            if (seconds >= 2.5 && rec.Captured == 0 && app.FakeMic is null)
             {
                 Log.Debug("training: the microphone sends nothing");
                 TrainFail($"O microfone “{mic.Name}” não está mandando som. Desligue e ligue o fone de novo, ou escolha outro em Configurações › Microfone.");
@@ -301,6 +306,8 @@ sealed partial class MainWindow
         if (trainPhase != TrainPhase.Recording || trainCancel is not { } cts) return;
         var cancel = cts.Token;
         var pcm = StopRecorder();
+        // The dev pipe's fakemic: the WAV is what is heard, as with the talk key.
+        if (app.FakeMic is { } fake) pcm = Wav.Read(fake);
         var q = trainQuestions[trainIndex];
         var answer = new TrainingAnswer { Question = q.Question, Asked = trainAsked[trainIndex] };
         if (!skip)
@@ -356,7 +363,7 @@ sealed partial class MainWindow
             try
             {
                 var json = await app.Services.Suggest.Run(c => c.Chat(system, user, Priority.Notes, json: true, maxTokens: TrainingWork.Tokens, timeout: TrainingWork.Timeout, cancel: cancel, step: "treino"), cancel);
-                if (!TrainingWork.Fill(a, json)) a.Problem = "o retorno veio num formato errado.";
+                if (!TrainingWork.Fill(a, json, notes)) a.Problem = "o retorno veio num formato errado.";
             }
             catch (Exception e) when (e is LingException or OperationCanceledException or TimeoutException)
             {
