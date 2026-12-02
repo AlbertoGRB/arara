@@ -311,7 +311,7 @@ Dicas para notas que viram boas respostas:
 
 ## 8. Preparar uma entrevista
 
-Antes da chamada, abra **Preparar entrevista**, escreva o nome da empresa, cole o texto da vaga e clique em **Preparar**.
+Antes da chamada, abra **Preparar entrevista** (se já houver uma preparação, clique em **Nova**), escreva o nome da empresa, cole o texto da vaga e clique em **Preparar**.
 
 ![Preparar entrevista: a empresa e o texto da vaga](img/preparar.png)
 
@@ -332,6 +332,8 @@ Na aba **Treinar** da preparação, o Arara faz as perguntas prováveis em voz a
 2. clique em **Começar o treino**. O Arara lê a pergunta pelo alto-falante; **Responder já** corta a leitura;
 3. responda. As barrinhas mostram que o microfone ouve você, e o relógio conta até 3 minutos. Clique em **Terminei** (ou **Pular**) para ir à próxima;
 4. no fim, cada resposta mostra o tempo (curta, boa duração ou longa), o que a vaga pede que ela **cobriu** e os fatos das suas notas que **ficaram de fora**, com um comentário curto.
+
+![Treinar: o retorno de uma resposta, com o tempo, o que ela cobriu e o que ficou de fora](img/treino.png)
 
 O treino fica numa nota na pasta **Treino**, ao lado das reuniões no Obsidian. A base das respostas não lê essa pasta: o retorno da IA nunca vira fato seu. Enquanto o Arara ouve uma reunião, o treino fica desligado.
 
@@ -431,11 +433,15 @@ A aba **Painel** mostra o que a reunião gastou e como cada parte respondeu:
 - **Reserva**: se o serviço principal respondeu tudo ou quantas vezes a reserva respondeu;
 - **O que foi para a IA**: o que vai sempre e, em cada sugestão, os trechos das suas notas que foram com ela, já sem senhas, CPF, telefones e chaves.
 
+![Painel: o custo estimado da reunião e o tempo de cada etapa](img/painel.png)
+
 Reuniões de antes do Painel mostram só um aviso.
 
 ### Estudar
 
 A página **Estudar**, no menu à esquerda, junta as perguntas que ficaram sem base em todas as reuniões, a mais repetida primeiro, com quantas vezes e quando veio a última. A mesma pergunta aparece uma vez só, mesmo que tenha vindo em outro idioma ou com outras palavras. **Escrever a resposta** abre uma caixa no próprio Arara. Escreva a resposta verdadeira, só com fatos seus, e clique em **Salvar no Obsidian**: o Arara grava uma nota com a pergunta na pasta **Respostas** (ao lado das reuniões, no Obsidian), sem abrir o Obsidian. A resposta aparece no Arara, embaixo da pergunta, que passa a aparecer como **Respondida**; da próxima vez, a sugestão já sai dela. **Editar a resposta** abre a mesma caixa com o que já está escrito. **Ver na reunião** abre a reunião em que ela apareceu. Para escrever as respostas, escolha a pasta em **Configurações › Privacidade e inicialização › Salvar em pasta**.
+
+![Estudar: uma pergunta ainda sem resposta e outra já respondida e salva no Obsidian](img/estudar.png)
 
 ## 12. Conexões
 
