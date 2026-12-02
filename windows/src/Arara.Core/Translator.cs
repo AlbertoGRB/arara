@@ -357,7 +357,7 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
         try
         {
             // A live line's translation, even at Notes priority: it goes to translation's model and server.
-            var out_ = await ling.Chat(prompt, "JSON only.", priority, maxTokens: 600, timeout: 6, notes: false);
+            var out_ = await ling.Chat(prompt, "JSON only.", priority, maxTokens: 600, timeout: 6, notes: false, step: "tradução");
             if (out_.Length == 0) return null;
             if (Correction.Parse(out_, text) is not { } parsed)
             {
@@ -387,7 +387,7 @@ public sealed class Translator(LingClient ling, HttpMessageHandler? google = nul
                 var names = Glossary();
                 if (names.Count > 0) prompt += NamesLine(names);
                 prompt += "\nSubtitle: " + text;
-                var out_ = await ling.Chat(prompt, "Translate.", priority, maxTokens: 400, timeout: 6);
+                var out_ = await ling.Chat(prompt, "Translate.", priority, maxTokens: 400, timeout: 6, step: "tradução");
                 if (CleanTranslation(out_, target) is { } clean)
                 {
                     if (GoogleOff) SentencesUntranslated = false;

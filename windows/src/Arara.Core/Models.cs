@@ -59,6 +59,8 @@ public sealed record LineFix
 public sealed class SuggestionRecord
 {
     [JsonPropertyName("answer")] public string? Answer { get; set; }
+    /// Spec 024: the service that wrote it (its provider id), so the panel says when the reserve did.
+    [JsonPropertyName("by")] public string? By { get; set; }
     [JsonPropertyName("heard")] public string Heard { get; set; } = "";
     /// Spec 012: the line the question was said in, so the file names who asked (by the name the
     /// voice has when it is written). Absent in older records.
@@ -70,6 +72,9 @@ public sealed class SuggestionRecord
     [JsonPropertyName("problem")] public string? Problem { get; set; }
     [JsonPropertyName("question")] public string Question { get; set; } = "";
     [JsonPropertyName("seconds")] public double Seconds { get; set; }
+    /// Spec 024: the notes' pieces sent with the question, already filtered (VaultBase.Clean), at
+    /// most UsageReport.Kept characters; null when none went.
+    [JsonPropertyName("sent")] public string? Sent { get; set; }
     [JsonPropertyName("t")] public double T { get; set; }
 }
 
@@ -120,6 +125,8 @@ public sealed class Session
     /// Fork (spec 009): every answer the call got, so its file in the vault keeps them too.
     [JsonPropertyName("suggestions")] public List<SuggestionRecord>? Suggestions { get; set; }
     [JsonPropertyName("title")] public string Title { get; set; } = "";
+    /// Fork (spec 024): what the meeting spent with the AI services; absent before it.
+    [JsonPropertyName("usage")] public MeetingUsage? Usage { get; set; }
     [JsonPropertyName("voiceGuesses")] public Dictionary<string, VoiceGuess>? VoiceGuesses { get; set; }
     [JsonPropertyName("voiceNames")] public Dictionary<string, string>? VoiceNames { get; set; }
 

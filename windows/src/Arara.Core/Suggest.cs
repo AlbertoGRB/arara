@@ -324,7 +324,8 @@ public sealed class SuggestEngine
         var (prefix, conversation) = SuggestPrompt.Build(text ?? "", window, found?.Text ?? "", who, job);
         var started = now();
         // Spec 009: what the call keeps of this question, whether it was answered or not.
-        SuggestionRecord Kept(double seconds) => new() { T = t, Heard = heard, Question = pt, Line = line, Seconds = Math.Round(seconds, 2) };
+        // Spec 024: the notes went with it whether an answer came or not.
+        SuggestionRecord Kept(double seconds) => new() { T = t, Heard = heard, Question = pt, Line = line, Seconds = Math.Round(seconds, 2), Sent = UsageReport.Sent(found?.Text) };
         bool Failed(string problem)
         {
             if (!Finish(mine, State.Failed, null, problem)) return false;
@@ -350,6 +351,7 @@ public sealed class SuggestEngine
                 var r = Kept(seconds);
                 if (s.QuestionPt.Length > 0) r.Question = s.QuestionPt;
                 r.Answer = s.Answer;
+                r.By = by;
                 r.Outside = s.OutsideProfile;
                 r.Notes = found?.Notes is { Count: > 0 } n ? [.. n] : null;
                 r.NoProfile = noProfile;

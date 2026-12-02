@@ -367,7 +367,7 @@ sealed partial class MainWindow : Window
 
     /// What the open page shows; a store change that leaves it the same doesn't redraw it.
     string? PageKey() => selected is not null && app.Store.Get(selected) is { } cur
-        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{MeetingList.With(cur, app.Settings.SpeakerVoices)}|{cur.Suggestions?.Count}"
+        ? $"{selected}|{tab}|{SessionStore.DisplayTitle(cur)}|{cur.Lines.Count}|{cur.Notes?.Covered}|{cur.Notes?.Final}|{app.Listen.Listening}|{app.Notes.GeneratingId == selected}|{cur.HasAudio}|{Recording.Playable(cur)}|{app.Settings.RecordAudio}|{FixKey(cur)}|{cur.Lines.Sum(l => l.Dst?.Length ?? 0)}|{FolderExportUi.Key(app, selected)}|{MeetingList.With(cur, app.Settings.SpeakerVoices)}|{cur.Suggestions?.Count}|{cur.Usage?.Entries.Sum(e => e.Calls + e.Failed)}"
         : null;
 
     void ShowDetail()
@@ -410,7 +410,7 @@ sealed partial class MainWindow : Window
         // 纪要 / 文字记录 on the left, what to do with it on the right, one hairline under both.
         var gaps = MeetingList.Unanswered(s).Count;
         FrameworkElement Tabs(double size) => Ui.Tabs([("notes", L("纪要")), ("transcript", s.Lines.Count > 0 ? $"{L("文字记录")} {s.Lines.Count}" : L("文字记录")),
-            ("gaps", gaps > 0 ? $"Sem base {gaps}" : "Sem base")], tab, t => { tab = t; ShowDetail(); }, size);
+            ("gaps", gaps > 0 ? $"Sem base {gaps}" : "Sem base"), ("usage", "Painel")], tab, t => { tab = t; ShowDetail(); }, size);
         var tabs = Tabs(15);
         var tools = Tools(s, live);
         var bar = Ui.Spread(tabs, tools);
@@ -423,7 +423,7 @@ sealed partial class MainWindow : Window
         page.Children.Add(top);
         // The notes have no lines to light: the rows (and 回到正在播放) go with the transcript.
         if (tab != "transcript") { rows.Clear(); lit = -1; hovered = null; barTick.Stop(); }
-        var body = tab == "transcript" ? Transcript(s) : tab == "gaps" ? Gaps(s) : Notes(s, live);
+        var body = tab == "transcript" ? Transcript(s) : tab == "gaps" ? Gaps(s) : tab == "usage" ? UsagePanel(s, live) : Notes(s, live);
         body.Margin = new Thickness(0, 28, 0, 0);
         page.Children.Add(body);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = page };

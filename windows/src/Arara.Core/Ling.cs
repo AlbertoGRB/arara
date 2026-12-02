@@ -638,8 +638,10 @@ public sealed class LingClient
     /// a live line's corrections ride at Notes priority but are translation's, as on the Mac.
     public async Task<string> Chat(string content, string instruction, Priority priority, bool json = false,
         int maxTokens = 1024, double timeout = 30, string? model = null, byte[]? audio = null, bool patient = false,
-        CancellationToken cancel = default, Action<JsonNode>? reply = null, bool jsonFallback = true, bool? notes = null)
+        CancellationToken cancel = default, Action<JsonNode>? reply = null, bool jsonFallback = true, bool? notes = null, string? step = null)
     {
+        // Spec 024: the meeting's panel counts the call under its step.
+        step ??= UsageMeter.StepOf(priority, audio is not null);
         var all = Config;
         var notesSide = (notes ?? priority == Priority.Notes) && audio is null && all.NotesApart;
         // 另一个服务 at an address that can't be used: never fall back to translation's server with
@@ -708,14 +710,15 @@ public sealed class LingClient
                 Log.Debug($"ai {c.Provider.Id}: {priority} ok {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms tokens={usage?["prompt_tokens"]}/{usage?["completion_tokens"]}");
                 if (RateLimitedAt is not null) { RateLimitedAt = null; Changed?.Invoke(); }
                 Observe(null, (DateTime.UtcNow - started).TotalSeconds, audio is not null, notesSide);
+                UsageMeter.Shared?.Text(step, c.Provider.Id, model, (DateTime.UtcNow - started).TotalSeconds, usage, audio is null ? 0 : UsageReport.WavSeconds(audio));
                 return trimmed;
             }
             catch (LingException e)
             {
                 Observe(e, 0, audio is not null, notesSide);
-                if (e.Failure != LingException.Kind.RateLimited) throw;
+                if (e.Failure != LingException.Kind.RateLimited) { UsageMeter.Shared?.Failed(step, c.Provider.Id, model); throw; }
                 var wait = RateLimited(g, waits.Length > 0 ? waits[Math.Min(attempt, waits.Length) - 1] : 1, e.RetryAfter);
-                if (attempt > waits.Length || wait is null) { RateLimitedAt = DateTimeOffset.Now; Changed?.Invoke(); throw; }
+                if (attempt > waits.Length || wait is null) { RateLimitedAt = DateTimeOffset.Now; Changed?.Invoke(); UsageMeter.Shared?.Failed(step, c.Provider.Id, model); throw; }
                 Log.Debug($"ling: {priority} 429, retry in {wait:F1} s");
             }
         }
@@ -876,6 +879,9 @@ public sealed class LingClient
         var body = eleven ? ElevenBody(c, text, languageId) : SpeechBody(c, text, voice, languageId, reference);
         await Acquire(GateFor(c.VoiceBase), Priority.Speak, c.Provider.Spacing, cancel);
         var started = DateTime.UtcNow;
+        // Spec 024: the meeting's panel counts the voice made and when its first audio came.
+        long made = 0; double first = 0;
+        void Made(int bytes) { if (made == 0) first = (DateTime.UtcNow - started).TotalSeconds; made += bytes; }
         var path = eleven ? $"text-to-speech/{Uri.EscapeDataString(voice!)}/stream?output_format=pcm_24000" : "audio/speech";
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(c.VoiceBase!), path))
         {
@@ -885,81 +891,93 @@ public sealed class LingClient
         else if (k.Length > 0) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", k);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         cts.CancelAfter(TimeSpan.FromSeconds(reference is not null && c.IsLing ? 30 : 20));
-        HttpResponseMessage res;
-        try { res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token); }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
-        catch (HttpRequestException e) { Log.Debug($"ling: voice network error {e.HttpRequestError}"); throw new LingException(LingException.Kind.Network); }
-        using (res)
+        try
         {
-            if (eleven && res.StatusCode != HttpStatusCode.OK) throw await ElevenFailed(res, cts.Token);
-            switch (res.StatusCode)
+            HttpResponseMessage res;
+            try { res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token); }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
+            catch (HttpRequestException e) { Log.Debug($"ling: voice network error {e.HttpRequestError}"); throw new LingException(LingException.Kind.Network); }
+            using (res)
             {
-                case HttpStatusCode.OK: break;
-                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
-                    Observe(new LingException(LingException.Kind.InvalidKey), 0, audio: false);
-                    throw new LingException(LingException.Kind.InvalidKey);
-                case HttpStatusCode.TooManyRequests:
-                    if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
-                    throw new LingException(LingException.Kind.RateLimited);
-                default: Log.Debug($"ai {c.Provider.Id}: voice HTTP {(int)res.StatusCode}"); throw new LingException(LingException.Kind.Http, (int)res.StatusCode);
-            }
-            var kind = res.Content.Headers.ContentType?.MediaType ?? "";
-            var stream = await res.Content.ReadAsStreamAsync(cts.Token);
-            int chunks = 0;
-            if (kind.Contains("event-stream") || c.IsLing)
-            {
-                using var reader = new StreamReader(stream);
-                // Fork: a stream that ends without audio used to leave no trace (the cloned voice came
-                // back mute and the log said nothing). The first line that wasn't audio says why.
-                string? other = null;
-                while (true)
+                if (eleven && res.StatusCode != HttpStatusCode.OK) throw await ElevenFailed(res, cts.Token);
+                switch (res.StatusCode)
                 {
-                    string? line;
-                    try { line = await reader.ReadLineAsync(cts.Token); }
-                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
-                    if (line is null) break;
-                    var pcm = SpeechChunk(line, out var done);
-                    if (done) break;
-                    if (pcm is null) { other ??= SpeechNote(line); continue; }
-                    if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
-                    yield return pcm;
+                    case HttpStatusCode.OK: break;
+                    case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+                        Observe(new LingException(LingException.Kind.InvalidKey), 0, audio: false);
+                        throw new LingException(LingException.Kind.InvalidKey);
+                    case HttpStatusCode.TooManyRequests:
+                        if (await OutOfQuota(res, cts.Token)) throw new LingException(LingException.Kind.Http, 402);
+                        throw new LingException(LingException.Kind.RateLimited);
+                    default: Log.Debug($"ai {c.Provider.Id}: voice HTTP {(int)res.StatusCode}"); throw new LingException(LingException.Kind.Http, (int)res.StatusCode);
                 }
-                if (chunks == 0) Log.Debug($"ai {c.Provider.Id}: voice came back without audio after {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms{(other is null ? "" : $" ({other})")}");
-            }
-            else if (kind.Contains("json") && !eleven)
-            {
-                string all;
-                try { all = await new StreamReader(stream).ReadToEndAsync(cts.Token); }
-                catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
-                byte[] wav;
-                try { wav = Convert.FromBase64String(JsonNode.Parse(all)?["audio"]?.GetValue<string>() ?? throw new LingException(LingException.Kind.Parse)); }
-                catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { throw new LingException(LingException.Kind.Parse); }
-                Log.Debug($"ai {c.Provider.Id}: Speak audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
-                yield return PcmFromWav(wav);
-            }
-            else
-            {
-                // Raw PCM: handed on in 0.1 s pieces at 24 kHz, so playback starts early. A read can
-                // end mid-sample (OpenRouter's does): the odd byte waits for the next read, or every
-                // sample after it would be split across two pieces.
-                var buffer = new byte[4800];
-                int held = 0;
-                while (true)
+                var kind = res.Content.Headers.ContentType?.MediaType ?? "";
+                var stream = await res.Content.ReadAsStreamAsync(cts.Token);
+                int chunks = 0;
+                if (kind.Contains("event-stream") || c.IsLing)
                 {
-                    int n;
-                    try { n = await stream.ReadAsync(buffer.AsMemory(held), cts.Token); }
+                    using var reader = new StreamReader(stream);
+                    // Fork: a stream that ends without audio used to leave no trace (the cloned voice came
+                    // back mute and the log said nothing). The first line that wasn't audio says why.
+                    string? other = null;
+                    while (true)
+                    {
+                        string? line;
+                        try { line = await reader.ReadLineAsync(cts.Token); }
+                        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
+                        if (line is null) break;
+                        var pcm = SpeechChunk(line, out var done);
+                        if (done) break;
+                        if (pcm is null) { other ??= SpeechNote(line); continue; }
+                        if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+                        Made(pcm.Length);
+                        yield return pcm;
+                    }
+                    if (chunks == 0) Log.Debug($"ai {c.Provider.Id}: voice came back without audio after {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms{(other is null ? "" : $" ({other})")}");
+                }
+                else if (kind.Contains("json") && !eleven)
+                {
+                    string all;
+                    try { all = await new StreamReader(stream).ReadToEndAsync(cts.Token); }
                     catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
-                    if (n == 0) break;
-                    n += held;
-                    var even = n & ~1;
-                    held = n - even;
-                    if (even == 0) continue;
-                    if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
-                    var piece = buffer[..even];
-                    if (held > 0) buffer[0] = buffer[even];
-                    yield return piece;
+                    byte[] wav;
+                    try { wav = Convert.FromBase64String(JsonNode.Parse(all)?["audio"]?.GetValue<string>() ?? throw new LingException(LingException.Kind.Parse)); }
+                    catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { throw new LingException(LingException.Kind.Parse); }
+                    Log.Debug($"ai {c.Provider.Id}: Speak audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+                    var whole = PcmFromWav(wav);
+                    Made(whole.Length);
+                    yield return whole;
+                }
+                else
+                {
+                    // Raw PCM: handed on in 0.1 s pieces at 24 kHz, so playback starts early. A read can
+                    // end mid-sample (OpenRouter's does): the odd byte waits for the next read, or every
+                    // sample after it would be split across two pieces.
+                    var buffer = new byte[4800];
+                    int held = 0;
+                    while (true)
+                    {
+                        int n;
+                        try { n = await stream.ReadAsync(buffer.AsMemory(held), cts.Token); }
+                        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new LingException(LingException.Kind.Timeout); }
+                        if (n == 0) break;
+                        n += held;
+                        var even = n & ~1;
+                        held = n - even;
+                        if (even == 0) continue;
+                        if (chunks++ == 0) Log.Debug($"ai {c.Provider.Id}: Speak first audio {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+                        var piece = buffer[..even];
+                        if (held > 0) buffer[0] = buffer[even];
+                        Made(piece.Length);
+                        yield return piece;
+                    }
                 }
             }
+        }
+        finally
+        {
+            // 24 kHz mono 16-bit: 48,000 bytes a second. A sentence cut short still cost what it made.
+            if (made > 0) UsageMeter.Shared?.Voice(c.Provider.Id, c.VoiceModel ?? "", text.Length, made / 48000.0, first);
         }
     }
 

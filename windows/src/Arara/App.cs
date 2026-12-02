@@ -200,7 +200,7 @@ sealed class Controller
         Vault = new VaultBase(() => Settings.VaultOn && VaultBase.Root(Settings.VaultFolder, Settings.ExportFolder) is { } root
             ? new VaultSource(root, [.. Settings.VaultFolders], [.. Settings.VaultSkip], Settings.ExportFolder, AnswersFolder) : null);
         Suggest = new SuggestEngine(
-            (prefix, conversation, cancel) => Services.Suggest.Race(async c => (Json: await c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel), By: (string?)c.Provider.Id),
+            (prefix, conversation, cancel) => Services.Suggest.Race(async c => (Json: await c.Chat(prefix, conversation, Priority.Translate, json: true, maxTokens: SuggestEngine.Tokens, timeout: SuggestEngine.Timeout - 0.5, cancel: cancel, step: "sugestões"), By: (string?)c.Provider.Id),
                 _ => SuggestEngine.Hedge, r => SuggestPrompt.Parse(r.Json, 0) is not null, cancel),
             () => File.Exists(SuggestEngine.ProfileFile) ? File.ReadAllText(SuggestEngine.ProfileFile) : null,
             notes: Vault.Notes);
@@ -225,7 +225,7 @@ sealed class Controller
         // Spec 013: a name heard in an introduction is written as the meeting lists it ("Maria" →
         // "Maria Silva").
         Namer = new SpeakerNamer(
-            (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel),
+            (rules, line, cancel) => Services.Suggest.Race(c => c.Chat(rules, line, Priority.Notes, json: true, maxTokens: SpeakerNamer.Tokens, timeout: SpeakerNamer.Timeout - 0.5, cancel: cancel, step: "nomes"),
                 _ => SpeakerNamer.Timeout / 2, json => json.Contains('{'), cancel),
             (call, voice, name, line) => Store.GuessVoice(call, voice, MeetingPeople.Match(name, Store.Read(call, s => s.Participants?.ToList()) ?? []) ?? name, line, said: name));
         Store.Words += id =>
@@ -261,6 +261,20 @@ sealed class Controller
         FolderExport.Changed += () => { Changed(); Dispatch.BeginInvoke(() => OpenSettings?.ExportChanged()); };
         Store.Saved += id => Dispatch.BeginInvoke(() => FolderExport.Saved(id));
         Notes.FinalDone += id => Dispatch.BeginInvoke(() => FolderExport.Settled(id));
+        // Spec 024: a meeting is counted from when it is heard until its final notes are written.
+        UsageMeter.Shared = Meter;
+        Notes.FinalDone += id => { if (Meter.Close(id) is { } u) Store.SetUsage(id, u); };
+    }
+
+    public readonly UsageMeter Meter = new();
+
+    /// Who hears and who suggests first: a call another service answered was the reserve's.
+    Dictionary<string, string> Principals()
+    {
+        var p = new Dictionary<string, string>();
+        if (Services.Hear.Chain() is [var hear, ..]) p["ouvir"] = hear.Provider.Id;
+        if (Services.Suggest.Chain() is [var suggest, ..]) p["sugestões"] = suggest.Provider.Id;
+        return p;
     }
 
     public void Launch()
@@ -764,6 +778,7 @@ sealed class Controller
         meetingSeen = default;
         Listen.Start(source, room: source is GatedSource);
         if (ActivePrep is { } prep && Listen.SessionId is { } sid) Store.SetPrep(sid, prep);
+        if (Listen.SessionId is { } metered && Meter.Open(metered, Principals()) is { } before) Store.SetUsage(before.Id, before.Usage);
         if (Settings.HearsBoth && source is SystemAudioTap) StartRoomSide();
         ShowNotes();
     }
@@ -790,6 +805,8 @@ sealed class Controller
         await StopRoomSide();
         roomSources.Clear();
         await Listen.Stop(endedAt);
+        // Kept now too: the final notes may never finish (no key, the app quit).
+        if (id is not null && Meter.Snapshot(id) is { } spent) Store.SetUsage(id, spent);
         if (id is not null) FolderExport.Ended(id);
         Changed();
         if (id is not null) _ = TellWhenNotesReady(id);

@@ -159,6 +159,9 @@ public sealed class SessionStore
     }
 
     /// Fork (spec 015): the preparation in use while the meeting is heard; the last one wins.
+    /// Spec 024: what the meeting spent with the AI services, as counted so far.
+    public void SetUsage(string id, MeetingUsage u) => Mutate(id, s => s.Usage = u);
+
     public void SetPrep(string id, InterviewPrep p)
     {
         if (Read(id, s => s.Prep is { } now && now.Id == p.Id) == true) return;
