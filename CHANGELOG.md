@@ -2,6 +2,10 @@
 
 Uma seção por versão, a mais nova primeiro.
 
+## Próxima versão (ainda não lançada)
+
+- Licença: a autorização também pode ser pedida por mensagem direta no Instagram (@iaexplicadaoficial), além do GitHub. O README e o manual dizem o mesmo.
+
 ## 0.1.0 (03/12/2026)
 
 Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](README.md#agradecimentos)).
