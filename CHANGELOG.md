@@ -2,7 +2,7 @@
 
 Uma seção por versão, a mais nova primeiro.
 
-## 0.1.0 (ainda não lançada)
+## 0.1.0 (03/12/2026)
 
 Primeira versão do Arara, feita sobre o Cicada v1.10.1 (veja [Agradecimentos](README.md#agradecimentos)).
 
