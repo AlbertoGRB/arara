@@ -543,7 +543,7 @@ O Arara foi desenvolvido por **Alberto Gabriel** ([github.com/AlbertoGRB](https:
 
 **Licença.** O Arara tem licença fechada, a Licença do Arara:
 - sem pedir, dá para ler o código;
-- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do autor, pedida pelo GitHub;
+- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do autor, pedida pelo GitHub ou por mensagem direta no Instagram (@iaexplicadaoficial);
 - quem recebe autorização conta o que vai fazer e envia as mudanças que fizer no código. Gravações, transcrições, notas e chaves de quem usa nunca entram nisso.
 
 **Agradecimentos.** Ao **wquguru**, por publicar o **Cicada** ([github.com/wquguru/cicada](https://github.com/wquguru/cicada)) como código aberto. O Arara é baseado nele: a captura do som do Windows, a legenda, a interpretação pelo VB-Cable, a identificação das vozes e boa parte da interface vêm do Cicada. Essas partes continuam sob a Licença Apache 2.0.

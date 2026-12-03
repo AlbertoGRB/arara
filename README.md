@@ -12,6 +12,8 @@ O Arara escuta a chamada, mostra em português o que a outra pessoa diz e, quand
 
 Desenvolvido por Alberto Gabriel sobre o [Cicada](https://github.com/wquguru/cicada), de wquguru (veja [Agradecimentos](#agradecimentos)). O uso precisa de autorização: veja [Licença](#licença).
 
+Vídeos sobre o Arara e os meus outros projetos, explicados para quem não é da área: [@iaexplicadaoficial](https://www.instagram.com/iaexplicadaoficial/), no Instagram.
+
 <p align="center">
   <img src="docs/demonstracao.gif" width="566" alt="A janela da chamada do Arara durante uma entrevista em inglês. A legenda mostra a pergunta da entrevistadora traduzida para o português, e logo abaixo aparece a sugestão de resposta, montada com as notas da candidata. Em seguida, ela segura Ctrl direito e fala em português; as barrinhas acompanham a voz, e a frase sai traduzida para o inglês e é enviada à reunião.">
 </p>
@@ -126,7 +128,7 @@ O modelo de voz é o WeSpeaker ResNet34-LM (CC BY 4.0). Veja o [NOTICE](NOTICE).
 
 O Arara tem licença fechada, a [Licença do Arara](LICENSE):
 - sem pedir, dá para ler o código;
-- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do Alberto Gabriel, pedida pelo [GitHub](https://github.com/AlbertoGRB);
+- para instalar, rodar, copiar, modificar, distribuir ou usar partes dele, é preciso autorização por escrito do Alberto Gabriel, pedida pelo [GitHub](https://github.com/AlbertoGRB) ou por mensagem direta no Instagram ([@iaexplicadaoficial](https://www.instagram.com/iaexplicadaoficial/));
 - quem recebe autorização conta o que vai fazer e envia as mudanças que fizer no código. Gravações, transcrições, notas e chaves de quem usa nunca entram nisso.
 
 As partes que vieram do Cicada continuam sob a [Licença Apache 2.0](LICENSE-APACHE), e o próprio Cicada segue livre no repositório dele.
