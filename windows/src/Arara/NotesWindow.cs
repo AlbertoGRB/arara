@@ -10,7 +10,8 @@ namespace Arara.App;
 
 /// Fork (spec 015): the call window, one window for the whole call. From the top: the call line
 /// (011), the time and the buttons, the interview in use (014), the meeting's notices, who speaks
-/// now, the suggested answer in sentences, and Resumo / Transcrição folded along the bottom.
+/// now, the suggested answer in sentences, and Resumo / Transcrição (and the job's Roteiro, spec 027)
+/// folded along the bottom.
 /// `bar`: the subtitle bar instead, shown along the bottom of the screen as well when chosen.
 /// Like the Mac's panel it never takes focus (the user keeps typing in their meeting app). It shows
 /// in screenshots and screen sharing like any window, and says so: nothing of the call is hidden.
@@ -30,6 +31,12 @@ sealed class NotesWindow : Window
     string tab = "transcript";
     /// Resumo / Transcrição open (spec 015: folded by default) and the suggestion's technical line.
     bool open, details;
+    /// Spec 027: the roadmap's topic opened by a click, by its title; "" when one was closed by a
+    /// click; null follows the question. `focusSeen`: the question's topic the last render showed.
+    string? opened, focusSeen, panelSeen;
+    /// The roadmap scrolls to the question's topic when that topic changes or the tab opens.
+    bool jumpToFocus;
+    Border? focusCard;
     bool renderQueued, placedSubtitles;
     // Rebuilt only when what they show changes, so a click never lands on a button that a
     // re-render just replaced; the clock, the call line and the countdown are text updated in place.
@@ -77,7 +84,8 @@ sealed class NotesWindow : Window
 
     bool Subtitles => bar;
 
-    /// The call window along the right edge, the subtitle bar along the bottom, on the primary work area.
+    /// The call window along the edge and as wide as Configurações says (spec 027: the right one by
+    /// default), the subtitle bar along the bottom, on the primary work area.
     public void Place()
     {
         var area = SystemParameters.WorkArea;
@@ -90,9 +98,9 @@ sealed class NotesWindow : Window
         }
         else
         {
-            SizeToContent = SizeToContent.Manual; MinHeight = 480; MinWidth = 400;
-            Width = 480 + 2 * Ui.ShadowRoom; Height = Math.Min(900, area.Height - 32) + 2 * Ui.ShadowRoom;
-            Left = area.Right - Width - 16 + Ui.ShadowRoom; Top = area.Top + 16 - Ui.ShadowRoom;
+            SizeToContent = SizeToContent.Manual; MinHeight = 480; MinWidth = CallWindowLayout.MinWidth;
+            var box = CallWindowLayout.Place(area.Left, area.Top, area.Width, area.Height, app.Settings.CallSide, app.Settings.CallWidth, Ui.ShadowRoom);
+            Width = box.Width; Height = box.Height; Left = box.Left; Top = box.Top;
         }
     }
 
@@ -104,10 +112,11 @@ sealed class NotesWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { renderQueued = false; Render(); });
     }
 
-    /// Dev pipe and the folded panel's link: "transcript" or "notes" opens that tab, "closed" folds.
+    /// Dev pipe and the folded panel's link: "transcript", "notes" or "prep" (the roadmap, spec 027)
+    /// opens that tab, "closed" folds.
     public void SetPanel(string how)
     {
-        if (how is "transcript" or "notes") { tab = how; open = true; }
+        if (how is "transcript" or "notes" or "prep") { tab = how; open = true; }
         else open = false;
         Render();
     }
@@ -202,8 +211,15 @@ sealed class NotesWindow : Window
         if (Subtitles) { live.Content = SubtitleLine(); return; }
         if (!app.Listen.Listening) { callBar.Background = Palette.Line; callText.Text = ""; }
         callText.Visibility = callText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var jk = app.ActivePrep?.Name;
-        if (jk != jobKey) { jobKey = jk; job.Content = JobChip(jk); }
+        // Spec 027: the roadmap of the interview in use, and the topic of the last question.
+        IReadOnlyList<RoadTopic> road = app.ActivePrep is { } prep ? PrepWork.Roadmap(prep) : [];
+        var focus = road.Count > 0 && app.Suggest.Current is { } last ? PrepWork.Focus(road, last.Heard, last.QuestionPt) : -1;
+        var focusTitle = focus >= 0 ? road[focus].Title : null;
+        // A new question's topic opens by itself, whatever was clicked before.
+        if (focusTitle != focusSeen) { focusSeen = focusTitle; opened = null; jumpToFocus = true; }
+        if (road.Count == 0 && tab == "prep") tab = "transcript";
+        var jk = $"{app.ActivePrep?.Name}|{focusTitle}";
+        if (jk != jobKey) { jobKey = jk; job.Content = JobChip(app.ActivePrep?.Name, focusTitle); }
         var ek = !app.Listen.Listening ? null : app.ConfirmingEnd ? "confirm" : app.Ending is { } p ? p.Reason.ToString() : null;
         if (ek != endingKey) { endingKey = ek; ending.Content = EndingStrip(); }
         var bk = $"{app.Listen.Problem}|{app.Listen.ProblemStatus}|{(app.Listen.Listening && app.Notes.Status is NotesEngine.State.Failed or NotesEngine.State.RateLimited or NotesEngine.State.Unreachable or NotesEngine.State.Updating ? app.Notes.Status : null)}|{app.Ling.Health.Failure?.Why}|{app.Settings.AiProvider}|{app.CanSwitchToLing}|{app.Translator.GoogleOff && app.Translator.SentencesUntranslated}";
@@ -216,20 +232,26 @@ sealed class NotesWindow : Window
         live.Content = LiveCard();
         RenderSuggestion();
         var count = app.Listen.SessionId is { } sid ? app.Store.Get(sid)?.Lines.Count ?? 0 : 0;
-        if ($"{tab}|{count}|{open}" != tabsKey) { tabsKey = $"{tab}|{count}|{open}"; tabs.Content = TabRow(count); }
+        if ($"{tab}|{count}|{open}|{road.Count}" != tabsKey) { tabsKey = $"{tab}|{count}|{open}|{road.Count}"; tabs.Content = TabRow(count, road.Count); }
         if (footer.Content is null) footer.Content = Footer();
-        peek.Text = Peek();
+        peek.Text = Peek(road, focus);
         peek.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
         scroll.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         panelRow.Height = open ? new GridLength(0.75, GridUnitType.Star) : GridLength.Auto;
         panelRow.MaxHeight = open ? 300 : double.PositiveInfinity;
         soundBars.Clear();
-        if (!open) { scroll.Content = null; return; }
+        if (!open) { scroll.Content = null; panelSeen = null; return; }
+        if (tab != panelSeen) { panelSeen = tab; jumpToFocus = true; }
         var atBottom = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
         var offset = scroll.VerticalOffset;
-        scroll.Content = tab == "transcript" ? Transcript() : NotesBody();
+        scroll.Content = tab switch { "transcript" => Transcript(), "prep" => RoadBody(road, focus), _ => NotesBody() };
         // The transcript follows new lines while the reader is at its end; otherwise nothing jumps.
         if (tab == "transcript" && atBottom) scroll.ScrollToEnd(); else scroll.ScrollToVerticalOffset(offset);
+        if (tab == "prep" && jumpToFocus && focusCard is { } card)
+        {
+            jumpToFocus = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => card.BringIntoView());
+        }
     }
 
     // MARK: The call window
@@ -339,14 +361,28 @@ sealed class NotesWindow : Window
         return b;
     }
 
-    /// Spec 014: the interview the suggestion knows about, as a quiet chip.
-    FrameworkElement? JobChip(string? name)
+    /// Spec 014: the interview the suggestion knows about, as a quiet chip. Spec 027: with the
+    /// roadmap's topic of the last question, and a click opens the roadmap.
+    FrameworkElement? JobChip(string? name, string? focus)
     {
         if (name is null) return null;
         var text = Ui.Text($"Entrevista preparada: {name}", 12, Palette.Body, wrap: false);
         text.TextTrimming = TextTrimming.CharacterEllipsis;
-        text.ToolTip = text.Text;
-        return new Border { Background = Palette.Subtle, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 14, 10), HorizontalAlignment = HorizontalAlignment.Left, Child = text };
+        var said = focus is null ? text.Text : $"{text.Text}\nAgora: {focus}";
+        FrameworkElement inside = text;
+        if (focus is not null)
+        {
+            // The topic on its own line: after the company and the role it would be cut.
+            var now = Ui.Text($"Agora: {focus}", 12, Palette.AccentText, FontWeights.SemiBold, wrap: false);
+            now.TextTrimming = TextTrimming.CharacterEllipsis;
+            inside = Ui.Stack(1, text, now);
+        }
+        inside.ToolTip = said + "\nClique para ver o roteiro da vaga.";
+        var chip = new Border { Background = Palette.Subtle, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(14, 0, 14, 10), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand, Child = inside };
+        // Down, and handled: the window drags from a press nobody took.
+        chip.MouseLeftButtonDown += (_, e) => { e.Handled = true; SetPanel("prep"); };
+        System.Windows.Automation.AutomationProperties.SetName(chip, said.Replace("\n", ". ") + ". Abrir o roteiro da vaga");
+        return chip;
     }
 
     /// What needs the user: the AI service failing.
@@ -519,9 +555,10 @@ sealed class NotesWindow : Window
         var hk = $"{word}|{asked}|{again}|{failed}|{note}|{app.SuggestKeyReady}";
         if (hk != headKey) { headKey = hk; suggestHead.Content = SuggestHead(word, bg, fg, asked, again, failed, note); }
         var answer = c?.Answer ?? "";
+        var size = Math.Clamp(app.Settings.AnswerSize, 14, 22);
         // A new answer starts at its top; the same one keeps its place while the rest changes.
-        var ak = answer.Length > 0 ? answer : $"|{s.Status}|{app.Listen.Listening}";
-        if (ak != answerKey) { answerKey = ak; answerScroll.Content = AnswerBody(answer, s.Status); answerScroll.ScrollToTop(); }
+        var ak = (answer.Length > 0 ? $"{answer}|{c?.AnswerPt}" : $"|{s.Status}|{app.Listen.Listening}") + $"|{size}";
+        if (ak != answerKey) { answerKey = ak; answerScroll.Content = AnswerBody(answer, c?.AnswerPt, s.Status, size); answerScroll.ScrollToTop(); }
         var said = Details(s, c);
         var fk = $"{details}|{said}";
         if (fk != footKey) { footKey = fk; suggestFoot.Content = SuggestFoot(said); }
@@ -567,8 +604,9 @@ sealed class NotesWindow : Window
     }
 
     /// Spec 015: the whole answer (008) in sentences, one under the other. Only the screen splits
-    /// it: the text the AI sent is the same.
-    FrameworkElement AnswerBody(string answer, SuggestEngine.State status)
+    /// it: the text the AI sent is the same. Spec 027: at the size Configurações says, and, when the
+    /// answer is in the call's language, the same in Portuguese below it, smaller.
+    FrameworkElement AnswerBody(string answer, string? answerPt, SuggestEngine.State status, int size)
     {
         var body = new StackPanel();
         var sentences = CallWindowText.Sentences(answer);
@@ -586,10 +624,20 @@ sealed class NotesWindow : Window
         }
         foreach (var sentence in sentences)
         {
-            var t = Ui.Text(sentence, 16, Palette.Ink);
-            t.LineHeight = 25;
+            var t = Ui.Text(sentence, size, Palette.Ink);
+            t.LineHeight = size + 9;
             t.Margin = new Thickness(0, 0, 0, 12);
             body.Children.Add(t);
+        }
+        if (answerPt is { Length: > 0 } && answerPt != answer)
+        {
+            var pt = Ui.Text(answerPt, Math.Max(13, size - 3), Palette.Body);
+            pt.LineHeight = Math.Max(13, size - 3) + 7;
+            body.Children.Add(new Border
+            {
+                Background = Palette.Subtle, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 0, 0, 10),
+                Child = Ui.Stack(4, Ui.Text("Em português", 12, Palette.Secondary, FontWeights.SemiBold), pt),
+            });
         }
         return body;
     }
@@ -649,23 +697,29 @@ sealed class NotesWindow : Window
         return new Border { BorderBrush = Palette.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 0, 14, 0), Child = dock };
     }
 
-    FrameworkElement TabRow(int count)
+    /// Resumo and Transcrição, and Roteiro (spec 027) while an interview with a roadmap is in use.
+    FrameworkElement TabRow(int count, int topics)
     {
         var row = new DockPanel();
         var label = Ui.Text(open ? "Recolher" : "Mostrar", 13, Palette.Secondary, wrap: false);
         var toggle = Pressable(label, () => SetPanel(open ? "closed" : tab));
         toggle.VerticalAlignment = VerticalAlignment.Center;
-        System.Windows.Automation.AutomationProperties.SetName(toggle, open ? "Recolher o resumo e a transcrição" : "Mostrar o resumo e a transcrição");
+        System.Windows.Automation.AutomationProperties.SetName(toggle, open ? "Recolher o painel" : "Mostrar o painel");
         DockPanel.SetDock(toggle, Dock.Right);
         row.Children.Add(toggle);
         // A tab opens the panel on it.
-        row.Children.Add(Ui.Tabs([("notes", "Resumo"), ("transcript", count > 0 ? $"Transcrição {count}" : "Transcrição")], tab, SetPanel, size: 14));
+        (string, string)[] all = [("notes", "Resumo"), ("transcript", count > 0 ? $"Transcrição {count}" : "Transcrição")];
+        if (topics > 0) all = [.. all, ("prep", "Roteiro")];
+        row.Children.Add(Ui.Tabs(all, tab, SetPanel, size: 14));
         return row;
     }
 
-    /// The folded panel's one line: the last sentence with who said it, or the topic being discussed.
-    string Peek()
+    /// The folded panel's one line: the last sentence with who said it, the topic being discussed,
+    /// or the roadmap's topic of the last question.
+    string Peek(IReadOnlyList<RoadTopic> road, int focus)
     {
+        if (tab == "prep")
+            return focus >= 0 ? $"Agora: {road[focus].Title}" : $"{road.Count} tópicos da vaga · o da pergunta fica em destaque";
         if (tab == "notes")
         {
             var notes = app.Notes.Notes;
@@ -688,6 +742,48 @@ sealed class NotesWindow : Window
         if (app.Notes.NextUpdate is { } next && app.Listen.Listening)
             return LF("%@ 秒后更新", Math.Max(1, (int)Math.Ceiling((next - DateTime.UtcNow).TotalSeconds)));
         return null;
+    }
+
+    /// Spec 027: the job's roadmap, one card a topic: what it is, its title, and "agora" on the topic
+    /// of the last question. A click opens a topic's detail (how the notes meet it, the draft, what
+    /// to study) and a second click closes it; with none clicked, the question's topic is the open one.
+    FrameworkElement RoadBody(IReadOnlyList<RoadTopic> road, int focus)
+    {
+        var body = new StackPanel();
+        focusCard = null;
+        // "" after closing one by a click: none open, not even the question's.
+        var shown = road.FirstOrDefault(t => t.Title == opened) ?? (opened is null && focus >= 0 ? road[focus] : null);
+        for (int i = 0; i < road.Count; i++)
+        {
+            var topic = road[i];
+            var now = i == focus;
+            var head = new DockPanel();
+            if (now)
+            {
+                var badge = Ui.Badge("agora", Palette.AccentPale, Palette.AccentText);
+                badge.Margin = new Thickness(8, 0, 0, 0); badge.VerticalAlignment = VerticalAlignment.Top;
+                DockPanel.SetDock(badge, Dock.Right);
+                head.Children.Add(badge);
+            }
+            head.Children.Add(Ui.Text(topic.Title, 14, Palette.Ink, now ? FontWeights.Bold : FontWeights.SemiBold));
+            var stack = new StackPanel { Children = { Ui.Text(topic.Kind, 12, Palette.Secondary, wrap: false), Gap(head, 2, top: true) } };
+            if (ReferenceEquals(topic, shown))
+            {
+                if (topic.Detail.Length > 0) { var d = Ui.Text(topic.Detail, 13, Palette.Body); d.LineHeight = 20; stack.Children.Add(Gap(d, 6, top: true)); }
+                if (topic.Notes.Count > 0) stack.Children.Add(Gap(Ui.Text("Notas: " + string.Join(", ", topic.Notes), 12, Palette.Secondary), 4, top: true));
+            }
+            var card = new Border
+            {
+                Background = now ? Palette.AccentWash : Palette.Subtle, BorderBrush = now ? Palette.AccentFill : Brushes.Transparent, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 9), Margin = new Thickness(0, 0, 0, 8), Cursor = Cursors.Hand, Child = stack,
+            };
+            var title = topic.Title;
+            card.MouseLeftButtonDown += (_, e) => { e.Handled = true; opened = ReferenceEquals(topic, shown) ? "" : title; Render(); };
+            System.Windows.Automation.AutomationProperties.SetName(card, $"{topic.Kind}: {topic.Title}{(now ? ", agora" : "")}");
+            body.Children.Add(card);
+            if (now) focusCard = card;
+        }
+        return body;
     }
 
     FrameworkElement NotesBody()

@@ -23,10 +23,10 @@ Vídeos sobre o Arara e os meus outros projetos, explicados para quem não é da
 ## O que ele faz
 
 - **Ouve qualquer chamada.** Grava o som que o PC toca, menos o próprio app: Meet, Zoom, Teams, Discord, WhatsApp ou um vídeo. Descobre o idioma sozinho e legenda em português.
-- **Sugere a resposta.** Busca no seu perfil e nas suas notas do Obsidian e escreve um parágrafo em primeira pessoa. Quando as notas não cobrem a pergunta, a sugestão sai marcada como "fora do perfil" e diz o que falta, sem inventar experiência.
+- **Sugere a resposta.** Busca no seu perfil e nas suas notas do Obsidian e escreve uma resposta curta em primeira pessoa, em português, no idioma da chamada ou nos dois. Responde também a um pedido longo sem ponto de interrogação, como "fale de um projeto seu". Quando as notas não cobrem a pergunta, a sugestão sai marcada como "fora do perfil" e diz o que falta, sem inventar experiência.
 - **Fala por você em outro idioma.** Segurando a tecla de falar, você fala em português e a tradução sai em voz pelo microfone virtual (VB-Cable), que você escolhe como microfone no app da chamada.
 - **Sabe quem está falando.** Pega o nome quando a pessoa se apresenta, lê a lista de participantes e as legendas do Meet, Teams e Zoom, e aceita correção com um clique.
-- **Prepara a entrevista.** Com a vaga e o nome da empresa, pesquisa a empresa (com as fontes) e monta o mapa do que a vaga pede, perguntas prováveis com rascunho e as lacunas que as suas notas não cobrem.
+- **Prepara a entrevista.** Com a vaga e o nome da empresa, pesquisa a empresa (com as fontes) e monta o mapa do que a vaga pede, perguntas prováveis com rascunho e as lacunas que as suas notas não cobrem. Na chamada, o **Roteiro** da vaga destaca o tópico da pergunta que acabou de chegar.
 - **Treina com você.** Lê em voz alta as perguntas prováveis da preparação, em português ou no idioma da entrevista, grava a sua resposta e mostra, para cada uma, o que a vaga pede que você cobriu, que fatos das suas notas ficaram de fora e quanto tempo levou.
 - **Transforma lacuna em estudo.** A página **Estudar** junta as perguntas que ficaram sem base em todas as chamadas, a mais repetida primeiro. A resposta que você escrever ali, com fatos seus, vira base da próxima sugestão.
 - **Mostra o que cada reunião gastou.** O **Painel** da reunião diz os minutos ouvidos, o texto e a voz, o custo estimado, o tempo de cada etapa, se a reserva respondeu e o que foi para a IA em cada sugestão.
@@ -39,7 +39,7 @@ O Arara funciona às claras:
 - a janela da chamada e o resto do app aparecem no compartilhamento de tela e na barra de tarefas;
 - a voz traduzida é sintética: a principal é uma voz da OpenAI, e a reserva pode ser uma cópia da sua voz feita com IA;
 - a sugestão leva alguns segundos e vem escrita para você ler;
-- ele não pesquisa na internet durante a chamada nem resolve exercício de código: a resposta fica só com o que você escreveu nas suas notas.
+- ele não lê a sua tela, não pesquisa na internet durante a chamada nem resolve exercício de código: a resposta fica só com o que você escreveu nas suas notas.
 
 Use onde as pessoas da chamada sabem que você está usando transcrição e IA.
 

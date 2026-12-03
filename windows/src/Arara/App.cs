@@ -210,6 +210,9 @@ sealed class Controller
         _ = Task.Run(() => { try { Vault.Size(); } catch (Exception e) { Log.Debug($"vault: not read {e.GetType().Name}"); } });
         // Spec 009: each answer stays with the meeting it was asked in, so its file in the vault has it.
         Suggest.CallId = () => Listen.Listening ? Listen.SessionId : null;
+        // Spec 027: the answer's length and language, and continuous interpretation, as Configurações has them.
+        Suggest.Style = () => new AnswerStyle(Settings.AnswerLength, Settings.AnswerLanguage);
+        Suggest.Continuous = () => Settings.Continuous;
         Suggest.Recorded += Store.AddSuggestion;
         Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
         Services.Suggest.Changed += () => Dispatch.BeginInvoke(() => notesWindow?.Refresh());
@@ -1983,6 +1986,15 @@ sealed class Controller
 
     public void CallDetails(bool on) { ShowNotes(); notesWindow!.SetDetails(on); }
 
+    /// Spec 027: the call window's edge, width or answer size changed in Configurações: it moves
+    /// there now, and the answer is drawn again at its size.
+    public void CallWindowChanged()
+    {
+        Settings.Save();
+        notesWindow?.Place();
+        notesWindow?.Refresh();
+    }
+
     public void SetTarget(string target)
     {
         Settings.Target = target;
@@ -2579,11 +2591,13 @@ static class DebugServer
                 }
                 if (arg.StartsWith("suggest "))
                 {
-                    var q = arg[8..].Replace("\\n", "\n").Split('|', 3);
-                    app.Suggest.Show(new Suggestion(q[0].Trim(), q.Length > 1 ? q[1].Trim() : "", false, 1.6, By: q.Length > 2 ? q[2].Trim() : app.Settings.SuggestMain), notesUsed: 3);
+                    // Spec 027: a fourth part is the answer in Portuguese, under one in the call's language.
+                    var q = arg[8..].Replace("\\n", "\n").Split('|', 4);
+                    app.Suggest.Show(new Suggestion(q[0].Trim(), q.Length > 1 ? q[1].Trim() : "", false, 1.6, By: q.Length > 2 && q[2].Trim().Length > 0 ? q[2].Trim() : app.Settings.SuggestMain,
+                        AnswerPt: q.Length > 3 ? q[3].Trim() : null), notesUsed: 3);
                     break;
                 }
-                return new JsonObject { ["error"] = "demo on | demo key <id> [reason] | demo suggest <question>|<answer>|<by>" };
+                return new JsonObject { ["error"] = "demo on | demo key <id> [reason] | demo suggest <question>|<answer>|<by>|<answer in Portuguese>" };
             }
             // Fork (spec 020): "theme system|light|dark", as Configurações › Idioma sets it.
             case "theme":

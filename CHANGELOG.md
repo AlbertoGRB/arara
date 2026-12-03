@@ -5,6 +5,10 @@ Uma seção por versão, a mais nova primeiro.
 ## Próxima versão (ainda não lançada)
 
 - Licença: a autorização também pode ser pedida por mensagem direta no Instagram (@iaexplicadaoficial), além do GitHub. O README e o manual dizem o mesmo.
+- Roteiro da vaga na janela da chamada: com uma entrevista preparada em uso, a aba **Roteiro** lista os requisitos, as perguntas prováveis, as lacunas e a empresa, e o tópico da última pergunta fica em destaque ("agora"), com a lista rolando até ele. O selo "Entrevista preparada" mostra o tópico e abre o Roteiro. O tópico é achado no próprio PC, pelas palavras da pergunta.
+- Janela da chamada configurável em **Configurações › Ao ouvir**: na borda direita ou esquerda, de 400 a 640 de largura, e o tamanho do texto da resposta.
+- Resposta curta por padrão (2 a 3 frases), ou completa (4 a 6), em português, no idioma da chamada ou nos dois. Em qualquer escolha, só com os fatos do perfil e das notas.
+- Interpretação contínua (ligada por padrão): um pedido longo sem ponto de interrogação, como "fale de um projeto seu", também recebe sugestão quando a pessoa para de falar.
 
 ## 0.1.0 (03/12/2026)
 

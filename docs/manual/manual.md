@@ -11,7 +11,7 @@ O Arara é um copiloto de conversa para Windows. Ele ajuda em chamadas em outro 
 ### O que ele faz
 
 - **Ouve a chamada.** Pega o som que o PC toca (Meet, Zoom, Teams, Discord, WhatsApp, Slack ou um vídeo), descobre o idioma sozinho e mostra em português o que a outra pessoa disse.
-- **Sugere a resposta.** Quando a outra pessoa termina uma pergunta, o Arara monta uma resposta curta só com fatos que você escreveu no seu perfil e nas suas notas.
+- **Sugere a resposta.** Quando a outra pessoa termina uma pergunta (ou um pedido longo, como "fale de um projeto seu"), o Arara monta uma resposta curta, em português ou no idioma da chamada, só com fatos que você escreveu no seu perfil e nas suas notas.
 - **Fala por você em outro idioma.** Você segura uma tecla (Ctrl direito), fala em português, e a chamada ouve a sua fala traduzida, em voz, cerca de 2 segundos depois de você soltar.
 - **Prepara a entrevista.** Antes da chamada, pesquisa a empresa, liga cada requisito da vaga aos seus projetos e escreve rascunhos das perguntas prováveis.
 - **Guarda cada reunião.** Transcrição, resumo, as sugestões e as perguntas que ficaram sem resposta nas suas notas, numa pasta que o Obsidian lê.
@@ -21,7 +21,7 @@ O Arara é um copiloto de conversa para Windows. Ele ajuda em chamadas em outro 
 O Arara funciona às claras:
 - a janela da chamada e o resto do app aparecem quando você compartilha a tela e ficam na barra de tarefas; não existe modo invisível;
 - a voz traduzida é uma voz de IA, não a sua (a não ser que você grave a sua, no capítulo 10);
-- ele não pesquisa na internet durante a chamada e não resolve exercícios de código;
+- ele não lê a sua tela, não pesquisa na internet durante a chamada e não resolve exercícios de código;
 - ele não inventa experiência: quando as suas notas não cobrem a pergunta, a sugestão diz isso e a pergunta vai para a lista de "Perguntas sem base".
 
 ### Uso responsável
@@ -321,7 +321,7 @@ O Arara:
 3. escreve as **Perguntas** prováveis, com um rascunho de resposta feito só com os seus fatos;
 4. lista as **Lacunas**: o que a vaga pede e as suas notas não cobrem.
 
-Depois, clique em **Usar nesta entrevista**. Durante a chamada, a sugestão passa a conhecer a empresa, o cargo e os requisitos, e a janela da chamada mostra "Entrevista preparada". Os rascunhos ficam só na nota da preparação. **Parar de usar** desliga.
+Depois, clique em **Usar nesta entrevista**. Durante a chamada, a sugestão passa a conhecer a empresa, o cargo e os requisitos, e a janela da chamada mostra "Entrevista preparada" e o **Roteiro** da vaga (capítulo 9). Os rascunhos ficam só na nota da preparação. **Parar de usar** desliga.
 
 Nada é pesquisado durante a chamada: a pesquisa acontece só aqui, antes.
 
@@ -354,12 +354,34 @@ Ela abre sozinha quando o Arara começa a ouvir:
 - **Sugestão**: quando a pessoa termina uma pergunta, aparece a resposta sugerida, com a pergunta em cima. **Sugerir de novo** (ou **F9**) pede outra;
 - **Detalhes** mostra de onde saiu a sugestão;
 - **Resumo** e **Transcrição**, embaixo, com tudo o que foi dito;
+- **Roteiro**, também embaixo, quando há uma entrevista preparada em uso (veja abaixo);
 - **Ligar microfone** inclui na transcrição quem está na mesma sala que você (reunião presencial ou híbrida);
 - **Encerrar** termina e guarda a reunião.
 
 ![A janela da chamada: legenda, sugestão e transcrição](img/chamada.png)
 
 O rodapé lembra: **a janela aparece quando você compartilha a tela**. Se for compartilhar, minimize-a (o traço no canto) ou esconda-a pelo ícone da bandeja.
+
+A janela fica de pé, na borda direita da tela. Em **Configurações › Ao ouvir** dá para levá-la para a esquerda, deixá-la mais larga (de 400 a 640) e aumentar o texto da resposta.
+
+### O Roteiro da vaga
+
+Com uma entrevista preparada em uso (capítulo 8), a aba **Roteiro** lista, na ordem, os requisitos da vaga (com "forte" ou "parcial"), as perguntas prováveis, as lacunas e a empresa. Quando chega uma pergunta, o tópico dela fica em destaque, com o selo **agora**, e a lista rola até ele; o selo "Entrevista preparada", no alto, mostra **Agora:** e o nome do tópico. Clicar no selo abre o Roteiro.
+
+![O Roteiro: o tópico da pergunta em destaque, com a resposta no idioma da chamada e em português](img/roteiro.png)
+
+O tópico aberto mostra como as suas notas cobrem o requisito, o rascunho da pergunta ou o que estudar na lacuna. Clique em outro tópico para abri-lo; clique de novo para fechar. Na próxima pergunta, o tópico dela abre sozinho.
+
+O Arara acha o tópico comparando as palavras da pergunta com as do Roteiro, no próprio PC: o Roteiro não vai para a IA na hora da sugestão.
+
+### A resposta sugerida
+
+Em **Configurações › Ao ouvir**:
+- **Tamanho da resposta**: **Curta** (2 a 3 frases, o padrão) ou **Completa** (4 a 6 frases);
+- **Idioma da resposta**: **Português** (o padrão), **Idioma da chamada** (a resposta já sai em inglês, por exemplo) ou **Os dois** (no idioma da chamada e, embaixo, em português, para conferir);
+- **Interpretação contínua** (ligada por padrão): a sugestão aparece também quando a pessoa faz um pedido longo sem ponto de interrogação, como "fale de um projeto de que você se orgulha", logo que ela para de falar. Desligada, só uma pergunta ou o **F9** pedem sugestão.
+
+Em qualquer escolha, a resposta usa só os fatos do seu perfil e das suas notas. Quando eles não cobrem a pergunta, a sugestão diz isso, como antes.
 
 ### O ícone da bandeja
 
@@ -381,7 +403,7 @@ O Arara encerra sozinho quando o app da reunião larga o microfone, ou depois de
 
 - **Configurações › Idioma e tema**: para qual idioma traduzir, o idioma do resumo, o idioma do app e o tema. O tema pode ser **Igual ao Windows**, **Claro** ou **Escuro**, e também fica no pé do menu à esquerda. Escolhido durante uma chamada, ele muda quando a chamada acaba.
 - **Configurações › Lista de palavras**: nomes, siglas e termos técnicos que o Arara deve escrever do jeito certo.
-- **Configurações › Ao ouvir**: a barra de legendas embaixo da tela, o tamanho do texto e o atalho de começar e parar.
+- **Configurações › Ao ouvir**: a barra de legendas embaixo da tela, o tamanho do texto e o atalho de começar e parar; o lado e a largura da janela da chamada e o tamanho do texto da resposta; o tamanho e o idioma da resposta e a interpretação contínua.
 
 ## 10. Interpretação: falar no outro idioma
 

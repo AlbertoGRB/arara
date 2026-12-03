@@ -47,3 +47,20 @@ public static class CallWindowText
     /// The call line (011) without its clock: the window's header shows the time on its own.
     public static string CallLabel(string line) => Clock.Replace(line, "");
 }
+
+/// Spec 027: where the call window goes on the work area: along the right edge (as before) or the
+/// left one, as wide as chosen. `shadow` is the room the window keeps around its card for the shadow.
+public static class CallWindowLayout
+{
+    public const int MinWidth = 400, MaxWidth = 640, DefaultWidth = 480;
+
+    public readonly record struct Box(double Left, double Top, double Width, double Height);
+
+    public static Box Place(double areaLeft, double areaTop, double areaWidth, double areaHeight, string side, int width, double shadow)
+    {
+        var w = Math.Clamp(width, MinWidth, MaxWidth) + 2 * shadow;
+        var h = Math.Min(900, areaHeight - 32) + 2 * shadow;
+        var left = side == "left" ? areaLeft + 16 - shadow : areaLeft + areaWidth - w - 16 + shadow;
+        return new Box(left, areaTop + 16 - shadow, w, h);
+    }
+}

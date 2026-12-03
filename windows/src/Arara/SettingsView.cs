@@ -116,7 +116,8 @@ sealed partial class SettingsView : Border
             // Fork (spec 015): the call window always shows; the bar comes along with it.
             Card(Icons.Subtitles, "Barra de legendas", "Embaixo da tela, junto com a janela da chamada", Ui.Switch(app.Settings.View == "subtitles", v => app.SetView(v ? "subtitles" : "notes"), "Barra de legendas")),
             Card(null, L("字幕文字大小"), null, size),
-            Card(Icons.Keyboard, L("开始或结束"), app.HotkeyRegistered ? L("在任何程序里都能按") : L("这个快捷键被别的程序占用了"), Keys(Hotkey.Label))));
+            Card(Icons.Keyboard, L("开始或结束"), app.HotkeyRegistered ? L("在任何程序里都能按") : L("这个快捷键被别的程序占用了"), Keys(Hotkey.Label))),
+            CallWindowCards(), AnswerCards());
         Section(page, "speak", L("同声传译"), SpeakCards().ToArray());
         Section(page, "end", L("结束会议"), EndCards());
         Section(page, "privacy", L("隐私与启动"), [Group(
@@ -220,6 +221,35 @@ sealed partial class SettingsView : Border
         t.Triggers.Add(hover);
         return t;
     }
+
+    /// Spec 027: the call window's edge, width and answer size. It moves as they change.
+    FrameworkElement CallWindowCards()
+    {
+        Slider Sized(double least, double most, double step, int value, string name, Action<int> changed)
+        {
+            var s = new Slider { Minimum = least, Maximum = most, Value = value, Width = 200, IsSnapToTickEnabled = true, TickFrequency = step, SmallChange = step, LargeChange = step, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(s, name);
+            s.ValueChanged += (_, e) => { changed((int)e.NewValue); app.CallWindowChanged(); };
+            return s;
+        }
+        return Group(
+            Card(Icons.Notes, "Lado da janela da chamada", "Ela fica de pé ao longo dessa borda da tela",
+                Ui.Choice([("right", "Direita"), ("left", "Esquerda")], app.Settings.CallSide == "left" ? "left" : "right", v => { app.Settings.CallSide = v; app.CallWindowChanged(); })),
+            Card(null, "Largura da janela da chamada", null,
+                Sized(CallWindowLayout.MinWidth, CallWindowLayout.MaxWidth, 20, Math.Clamp(app.Settings.CallWidth, CallWindowLayout.MinWidth, CallWindowLayout.MaxWidth), "Largura da janela da chamada", v => app.Settings.CallWidth = v)),
+            Card(null, "Tamanho do texto da resposta", null,
+                Sized(14, 22, 1, Math.Clamp(app.Settings.AnswerSize, 14, 22), "Tamanho do texto da resposta", v => app.Settings.AnswerSize = v)));
+    }
+
+    /// Spec 027: the suggested answer's length and language, and continuous interpretation. The
+    /// facts are the profile's and the notes' whichever is chosen.
+    FrameworkElement AnswerCards() => Group(
+        Card(Icons.Bulb, "Tamanho da resposta", "Curta: 2 a 3 frases. Completa: 4 a 6.",
+            Ui.Choice([(AnswerStyle.Short, "Curta"), (AnswerStyle.Full, "Completa")], app.Settings.AnswerLength == AnswerStyle.Full ? AnswerStyle.Full : AnswerStyle.Short, v => { app.Settings.AnswerLength = v; Save(); })),
+        Card(Icons.Globe, "Idioma da resposta", "Em \"Os dois\", a resposta sai no idioma da chamada e, embaixo, em português",
+            Ui.Choice([(AnswerStyle.Pt, "Português"), (AnswerStyle.Call, "Idioma da chamada"), (AnswerStyle.Both, "Os dois")], app.Settings.AnswerLanguage is AnswerStyle.Call or AnswerStyle.Both ? app.Settings.AnswerLanguage : AnswerStyle.Pt, v => { app.Settings.AnswerLanguage = v; Save(); })),
+        Card(Icons.Wave, "Interpretação contínua", "Sugere resposta também a uma fala longa que não é pergunta, quando ela para",
+            Ui.Switch(app.Settings.Continuous, v => { app.Settings.Continuous = v; Save(); }, "Interpretação contínua")));
 
     /// One category's page: only the chosen one is shown, under its name in big type (and, for
     /// 同声传译, its on/off switch beside it).

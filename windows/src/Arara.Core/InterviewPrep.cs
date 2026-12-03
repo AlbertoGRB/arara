@@ -328,7 +328,49 @@ public static class PrepWork
         }
         return b.ToString().TrimEnd();
     }
+
+    /// Spec 027: the job's roadmap in the call window, in the Preparar page's order: the requirements
+    /// with their base and how the notes meet them, the likely questions with their drafts, the gaps
+    /// with what to study, and the company. Only shown on the screen, never sent to the suggestion.
+    public static IReadOnlyList<RoadTopic> Roadmap(InterviewPrep p)
+    {
+        var list = new List<RoadTopic>();
+        void Add(string title, string kind, string detail, IReadOnlyList<string> notes)
+        {
+            if (Cell(title) is { Length: > 0 } t) list.Add(new RoadTopic(t, kind, detail.Trim(), notes));
+        }
+        foreach (var r in p.Requirements) Add(r.Text, $"Requisito · {PrepText.Fit(r.Fit)}", r.How, r.Notes);
+        foreach (var q in p.Questions) Add(q.Question, "Pergunta provável", q.Draft, q.Notes);
+        foreach (var g in p.Gaps) Add(g.Topic, "Lacuna", g.Study, []);
+        if (p.CompanySummary.Trim().Length > 0) Add($"Sobre {p.Company}", "Empresa", PrepText.Plain(p.CompanySummary), []);
+        return list;
+    }
+
+    /// Spec 027: the topic the last question is about, found on the PC (nothing of the prep goes to
+    /// the AI for it): the one sharing the most words (VaultBase.Words, without the ones every
+    /// question has) with the question as heard and in Portuguese; on a tie, the one those words
+    /// cover most. -1 when none shares a word.
+    public static int Focus(IReadOnlyList<RoadTopic> topics, params string?[] asked)
+    {
+        var said = asked.Where(a => !string.IsNullOrWhiteSpace(a)).SelectMany(a => VaultBase.Words(a!)).ToHashSet();
+        if (said.Count == 0) return -1;
+        int best = -1;
+        double bestScore = 0;
+        for (int i = 0; i < topics.Count; i++)
+        {
+            var words = VaultBase.Words(topics[i].Title).ToHashSet();
+            var shared = words.Count(said.Contains);
+            if (shared == 0) continue;
+            var score = shared + (double)shared / words.Count;
+            if (score > bestScore) { best = i; bestScore = score; }
+        }
+        return best;
+    }
 }
+
+/// Spec 027: one topic of the roadmap: its title, what it is ("Requisito · Forte", "Pergunta
+/// provável", "Lacuna", "Empresa"), its detail, and the vault's notes it came from.
+public sealed record RoadTopic(string Title, string Kind, string Detail, IReadOnlyList<string> Notes);
 
 /// Fork (spec 014): makes a preparation. `research(instructions, input, cancel)` looks the company up
 /// (null: no service can search); `ask(system, user, cancel)` writes the map, the questions and the

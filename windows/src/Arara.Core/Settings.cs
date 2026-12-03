@@ -120,6 +120,16 @@ public sealed class AppSettings
     /// The startup notification that VB-Cable holds the speaker was shown (CableDefaults.ShouldNotify);
     /// cleared when a real speaker is back.
     [JsonPropertyName("cableSpeakerNotified")] public bool CableSpeakerNotified { get; set; }
+    /// Spec 027: the call window's edge ("right" or "left"), its width in px (CallWindowLayout keeps
+    /// it between the least and the most), and the suggested answer's text size.
+    [JsonPropertyName("callSide")] public string CallSide { get; set; } = "right";
+    [JsonPropertyName("callWidth")] public int CallWidth { get; set; } = CallWindowLayout.DefaultWidth;
+    [JsonPropertyName("answerSize")] public int AnswerSize { get; set; } = 16;
+    /// Spec 027: the suggested answer, AnswerStyle's "short" or "full", in "pt", "call" or "both".
+    [JsonPropertyName("answerLength")] public string AnswerLength { get; set; } = AnswerStyle.Short;
+    [JsonPropertyName("answerLanguage")] public string AnswerLanguage { get; set; } = AnswerStyle.Pt;
+    /// Spec 027: continuous interpretation (SuggestEngine.Continuous).
+    [JsonPropertyName("continuous")] public bool Continuous { get; set; } = true;
 
     [JsonIgnore] public string TargetCode => Target == "system" ? Languages.FromSystem(CultureInfo.CurrentUICulture.Name) : Target;
     /// The AI service in use, its address and models (what LingClient calls with).
