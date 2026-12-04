@@ -2,7 +2,7 @@
 
 Uma seção por versão, a mais nova primeiro.
 
-## Próxima versão (ainda não lançada)
+## 0.2.0 (04/12/2026)
 
 - Licença: a autorização também pode ser pedida por mensagem direta no Instagram (@iaexplicadaoficial), além do GitHub. O README e o manual dizem o mesmo.
 - Roteiro da vaga na janela da chamada: com uma entrevista preparada em uso, a aba **Roteiro** lista os requisitos, as perguntas prováveis, as lacunas e a empresa, e o tópico da última pergunta fica em destaque ("agora"), com a lista rolando até ele. O selo "Entrevista preparada" mostra o tópico e abre o Roteiro. O tópico é achado no próprio PC, pelas palavras da pergunta.

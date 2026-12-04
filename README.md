@@ -100,7 +100,7 @@ Mais detalhes de desenvolvimento em [windows/README.md](windows/README.md).
 
 ## Estado
 
-Versão 0.1.0, testada por mim no meu próprio PC. Ainda falta ver numa chamada real:
+Versão 0.2.0, testada por mim no meu próprio PC. Ainda falta ver numa chamada real:
 - se os nomes lidos das legendas do Meet, Teams e Zoom batem;
 - se o Meet larga o microfone quando você fica no mudo;
 - se o aviso de microfone sem som aparece quando um fone Bluetooth cai no meio da chamada.
